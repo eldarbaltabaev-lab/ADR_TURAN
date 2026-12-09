@@ -5,11 +5,16 @@
   const SB_URL = 'https://icvivxzjqegkmyblohxm.supabase.co';
   const SB_KEY = 'sb_publishable_TNIXU5f0j7TTGeeYAjbopQ_55Rt2mq_';
   const LS = 'turan3', LS_SYNC = 'turan3_sync', LS_DIRTY = 'turan3_dirty';
-  const TABLES = ['rooms', 'people', 'assign', 'book', 'enc', 'kv', 'comments', 'msgs'];
+  const TABLES = ['rooms', 'people', 'assign', 'book', 'enc', 'kv', 'comments', 'msgs', 'rates'];
   const KV = ['depts', 'companies', 'hist', 'rating', 'roles'];
   // comments и msgs — новые таблицы (supabase/roles_comments_messages.sql). Пока их нет в базе — сайт работает без них.
   // Их могут менять все, включая аккаунт «только просмотр».
   const SOCIAL = new Set(['comments', 'msgs']);
+  // rates — рейтинг, каждая оценка отдельной строкой (supabase/rating_rows.sql). Пока таблицы нет — рейтинг лежит в kv, как раньше.
+  const OPTIONAL = new Set(['comments', 'msgs', 'rates']);
+  const kvKeys = () => (avail.rates ? KV.filter((k) => k !== 'rating') : KV);
+  // таблицы-объекты: строка = ключ объекта в DB
+  const OBJ = { rooms: 'rooms', rates: 'rating' };
   const avail = {}; TABLES.forEach((t) => (avail[t] = true));
   let email = '';
 
@@ -60,20 +65,21 @@
   function rowsOf(t) {
     const m = new Map();
     if (t === 'rooms') Object.values(DB.rooms || {}).forEach((r) => m.set(String(r.key), stab(r)));
-    else if (t === 'kv') KV.forEach((k) => { if (DB[k] !== undefined) m.set(k, stab({ v: DB[k] })); });
+    else if (t === 'rates') Object.entries(DB.rating || {}).forEach(([k, v]) => m.set(k, stab(v)));
+    else if (t === 'kv') kvKeys().forEach((k) => { if (DB[k] !== undefined) m.set(k, stab({ v: DB[k] })); });
     else (DB[t] || []).forEach((x) => m.set(String(x.id), stab(x)));
     return m;
   }
   function dbPut(t, id, data) {
-    if (t === 'rooms') (DB.rooms = DB.rooms || {})[id] = data;
-    else if (t === 'kv') DB[id] = data.v;
+    if (OBJ[t]) (DB[OBJ[t]] = DB[OBJ[t]] || {})[id] = data;
+    else if (t === 'kv') { if (id === 'rating' && avail.rates) return; DB[id] = data.v; }
     else {
       const a = (DB[t] = DB[t] || []), i = a.findIndex((x) => String(x.id) === id);
       if (i >= 0) a[i] = data; else a.push(data);
     }
   }
   function dbRemove(t, id) {
-    if (t === 'rooms') { if (DB.rooms) delete DB.rooms[id]; }
+    if (OBJ[t]) { if (DB[OBJ[t]]) delete DB[OBJ[t]][id]; }
     else if (t !== 'kv') DB[t] = (DB[t] || []).filter((x) => String(x.id) !== id);
   }
 
@@ -146,12 +152,12 @@
     TABLES.forEach((t) => {
       SNAP[t] = new Map(raw[t].map((r) => [r.id, stab(r.data)]));
       if (mode === 'replace') {
-        if (t === 'rooms') DB.rooms = {};
+        if (OBJ[t]) { if (t !== 'rates' || avail.rates) DB[OBJ[t]] = {}; }
         else if (t !== 'kv') DB[t] = [];
       }
       raw[t].forEach((r) => {
         if (mode === 'merge') {                                   // локальные данные главнее: добавляем только то, чего нет
-          if (t === 'rooms' ? (DB.rooms || {})[r.id] : t === 'kv' ? DB[r.id] !== undefined : (DB[t] || []).some((x) => String(x.id) === r.id)) return;
+          if (OBJ[t] ? (DB[OBJ[t]] || {})[r.id] !== undefined : t === 'kv' ? DB[r.id] !== undefined : (DB[t] || []).some((x) => String(x.id) === r.id)) return;
         }
         dbPut(t, r.id, r.data);
       });
@@ -169,9 +175,19 @@
     try {
       for (const t of TABLES) {
         try { raw[t] = await fetchAll(t); avail[t] = true; }
-        catch (e) { if (!SOCIAL.has(t)) throw e; raw[t] = []; avail[t] = false; console.warn('sync: таблицы ' + t + ' нет в базе — комментарии/сообщения выключены'); }
+        catch (e) { if (!OPTIONAL.has(t)) throw e; raw[t] = []; avail[t] = false; console.warn('sync: таблицы ' + t + ' нет в базе — комментарии/сообщения выключены'); }
       }
     } catch (e) { badge('err', e.message || String(e)); return; }
+    // перенос рейтинга из kv в таблицу rates: таблица пуста, а в kv оценки есть
+    const kvRating = raw.kv.find((r) => r.id === 'rating');
+    let migrate = false;
+    if (avail.rates && kvRating) {
+      if (!raw.rates.length && window.sbRole !== 'viewer') {
+        migrate = true;
+        raw.rates = Object.entries((kvRating.data && kvRating.data.v) || {}).map(([id, data]) => ({ id, data }));
+      }
+      raw.kv = raw.kv.filter((r) => r.id !== 'rating');
+    }
     const cloudEmpty = TABLES.every((t) => !raw[t].length);
     const localHas = (DB.people && DB.people.length) || Object.keys(DB.rooms || {}).length;
     const synced = lsGet(LS_SYNC) === '1', dirty = lsGet(LS_DIRTY) === '1';
@@ -184,6 +200,14 @@
       downloadLocalBackup(); applyCloud(raw, 'replace');
     } else if (synced && dirty) { applyCloud(raw, 'merge'); push = true; }
     else applyCloud(raw, 'replace');
+    if (migrate) {
+      try {
+        const rows = raw.rates;
+        for (let i = 0; i < rows.length; i += 400) { const { error } = await sb.from('rates').upsert(rows.slice(i, i + 400)); if (error) throw error; }
+        await sb.from('kv').delete().eq('id', 'rating');
+        console.info('sync: рейтинг перенесён в таблицу rates —', rows.length);
+      } catch (e) { console.warn('sync: перенос рейтинга не удался, повторим при следующем входе', e); }
+    }
     computeRole();
     ready = true; lsSet(LS_SYNC, '1'); persist(); notify();
     subscribe();
