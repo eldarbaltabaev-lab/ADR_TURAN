@@ -930,7 +930,7 @@ function roomTabRes(r, key, res) {
 }
 function roomTabIn(r, key, res) {
   if (res.length >= 2) return '<div class="empty" style="padding:30px">Мест нет — сначала выселите жильца.</div>';
-  return `<div class="hint" style="margin:0 0 14px">Введите табельный номер и нажмите Enter — данные подставятся автоматически.</div>
+  return `${bookWarn(key)}<div class="hint" style="margin:0 0 14px">Введите табельный номер и нажмите Enter — данные подставятся автоматически.</div>
   <div class="grid3">
     ${fld('Табельный номер', `<input id="fe" placeholder="Например, 12345" onkeydown="lookupEmp(event)">`)}
     ${fld('Имя', '<input id="fn">')}
@@ -948,7 +948,7 @@ function roomTabBook(r, key, res) {
   const bs = bk().filter((b) => b.key == key).sort((a, c) => a.from.localeCompare(c.from));
   return (
     (bs.length
-      ? `<div class="lst">${bs.map((b) => `<div class="it">${shB(b.shift)}<b>${esc(nm(b))}</b><span class="mu">${fd(b.from)} → ${fd(b.to)}</span>${fromChip(b)}
+      ? `<div class="lst">${bs.map((b) => `<div class="it">${shB(b.shift)}<b>${esc(nm(b))}</b><span class="mu">${fd(b.from)} → ${fd(b.to)}${b.by ? ' · бронь: ' + esc(userName(b.by)) : ''}</span>${fromChip(b)}
           <span style="margin-left:auto"></span>${res.length < 2 ? `<button class="b s p" onclick="checkInBook(${b.id})">Заселить</button>` : ''}<button class="b s d ic" title="Удалить бронь" onclick="delBook(${b.id})">${ico('x', 'sm')}</button></div>`).join('')}</div>`
       : '<div class="mu" style="margin-bottom:14px">Броней нет</div>') +
     `<div class="sec-t" style="margin:18px 0 12px">Новая бронь</div>
@@ -1101,6 +1101,12 @@ function doIn(key) {
   };
   if (!p.name && !p.sur) return toast('Укажите имя');
   if (DB.people.filter((x) => x.key == key).length >= 2) return toast('Мест нет — сначала выселите жильца');
+  // конфликт с бронью: брони могли появиться с другого компьютера, пока форма была открыта
+  if (freeAt(key, p.in, p.out || p.in) < 1) {
+    const L = bookIn(key, p.in, p.out || p.in);
+    if (!confirm(`В комнате ${key.replace('|', '-')} на эти даты места забронированы:\n\n${L.map((b) => '• ' + bookTxt(b)).join('\n')}\n\nВсё равно заселить ${nm(p)}?`)) return;
+    log('Заселение поверх брони', `${nm(p)} → ${key}; бронь: ${L.map(nm).join(', ')}`);
+  }
   DB.people.push(p);
   log('Заселение', `${nm(p)} → ${key}, до ${p.out}`);
   // рейтинг, выбранный при заселении
@@ -1269,6 +1275,18 @@ function freeAt(key, f, t) {
   const bs = bk().filter((b) => b.key == key && bOver(b, f, t)).length;
   return 2 - res - bs;
 }
+// брони комнаты, пересекающиеся с периодом [f,t]
+const bookIn = (key, f, t) => bk().filter((b) => b.key == key && bOver(b, f, t)).sort((a, b) => a.from.localeCompare(b.from));
+const fdy = (s) => (s ? s.split('-').reverse().join('.') : '—');
+const bookTxt = (b) => `${nm(b)}${b.emp ? ' (таб. ' + b.emp + ')' : ''}${b.comp ? ', ' + b.comp : ''} — с ${fdy(b.from)} по ${fdy(b.to)}${b.by ? ', бронировал(а): ' + userName(b.by) : ''}`;
+// предупреждение в форме заселения: какие брони уже есть на эту комнату
+function bookWarn(key) {
+  const L = bk().filter((b) => b.key == key && b.to >= today()).sort((a, b) => a.from.localeCompare(b.from));
+  if (!L.length) return '';
+  return `<div class="hint" style="margin:0 0 14px;border-color:var(--yl);background:var(--yl-s)"><b>${ico('alert', 'sm')}На эту комнату есть бронь (${L.length}):</b>
+    <ul style="margin:6px 0 0 18px;padding:0">${L.map((b) => `<li>${esc(bookTxt(b))}</li>`).join('')}</ul>
+    <div class="mu" style="margin-top:6px">Проверьте даты выезда — заселение поверх брони займёт забронированное место.</div></div>`;
+}
 function fromChip(b) {
   const d = diff(b.from);
   return d < 0
@@ -1292,7 +1310,13 @@ function addBook(key) {
   };
   if (!b.name && !b.sur) return toast('Укажите имя');
   if (!b.from || !b.to || b.to < b.from) return toast('Проверьте даты');
-  if (freeAt(key, b.from, b.to) < 1) return toast('На эти даты мест нет');
+  if (freeAt(key, b.from, b.to) < 1) {
+    const R_ = DB.people.filter((p) => p.key == key && (!p.out || p.out >= b.from)), L = bookIn(key, b.from, b.to);
+    return alert(`На эти даты в комнате ${key.replace('|', '-')} мест нет.\n\n` +
+      (R_.length ? 'Живут:\n' + R_.map((p) => `• ${nm(p)}, выезд ${fdy(p.out)}`).join('\n') + '\n\n' : '') +
+      (L.length ? 'Брони:\n' + L.map((x) => '• ' + bookTxt(x)).join('\n') : ''));
+  }
+  b.by = me(); b.at = new Date().toISOString();
   bk().push(b);
   log('Бронь', `${nm(b)} → ${key}, ${b.from} — ${b.to}`);
   refresh();
