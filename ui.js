@@ -71,6 +71,9 @@ function uiNav(p) {
   go(p);
 }
 
+// имя вкладки «Проживания»: ссылка из Enclosement (target="turan-main") откроет именно её, а не новую
+if (document.body.dataset.page !== 'enc') window.name = 'turan-main';
+
 (function renderSide() {
   const el = document.getElementById('side');
   if (!el) return;

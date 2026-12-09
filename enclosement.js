@@ -31,30 +31,54 @@ function roomChip(e) {
 }
 function row(e) {
   const isIn = e.type === 'in';
-  return `<tr class="${e.done ? 'dn' : ''}"><td class="mu">${e.n}</td><td>${esc(e.time) || '—'}</td>
-  <td><b>${esc(full(e))}</b><div class="sub">${esc(e.emp)}${e.emp && e.comp ? ' · ' : ''}${esc(e.comp)}${e.out ? ' · выезд ' + e.out.split('-').reverse().slice(0, 2).join('.') : ''}</div></td>
-  <td>${roomCell(e)}</td><td>${e.done ? `<span class="c g">${isIn ? 'заселён' : 'выехал'}</span>` : isIn ? roomChip(e) : ''}</td>
+  const st = e.done ? `<span class="c g">${isIn ? 'заселён' : 'выехал'}</span>` : isIn ? roomChip(e) : '';
+  return `<tr class="${e.done ? 'dn' : ''}"><td class="mu">${e.n}</td><td style="white-space:nowrap">${esc(e.time) || '—'}</td>
+  <td><b>${esc(full(e))}</b><div class="sub">${[esc(e.emp), esc(e.comp), e.out ? 'выезд ' + e.out.split('-').reverse().slice(0, 2).join('.') : ''].filter(Boolean).join(' · ')}</div></td>
+  <td>${roomCell(e)}${st ? `<div style="margin-top:4px">${st}</div>` : ''}</td>
   <td class="act">${e.done ? `<button class="b s ic" title="Отменить отметку" onclick="undo(${e.id})">${ico('undo', 'sm')}</button>` : `<button class="b s p" onclick="${isIn ? 'arrive' : 'depart'}(${e.id})">${isIn ? 'Приехал' : 'Уехал'}</button>`}
-  <button class="b s ic" title="Редактировать" onclick="editEnc(${e.id})">${ico('edit', 'sm')}</button><button class="b s d ic" title="Удалить" onclick="del(${e.id})">${ico('x', 'sm')}</button></td></tr>`;
+  <button class="b s g ic" title="Редактировать" onclick="editEnc(${e.id})">${ico('edit', 'sm')}</button><button class="b s g ic" title="Удалить" onclick="del(${e.id})">${ico('x', 'sm')}</button></td></tr>`;
 }
+const fmtD = (d) => d.split('-').reverse().join('.');
+const WD = ['воскресенье', 'понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота'];
 function render() {
   const q = S.q.toLowerCase().trim();
-  const ev = DB.enc.filter((e) => e.date === S.date && (!q || (full(e) + ' ' + e.emp + ' ' + e.comp + ' ' + e.block + ' ' + e.room).toLowerCase().includes(q))).sort((a, b) => a.n - b.n);
   const all = DB.enc.filter((e) => e.date === S.date);
+  const ev = all.filter((e) => !q || (full(e) + ' ' + e.emp + ' ' + e.comp + ' ' + e.block + ' ' + e.room).toLowerCase().includes(q)).sort((a, b) => a.n - b.n);
   const I = all.filter((e) => e.type === 'in'), O = all.filter((e) => e.type === 'out');
-  $('#stats').innerHTML = `<div class="kp">Прибытие<b>${I.filter((e) => e.done).length} / ${I.length}</b></div><div class="kp">Отправление<b>${O.filter((e) => e.done).length} / ${O.length}</b></div>`;
+  const di = I.filter((e) => e.done).length, dout = O.filter((e) => e.done).length;
   const tbl = (t, title, ic) => {
     const L = ev.filter((e) => e.type === t);
-    return `<div><h3>${ico(ic, 'sm')}${title} <span class="cnt">${L.length}</span></h3><div class="tw"><table><thead><tr><th>№</th><th>Время</th><th>ФИО</th><th>Комната</th><th></th><th></th></tr></thead><tbody>${L.map(row).join('') || '<tr><td colspan="6" class="mu" style="text-align:center;padding:24px">Пусто</td></tr>'}</tbody></table></div></div>`;
+    return `<section><h3>${ico(ic, 'sm')}${title} <span class="cnt">${L.length}</span></h3><div class="tw"><table><thead><tr><th style="width:36px">№</th><th style="width:70px">Время</th><th>ФИО</th><th>Комната</th><th></th></tr></thead><tbody>${L.map(row).join('') || `<tr><td colspan="5" class="mu" style="text-align:center;padding:32px">${all.length ? 'Ничего не найдено' : 'Нет записей'}</td></tr>`}</tbody></table></div></section>`;
   };
-  const fb = (label, accept, h, p) => `<label class="b${p ? ' p' : ''}">${ico('up', 'sm')}${label}<input type="file" class="hid" accept="${accept}" onchange="${h};this.value=''"></label>`;
-  const f = (l, i, c) => `<label class="fld${c ? ' ' + c : ''}"><span>${l}</span>${i}</label>`;
+  const isToday = S.date === today();
   $('#main').innerHTML = `
-  <div class="bar"><button class="b ic" title="Предыдущий день" onclick="setDate(-1)">${ico('left')}</button><input type="date" value="${S.date}" onchange="S.date=this.value;render()"><button class="b ic" title="Следующий день" onclick="setDate(1)">${ico('right')}</button>
-  <button class="b" onclick="S.date=today();render()">Сегодня</button>
-  <span class="sp"></span>${fb('Импорт Excel', '.xlsx', 'importXlsx(this.files[0])')}<button class="b" onclick="editCompanies()">Компании</button><button class="b" onclick="report()">${ico('down', 'sm')}Отчёт</button></div>
-  <div class="cards2">
-  <div class="card"><h4>${ico('plus', 'sm')}Добавить запись на ${S.date.split('-').reverse().join('.')}</h4><div class="mu">Табельный номер + Enter — данные подставятся из проживания.</div>
+  <div class="bar enc-bar">
+    <div class="datesw"><button class="b g ic" title="Предыдущий день" onclick="setDate(-1)">${ico('left')}</button>
+      <label class="dlbl"><b>${fmtD(S.date)}</b><span>${isToday ? 'сегодня' : WD[new Date(S.date + 'T00:00:00').getDay()]}</span><input type="date" value="${S.date}" onchange="S.date=this.value;render()"></label>
+      <button class="b g ic" title="Следующий день" onclick="setDate(1)">${ico('right')}</button></div>
+    ${isToday ? '' : `<button class="b g" onclick="S.date=today();render()">Сегодня</button>`}
+    <span class="sp"></span>
+    <label class="b p">${ico('up', 'sm')}Импорт файла за день<input type="file" class="hid" accept=".xlsx" onchange="importXlsx(this.files[0]);this.value=''"></label>
+    <button class="b" onclick="openTravel()">${ico('cal', 'sm')}Travel-календарь</button>
+    <button class="b" onclick="openAdd()">${ico('plus', 'sm')}Добавить вручную</button>
+  </div>
+  ${all.length ? `<div class="kpis">
+    <div class="kpi"><div class="l">Прибытие</div><div class="v">${di} <span class="mu" style="font-size:16px">из ${I.length}</span></div><div class="meter"><i style="width:${I.length ? Math.round(di / I.length * 100) : 0}%"></i></div></div>
+    <div class="kpi"><div class="l">Отправление</div><div class="v">${dout} <span class="mu" style="font-size:16px">из ${O.length}</span></div><div class="meter"><i style="width:${O.length ? Math.round(dout / O.length * 100) : 0}%"></i></div></div>
+  </div>` : ''}
+  ${all.length ? `<div class="cols">${tbl('in', 'Прибытие', 'bus')}${tbl('out', 'Отправление', 'out')}</div>`
+    : `<div class="card empty">${ico('inbox')}<div class="big" style="color:var(--tx)">На ${fmtD(S.date)} записей нет</div>
+       <div style="margin:6px 0 18px">Загрузите файл прибытий и отправлений — записи разложатся по таблицам.</div>
+       <label class="b p">${ico('up', 'sm')}Импорт файла за день<input type="file" class="hid" accept=".xlsx" onchange="importXlsx(this.files[0]);this.value=''"></label></div>`}
+  <div class="enc-foot"><button class="b g s" onclick="report()">${ico('down', 'sm')}Отчёт за день</button><button class="b g s" onclick="editCompanies()">Справочник компаний</button></div>`;
+}
+// окно «Добавить вручную» — отдельный слой, чтобы поверх него можно было открыть выбор комнаты
+function openAdd() {
+  let m = document.getElementById('am');
+  if (!m) { m = document.createElement('div'); m.id = 'am'; m.className = 'pk'; m.onclick = (e) => { if (e.target === m) closeAdd(); }; document.body.appendChild(m); }
+  const f = (l, i) => `<label class="fld"><span>${l}</span>${i}</label>`;
+  m.innerHTML = `<div class="pkb" style="max-width:720px"><div class="mh"><div><h2>Новая запись</h2><div class="mu">на ${fmtD(S.date)} · табельный номер + Enter — данные подставятся из проживания</div></div>
+    <button class="b g ic x" onclick="closeAdd()">${ico('x')}</button></div>
     <div class="grid3">
       ${f('Тип', '<select id="ft"><option value="in">Прибытие</option><option value="out">Отправление</option></select>')}
       ${f('Время', '<input id="fm" placeholder="18:40 / DAY SHIFT">')}
@@ -63,12 +87,19 @@ function render() {
       ${f('Компания', `<input id="fc" list="dl-comp"><datalist id="dl-comp">${companies().map((c) => `<option value="${esc(c)}">`).join('')}</datalist>`)}
       ${f('Блок', '<input id="fb">')}${f('Комната', '<input id="fr">')}${f('Выезд (до)', '<input id="fo" type="date">')}
     </div>
-    <div class="mf"><button class="b" onclick="openPicker()">${ico('home', 'sm')}Выбрать комнату</button><button class="b p" onclick="addEv()">${ico('plus', 'sm')}Добавить</button></div></div>
-  <div class="card"><h4>${ico('cal', 'sm')}Travel-календарь</h4><div class="mu">Импорт прибытий и отправлений за период.</div>
-    <div class="row end">${f('С', `<input type="date" value="${S.tf}" onchange="S.tf=this.value">`)}${f('По', `<input type="date" value="${S.tt}" onchange="S.tt=this.value">`)}</div>
-    <div class="mf">${fb('Загрузить календарь .xlsx', '.xlsx', 'importTravel(this.files[0])', true)}</div></div>
-  </div>
-  <div class="cols">${tbl('in', 'Прибытие', 'bus')}${tbl('out', 'Отправление', 'out')}</div>`;
+    <div class="mf"><button class="b" style="margin-right:auto" onclick="openPicker()">${ico('home', 'sm')}Выбрать комнату</button>
+      <button class="b" onclick="closeAdd()">Отмена</button><button class="b p" onclick="addEvM()">${ico('plus', 'sm')}Добавить</button></div></div>`;
+  m.style.display = 'block';
+  setTimeout(() => $('#fe').focus(), 50);
+}
+function closeAdd() { const m = document.getElementById('am'); if (m) m.style.display = 'none'; }
+function addEvM() { const n = DB.enc.length; addEv(); if (DB.enc.length > n) { closeAdd(); toast('Запись добавлена'); } }
+function openTravel() {
+  pkShow(`<div class="pkb" style="max-width:520px"><div class="mh"><div><h2>Travel-календарь</h2><div class="mu">Прибытия и отправления из календаря за период</div></div>
+    <button class="b g ic x" onclick="closePicker()">${ico('x')}</button></div>
+    <div class="grid2"><label class="fld"><span>С</span><input type="date" value="${S.tf}" onchange="S.tf=this.value"></label><label class="fld"><span>По</span><input type="date" value="${S.tt}" onchange="S.tt=this.value"></label></div>
+    <div class="mf"><button class="b" onclick="closePicker()">Отмена</button>
+      <label class="b p">${ico('up', 'sm')}Выбрать файл .xlsx<input type="file" class="hid" accept=".xlsx" onchange="closePicker();importTravel(this.files[0]);this.value=''"></label></div></div>`);
 }
 const setDate = (n) => { S.date = shiftDay(S.date, n); render(); };
 

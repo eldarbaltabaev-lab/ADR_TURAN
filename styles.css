@@ -169,7 +169,7 @@ h3 .cnt { background: #e7ebf1; color: var(--tx2); border-radius: 999px; padding:
 .cards2 { margin-bottom: 8px }
 .card.tight + h3, .card + h3 { margin-top: 24px }
 .empty { padding: 56px 20px; text-align: center; color: var(--mu) }
-.empty svg.i { width: 36px; height: 36px; color: #b9c1cd; margin-bottom: 10px }
+.empty > svg.i { width: 36px; height: 36px; color: #b9c1cd; margin-bottom: 10px }
 
 /* KPI-плитки */
 .kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 14px; margin-bottom: 24px }
@@ -334,4 +334,31 @@ td a:hover { background: var(--ac-b) }
   main { padding: 16px }
   #tabs { padding: 12px 16px 0 }
   #md, .pkb { padding: 18px }
+}
+
+/* ───────── Enclosement: отдельный инструмент без бокового меню ───────── */
+a.b { display: inline-flex; align-items: center; gap: 7px; height: 38px; padding: 0 14px; border: 1px solid var(--bd2); border-radius: var(--r-sm); background: var(--sf); color: var(--tx2); font-weight: 500; text-decoration: none; white-space: nowrap }
+a.b:hover { background: #f3f5f8; color: var(--tx) }
+label.b.p { background: var(--ac); border-color: var(--ac); color: #fff }
+label.b.p:hover { background: var(--ac-h); color: #fff }
+body.solo .top { padding: 14px 40px; gap: 24px }
+body.solo .top .logo { padding: 0 24px 0 0; border-right: 1px solid var(--bd); align-self: stretch }
+body.solo .srch { flex: 0 1 380px }
+body.solo main { margin: 0 auto; padding: 28px 40px 64px }
+.enc-bar { margin-bottom: 22px }
+.datesw { display: inline-flex; align-items: center; gap: 4px; background: var(--sf); border: 1px solid var(--bd); border-radius: var(--r); padding: 4px; box-shadow: var(--sh1) }
+.dlbl { position: relative; display: flex; flex-direction: column; align-items: center; padding: 2px 18px; cursor: pointer; line-height: 1.25; min-width: 140px }
+.dlbl b { font-size: 17px }
+.dlbl span { font-size: 12px; color: var(--mu) }
+.dlbl input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; min-width: 0 }
+.dlbl input::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointer }
+.cols { gap: 28px }
+.cols section { min-width: 0 }
+.cols td { padding: 14px }
+.enc-foot { display: flex; gap: 6px; justify-content: flex-end; margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--bd) }
+#pk { z-index: 60 }
+@media (max-width: 900px) {
+  body.solo .top { padding: 12px 16px }
+  body.solo .top .logo { border: 0; padding: 0 }
+  body.solo main { padding: 16px }
 }
