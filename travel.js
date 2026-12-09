@@ -173,28 +173,8 @@ function importTravel(file) {
       // Парсим данные на весь диапазон
       const rows = trParseSheet(ws, 'all', from, to);
       
-      let added = 0, skipped = 0;
-      mut(() => {
-        const k = (e) => [e.type, e.date, e.emp || '', full(e).toLowerCase()].join('|');
-        const have = new Set(DB.enc.map(k)), cnt = {};
-        DB.enc.forEach((e) => { const g = e.type + e.date; cnt[g] = Math.max(cnt[g] || 0, e.n || 0); });
-        
-        rows.forEach((e) => {
-          if (have.has(k(e))) return skipped++;
-          have.add(k(e)); 
-          const g = e.type + e.date; 
-          cnt[g] = (cnt[g] || 0) + 1;
-          
-          DB.enc.push({ ...e, id: newId(), n: cnt[g], out: '', done: false, src: 'travel' }); 
-          added++;
-        });
-        
-        log('Импорт Travel', `${from} — ${to}: добавлено ${added}, пропущено ${skipped}`);
-      });
-      
-      S.date = from; 
-      render();
-      toast(`Travel: добавлено ${added}, уже было ${skipped}`);
+      if (!rows.length) return toast('В файле нет прибытий и отправлений за этот период');
+      importRecs(rows, file.name + ' (Travel)').catch((err) => { console.error(err); alert('Ошибка импорта: ' + err.message); });
     } catch (err) { 
       alert('Ошибка импорта: ' + err.message); 
       console.error(err);

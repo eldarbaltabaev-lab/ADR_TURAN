@@ -247,6 +247,13 @@ function importXlsx(f) {
       const raw = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
       const recs = site ? parseSite(raw) : parseOld(raw);
       if (!recs.length) return toast('В файле не найдено ни прибытий, ни отправлений');
+      await importRecs(recs, f.name);
+    } catch (err) { console.error(err); alert('Ошибка импорта: ' + err.message); }
+  };
+  rd.readAsArrayBuffer(f);
+}
+// общий импорт (файл рассылки и Travel-календарь): раскладка по городкам, слияние без перезаписи, итоговое окно
+async function importRecs(recs, fname) {
       load();
       // распределение по городкам: свой — если человек живёт/закреплён здесь или нигде; иначе — городок, где он живёт/закреплён
       const others = {}, mine = [];
@@ -269,7 +276,11 @@ function importXlsx(f) {
         else mine.push(r);
       });
       let res;
-      mut(() => { res = mergeEnc(DB.enc, mine); log('Импорт Enclosement', `${f.name}: +${res.add}, обновлено ${res.upd}`); });
+      const away = new Set(Object.values(others).flatMap((o) => o.L.map(idk)));
+      let moved = 0;
+      mut(() => {                                                // ранее загруженные сюда, но живущие в другом ВГ — убираем отсюда (там они появятся)
+        for (let i = DB.enc.length - 1; i >= 0; i--) { const e = DB.enc[i]; if (!e.done && !e.del && away.has(idk(e))) { DB.enc.splice(i, 1); moved++; } }
+        res = mergeEnc(DB.enc, mine); log('Импорт Enclosement', `${fname}: +${res.add}, обновлено ${res.upd}`); });
       const sent = [];
       for (const id in others) sent.push(await sendToCamp(others[id].c, others[id].L));
       const dates = [...new Set(recs.map((r) => r.date))].sort();
@@ -278,15 +289,12 @@ function importXlsx(f) {
         title: 'Импорт завершён', ok: 'Готово', cancel: '',
         body: `<p>Даты в файле: <b>${dates.map(fmtD).join(', ')}</b></p>
           <div class="bkw" style="background:var(--gr-s,#e9f8f1);border-color:#bfe8d4"><div class="bkw-h" style="color:#1e7a50">${ico('check', 'sm')}${CAMP.title}</div>
-          <div class="bkw-i">Новых записей: <b>${res.add}</b>${res.upd ? ` · уже в списке: <b>${res.upd}</b>` : ''}</div></div>
+          <div class="bkw-i">Новых записей: <b>${res.add}</b>${res.upd ? ` · уже в списке: <b>${res.upd}</b>` : ''}${moved ? ` · перенесено в другие ВГ из списка: <b>${moved}</b>` : ''}</div></div>
           ${sent.map((x) => `<div class="bkw"><div class="bkw-h">${ico('right', 'sm')}Отправлено в ${esc(x.c.title)}</div><div class="bkw-i">${x.err ? `<span style="color:var(--rd)">Не удалось: ${esc(x.err)}</span>` : `новых: <b>${x.add}</b>${x.upd ? `, уже в списке: <b>${x.upd}</b>` : ''} — живут или закреплены там`}</div></div>`).join('')}
           ${otherDB.length ? `<div class="mu" style="margin-top:6px"><b>Проверка других городков:</b><br>${otherDB.map((x) => x.err ? `${esc(x.c.title)}: ошибка чтения — ${esc(x.err)}`
             : `${esc(x.c.title)}: в базе ${x.db.people.length} жильцов и ${x.db.assign.length} закреплений, найдено ${x.hit || 0}` + (!x.db.people.length && !x.db.assign.length ? ' — <b>пусто: загрузите ADR на сайте этого городка</b>' : '')).join('<br>')}</div>` : ''}
           ${window.sbCamp && sbCamp.ok() ? '' : '<div class="mu">Нет связи с базой — другие городки не проверялись, все записи остались здесь.</div>'}`,
       });
-    } catch (err) { console.error(err); alert('Ошибка импорта: ' + err.message); }
-  };
-  rd.readAsArrayBuffer(f);
 }
 // записать прибытия/отправления в Enclosement другого городка (слиянием, без перезаписи)
 async function sendToCamp(c, recs) {
