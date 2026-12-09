@@ -413,8 +413,12 @@ function roomCell(e) {
   const k = e.room || e.block ? key(e) : '';
   const br = e.block === e.room ? e.block : e.block + (e.room ? '-' + e.room : '');
   if (e.done) return esc(br);
-  let h = k ? `<a href="#" onclick="pickFor(${e.id});return false">${esc(br)}</a>` : `<button class="b s" onclick="pickFor(${e.id})">Выбрать</button>`;
   const ar = e.type === 'in' ? assignedFor(e) : null;
+  if (!k && ar) {                                               // комната не выбрана, но есть закрепление — сразу показываем её
+    const n = DB.people.filter((p) => p.key === ar.key).length;
+    return `<a href="#" onclick="pickFor(${e.id});return false"><b>${kd(ar.key)}</b></a><div class="mu">закреплена · ${n >= 2 ? `<span style="color:var(--rd)">занята ${n}/2</span>` : `${n}/2`}</div>`;
+  }
+  let h = k ? `<a href="#" onclick="pickFor(${e.id});return false">${esc(br)}</a>` : `<button class="b s" onclick="pickFor(${e.id})">Выбрать</button>`;
   if (ar && ar.key !== k) h += `<div class="mu">закреплена ${kd(ar.key)} · ${DB.people.filter((p) => p.key === ar.key).length}/2</div>`;
   return h;
 }
