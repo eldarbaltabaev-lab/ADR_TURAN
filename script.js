@@ -192,6 +192,14 @@ function importXlsx(f) {
         const m = /^(\d{1,2})[./](\d{1,2})[./](\d{4})$/.exec(String(v).trim());
         return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : '';
       };
+      // дата выезда без верного года: в ADR пишут «15.01» прошлым годом, а имеют в виду следующий.
+      // Если дата раньше чем 60 дней назад — переносим на следующий год (15.01.2026 → 15.01.2027).
+      const fwd = (d) => {
+        if (!d) return d;
+        const lim = new Date(Date.now() - 60 * 864e5).toISOString().slice(0, 10);
+        for (let i = 0; i < 3 && d < lim; i++) d = String(+d.slice(0, 4) + 1) + d.slice(4);
+        return d;
+      };
       wb.SheetNames.filter((n) => CAMP.sheet.test(n.trim())).forEach(
         (sn) => {
           const raw = XLSX.utils.sheet_to_json(wb.Sheets[sn], {
@@ -217,10 +225,15 @@ function importXlsx(f) {
               // пометка вместо жильца («изоляция», «ремонт»): одно слово с маленькой буквы, без фамилии и таб. №
               if (c(2) && !c(3) && /^[а-яёa-z][а-яёa-z\s.-]*$/.test(c(2))) { if (!cur.dept) cur.dept = c(2); continue; }
               if (c(2) || c(3)) {
-                const [sur, ot] = ovr(c(3)), name = c(2);
+                // пометки после фамилии: «over» — овертайм, «А8/1» — переедет в A8, комнату 1, когда она освободится
+                let [sur, ot] = ovr(c(3)), mv = '';
+                const mm = /\s+([A-CА-С]\d+(?:\.\d+)?)\s*[\/-]\s*(\d{1,3})$/i.exec(sur);
+                if (mm) { mv = mm[1].toUpperCase().replace(/А/g, 'A').replace(/В/g, 'B').replace(/С/g, 'C') + '|' + +mm[2]; sur = sur.slice(0, mm.index).trim(); }
+                if (!ot) [sur, ot] = ovr(sur);
+                const name = c(2);
                 const key = cur.key,
                   o2 = old[key + '|' + (name + ' ' + sur).trim().toLowerCase()];
-                const kd = CAMP.dateCol != null ? xd(r[CAMP.dateCol + o]) : '';
+                const kd = CAMP.dateCol != null ? fwd(xd(r[CAMP.dateCol + o])) : '';
                 people.push({
                   id: newId(),
                   key,
@@ -234,6 +247,7 @@ function importXlsx(f) {
                   in: o2?.in || '',
                   out: kd || o2?.out || '',
                   ...(ot ? { ot: true } : {}),
+                  ...(mv ? { mv } : {}),
                 });
               }
               CAMP.assign.forEach(([x, s]) => {
@@ -393,7 +407,10 @@ const dupIcon = (p) => {
   return k ? `<span class="dup" title="Этот человек также числится в комнате ${k.map(kd).join(', ')} — нажмите, чтобы открыть" onclick="event.stopPropagation();openRoom('${k[0]}')">${ico('copy', 'sm')}${k.length > 1 ? k.length : ''}</span>` : '';
 };
 // овертайм («over» в шаблоне ADR)
-const otTag = (p) => (p.ot ? ' <span class="c y" title="Овертайм">ОТ</span>' : '');
+const otTag = (p) => (p.ot ? ' <span class="c y" title="Овертайм">ОТ</span>' : '')
+  + (p.mv ? ` <span class="c a" title="Закреплён в ${esc(p.mv.replace('|', '-'))} — переедет, когда комната освободится">→ ${esc(p.mv.replace('|', '-'))}</span>` : '');
+// кто ждёт переезда в эту комнату
+const mvWait = (key) => DB.people.filter((p) => p.mv === key && p.key !== key);
 function roomCard(r, res, as, withBlock) {
   const n = res.length;
   const beds = Array.from({ length: Math.max(2, n) }, (_, i) => res[i])
@@ -407,7 +424,12 @@ function roomCard(r, res, as, withBlock) {
   const icons = (as ? ico('link', 'sm') : '') + (bk().some((b) => b.key == r.key) ? ico('cal', 'sm') : '') +
     (nc ? `<span class="cmb" title="Комментарии: ${nc}">${ico('msg', 'sm')}${nc}</span>` : '');
   return `<div class="rc ${n == 0 ? '' : n == 1 ? 'h' : 'f'}" onclick="openRoom('${r.key}')">
-    <div class="t"><span>${withBlock ? r.b + '-' : ''}${r.n}${icons}</span><small title="${esc(r.dept)}">${esc(r.dept)}</small></div>${beds}</div>`;
+    <div class="t"><span>${withBlock ? r.b + '-' : ''}${r.n}${icons}</span><small title="${esc(r.dept)}">${esc(r.dept)}</small></div>${beds}${mvLine(r.key)}</div>`;
+}
+// в комнате, куда люди ждут переезда: «Ждут переезда: Глотов (из A8-16)»
+function mvLine(key) {
+  const W = mvWait(key);
+  return W.length ? `<div class="mu" style="font-size:12px;padding:6px 2px 0">${ico('right', 'sm')} Ждут переезда: ${W.map((p) => `${esc(nm(p))} (из ${esc(p.key.replace('|', '-'))})`).join(', ')}</div>` : '';
 }
 
 // ───────── ДАШБОРД ─────────
@@ -529,7 +551,7 @@ const adrOrd = (f) => (f == 1 ? '1ST' : f == 2 ? '2ND' : f == 3 ? '3RD' : f + 'T
 // src — какие комнаты выгружать: по умолчанию весь лагерь, при выборе департамента — только его комнаты
 function adrPlan(src = DB) {
   // овертайм возвращается в шаблон как « over» после фамилии
-  src = { ...src, people: src.people.map((p) => (p.ot ? { ...p, sur: p.sur + ' over' } : p)) };
+  src = { ...src, people: src.people.map((p) => (p.ot || p.mv ? { ...p, sur: p.sur + (p.mv ? ' ' + p.mv.replace('|', '/') : '') + (p.ot ? ' over' : '') } : p)) };
   const I = idx(src.people), A = idx(src.assign);
   const blocks = [...new Set(Object.values(src.rooms).map((r) => r.b))].sort((a, b) => a.localeCompare(b, 0, { numeric: true }));
   const order = [...ADR_ORDER.filter((b) => blocks.includes(b)), ...blocks.filter((b) => !ADR_ORDER.includes(b))];
@@ -908,7 +930,7 @@ function roomTabRes(r, key, res) {
 }
 function roomTabIn(r, key, res) {
   if (res.length >= 2) return '<div class="empty" style="padding:30px">Мест нет — сначала выселите жильца.</div>';
-  return `<div class="hint" style="margin:0 0 14px">Введите табельный номер и нажмите Enter — данные подставятся автоматически.</div>
+  return `${bookWarn(key)}<div class="hint" style="margin:0 0 14px">Введите табельный номер и нажмите Enter — данные подставятся автоматически.</div>
   <div class="grid3">
     ${fld('Табельный номер', `<input id="fe" placeholder="Например, 12345" onkeydown="lookupEmp(event)">`)}
     ${fld('Имя', '<input id="fn">')}
@@ -926,7 +948,7 @@ function roomTabBook(r, key, res) {
   const bs = bk().filter((b) => b.key == key).sort((a, c) => a.from.localeCompare(c.from));
   return (
     (bs.length
-      ? `<div class="lst">${bs.map((b) => `<div class="it">${shB(b.shift)}<b>${esc(nm(b))}</b><span class="mu">${fd(b.from)} → ${fd(b.to)}</span>${fromChip(b)}
+      ? `<div class="lst">${bs.map((b) => `<div class="it">${shB(b.shift)}<b>${esc(nm(b))}</b><span class="mu">${fd(b.from)} → ${fd(b.to)}${b.by ? ' · бронь: ' + esc(userName(b.by)) : ''}</span>${fromChip(b)}
           <span style="margin-left:auto"></span>${res.length < 2 ? `<button class="b s p" onclick="checkInBook(${b.id})">Заселить</button>` : ''}<button class="b s d ic" title="Удалить бронь" onclick="delBook(${b.id})">${ico('x', 'sm')}</button></div>`).join('')}</div>`
       : '<div class="mu" style="margin-bottom:14px">Броней нет</div>') +
     `<div class="sec-t" style="margin:18px 0 12px">Новая бронь</div>
@@ -1064,7 +1086,7 @@ function fillIn(n, u, s, e) {
   $('#fe').value = decodeURIComponent(e || '');
   $('#fe').focus();
 }
-function doIn(key) {
+async function doIn(key) {
   const p = {
     id: newId(),
     key,
@@ -1079,6 +1101,18 @@ function doIn(key) {
   };
   if (!p.name && !p.sur) return toast('Укажите имя');
   if (DB.people.filter((x) => x.key == key).length >= 2) return toast('Мест нет — сначала выселите жильца');
+  // конфликт с бронью: брони могли появиться с другого компьютера, пока форма была открыта
+  if (freeAt(key, p.in, p.out || p.in) < 1) {
+    const L = bookIn(key, p.in, p.out || p.in);
+    const go = await uiDialog({
+      title: 'Комната ' + key.replace('|', '-') + ' забронирована',
+      body: `<p>Вы заселяете <b>${esc(nm(p))}</b> с ${fdy(p.in)} по ${fdy(p.out)}, но свободных мест на эти даты нет из-за брони:</p>${uiBookBox(DB, L, true)}`,
+      ok: 'Всё равно заселить', cancel: 'Отмена', danger: true,
+    });
+    if (!go) return;
+    if (DB.people.filter((x) => x.key == key).length >= 2) return toast('Мест нет — сначала выселите жильца');
+    log('Заселение поверх брони', `${nm(p)} → ${key}; бронь: ${L.map(nm).join(', ')}`);
+  }
   DB.people.push(p);
   log('Заселение', `${nm(p)} → ${key}, до ${p.out}`);
   // рейтинг, выбранный при заселении
@@ -1247,6 +1281,14 @@ function freeAt(key, f, t) {
   const bs = bk().filter((b) => b.key == key && bOver(b, f, t)).length;
   return 2 - res - bs;
 }
+// брони комнаты, пересекающиеся с периодом [f,t]
+const bookIn = (key, f, t) => bk().filter((b) => b.key == key && bOver(b, f, t)).sort((a, b) => a.from.localeCompare(b.from));
+const fdy = (s) => (s ? s.split('-').reverse().join('.') : '—');
+// предупреждение в форме заселения: какие брони уже есть на эту комнату
+function bookWarn(key) {
+  const t = today();
+  return uiBookBox(DB, bk().filter((b) => b.key == key && b.to >= t).sort((a, b) => a.from.localeCompare(b.from)), freeAt(key, t, t) < 1);
+}
 function fromChip(b) {
   const d = diff(b.from);
   return d < 0
@@ -1270,7 +1312,17 @@ function addBook(key) {
   };
   if (!b.name && !b.sur) return toast('Укажите имя');
   if (!b.from || !b.to || b.to < b.from) return toast('Проверьте даты');
-  if (freeAt(key, b.from, b.to) < 1) return toast('На эти даты мест нет');
+  if (freeAt(key, b.from, b.to) < 1) {
+    const R_ = DB.people.filter((p) => p.key == key && (!p.out || p.out >= b.from)), L = bookIn(key, b.from, b.to);
+    return uiDialog({
+      title: 'Нет мест на эти даты',
+      body: `<p>В комнате <b>${key.replace('|', '-')}</b> с ${fdy(b.from)} по ${fdy(b.to)} все места заняты.</p>` +
+        (R_.length ? `<div class="bkw bad"><div class="bkw-h">${ico('users', 'sm')}Живут (${R_.length})</div>${R_.map((p) => `<div class="bkw-i"><b>${esc(nm(p))}</b> <span class="mu">· выезд ${fdy(p.out)}</span></div>`).join('')}</div>` : '') +
+        uiBookBox(DB, L, true, 'Брони'),
+      ok: 'Понятно', cancel: '',
+    });
+  }
+  b.by = me(); b.at = new Date().toISOString();
   bk().push(b);
   log('Бронь', `${nm(b)} → ${key}, ${b.from} — ${b.to}`);
   refresh();
