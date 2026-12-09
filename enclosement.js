@@ -326,10 +326,17 @@ function doArrive(id, k, third) {
   const e = DB.enc.find((x) => x.id == id);
   if (!e) return;
   if (!DB.rooms[k]) return doArriveNow(id, k, third);       // комнаты нет в проживании — просто отмечаем
+  // брони этой комнаты на даты проживания (кроме брони самого приехавшего)
+  const f = e.date || S.date, t = e.out || f;
+  const L = uiBooks(DB, k, f, t, (b) => same(b, e));
+  const live = DB.people.filter((p) => p.key === k && (!p.out || p.out >= f)).length;
+  const bad = !third && live + L.length >= 2;
   pkShow(`<div class="pkb" style="max-width:620px"><div class="mh"><div><h2>Заселение: ${esc(full(e))}</h2><div class="mu">${e.emp ? 'таб. № ' + esc(e.emp) + ' · ' : ''}комната ${kd(k)}${third ? ' (третьим)' : ''}</div></div>
     <button class="b g ic x" onclick="closePicker()">${ico('x')}</button></div>
+    ${uiBookBox(DB, L, bad, bad ? 'Места на эти даты забронированы' : '')}
+    ${bad ? '<div class="mu" style="margin:-6px 0 12px">Если заселить, человек займёт забронированное место — предупредите того, кто бронировал.</div>' : ''}
     ${rtField('ar-rt', rtGet(DB, e))}
-    <div class="mf"><button class="b" onclick="closePicker()">Отмена</button><button class="b p" onclick="arriveGo(${id},'${k}',${!!third})">${ico('check', 'sm')}Заселить</button></div></div>`);
+    <div class="mf"><button class="b" onclick="closePicker()">Отмена</button><button class="b ${bad ? 'd' : 'p'}" onclick="arriveGo(${id},'${k}',${!!third})">${ico('check', 'sm')}${bad ? 'Всё равно заселить' : 'Заселить'}</button></div></div>`);
 }
 function arriveGo(id, k, third) {
   const v = rtRead('ar-rt');

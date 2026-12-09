@@ -133,3 +133,34 @@ function rtSet(db, p, v) {
     upd: new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10) };
   return true;
 }
+
+// ───────── брони: общий вид предупреждений (Проживание и Enclosement) ─────────
+const uiFdy = (s) => (s ? String(s).split('-').reverse().join('.') : '—');
+const uiUser = (db, e) => ((db.roles || {})[e] || {}).name || e;
+// брони комнаты на период [f,t]; skip(b) — бронь самого заселяемого
+function uiBooks(db, key, f, t, skip) {
+  return (db.book || []).filter((b) => b.key == key && b.from <= t && b.to >= f && !(skip && skip(b))).sort((a, b) => a.from.localeCompare(b.from));
+}
+// блок со списком броней. bad=true — мест на эти даты нет (красный), иначе — просто есть брони (жёлтый)
+function uiBookBox(db, L, bad, title) {
+  if (!L.length) return '';
+  const nm = (b) => [b.name, b.sur].filter(Boolean).join(' ');
+  return `<div class="bkw${bad ? ' bad' : ''}"><div class="bkw-h">${ico('alert', 'sm')}${title || (bad ? 'Места на эти даты забронированы' : 'На эту комнату есть бронь')} (${L.length})</div>
+    ${L.map((b) => `<div class="bkw-i"><b>${uiEsc(nm(b))}</b>${b.emp ? ` <span class="mu">таб. ${uiEsc(b.emp)}</span>` : ''}${b.comp ? ` <span class="mu">· ${uiEsc(b.comp)}</span>` : ''}
+      <div class="mu">${ico('cal', 'sm')} с ${uiFdy(b.from)} по ${uiFdy(b.to)}${b.by ? ' · бронировал(а): ' + uiEsc(uiUser(db, b.by)) : ''}</div></div>`).join('')}</div>`;
+}
+// стилизованное окно вместо confirm/alert. Возвращает Promise<boolean>
+function uiDialog({ title, body, ok = 'OK', cancel = 'Отмена', danger = false }) {
+  return new Promise((res) => {
+    let d = document.getElementById('uidlg');
+    if (!d) { d = document.createElement('div'); d.id = 'uidlg'; d.className = 'pk'; document.body.appendChild(d); }
+    const done = (v) => { d.style.display = 'none'; d.innerHTML = ''; document.removeEventListener('keydown', key); res(v); };
+    const key = (e) => { if (e.key === 'Escape') done(false); };
+    d.innerHTML = `<div class="card dlg"><div class="mh"><div><h2>${title}</h2></div></div>${body}
+      <div class="mf">${cancel ? `<button class="b ro-ok" data-v="0">${cancel}</button>` : ''}<button class="b ro-ok ${danger ? 'd' : 'p'}" data-v="1">${ok}</button></div></div>`;
+    d.onclick = (e) => { const b = e.target.closest('button[data-v]'); if (b) done(b.dataset.v === '1'); else if (e.target === d) done(false); };
+    document.addEventListener('keydown', key);
+    d.style.display = 'block';
+    d.querySelector('button[data-v="1"]').focus();
+  });
+}

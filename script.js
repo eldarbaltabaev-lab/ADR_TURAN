@@ -1086,7 +1086,7 @@ function fillIn(n, u, s, e) {
   $('#fe').value = decodeURIComponent(e || '');
   $('#fe').focus();
 }
-function doIn(key) {
+async function doIn(key) {
   const p = {
     id: newId(),
     key,
@@ -1104,7 +1104,13 @@ function doIn(key) {
   // конфликт с бронью: брони могли появиться с другого компьютера, пока форма была открыта
   if (freeAt(key, p.in, p.out || p.in) < 1) {
     const L = bookIn(key, p.in, p.out || p.in);
-    if (!confirm(`В комнате ${key.replace('|', '-')} на эти даты места забронированы:\n\n${L.map((b) => '• ' + bookTxt(b)).join('\n')}\n\nВсё равно заселить ${nm(p)}?`)) return;
+    const go = await uiDialog({
+      title: 'Комната ' + key.replace('|', '-') + ' забронирована',
+      body: `<p>Вы заселяете <b>${esc(nm(p))}</b> с ${fdy(p.in)} по ${fdy(p.out)}, но свободных мест на эти даты нет из-за брони:</p>${uiBookBox(DB, L, true)}`,
+      ok: 'Всё равно заселить', cancel: 'Отмена', danger: true,
+    });
+    if (!go) return;
+    if (DB.people.filter((x) => x.key == key).length >= 2) return toast('Мест нет — сначала выселите жильца');
     log('Заселение поверх брони', `${nm(p)} → ${key}; бронь: ${L.map(nm).join(', ')}`);
   }
   DB.people.push(p);
@@ -1278,14 +1284,10 @@ function freeAt(key, f, t) {
 // брони комнаты, пересекающиеся с периодом [f,t]
 const bookIn = (key, f, t) => bk().filter((b) => b.key == key && bOver(b, f, t)).sort((a, b) => a.from.localeCompare(b.from));
 const fdy = (s) => (s ? s.split('-').reverse().join('.') : '—');
-const bookTxt = (b) => `${nm(b)}${b.emp ? ' (таб. ' + b.emp + ')' : ''}${b.comp ? ', ' + b.comp : ''} — с ${fdy(b.from)} по ${fdy(b.to)}${b.by ? ', бронировал(а): ' + userName(b.by) : ''}`;
 // предупреждение в форме заселения: какие брони уже есть на эту комнату
 function bookWarn(key) {
-  const L = bk().filter((b) => b.key == key && b.to >= today()).sort((a, b) => a.from.localeCompare(b.from));
-  if (!L.length) return '';
-  return `<div class="hint" style="margin:0 0 14px;border-color:var(--yl);background:var(--yl-s)"><b>${ico('alert', 'sm')}На эту комнату есть бронь (${L.length}):</b>
-    <ul style="margin:6px 0 0 18px;padding:0">${L.map((b) => `<li>${esc(bookTxt(b))}</li>`).join('')}</ul>
-    <div class="mu" style="margin-top:6px">Проверьте даты выезда — заселение поверх брони займёт забронированное место.</div></div>`;
+  const t = today();
+  return uiBookBox(DB, bk().filter((b) => b.key == key && b.to >= t).sort((a, b) => a.from.localeCompare(b.from)), freeAt(key, t, t) < 1);
 }
 function fromChip(b) {
   const d = diff(b.from);
@@ -1312,9 +1314,13 @@ function addBook(key) {
   if (!b.from || !b.to || b.to < b.from) return toast('Проверьте даты');
   if (freeAt(key, b.from, b.to) < 1) {
     const R_ = DB.people.filter((p) => p.key == key && (!p.out || p.out >= b.from)), L = bookIn(key, b.from, b.to);
-    return alert(`На эти даты в комнате ${key.replace('|', '-')} мест нет.\n\n` +
-      (R_.length ? 'Живут:\n' + R_.map((p) => `• ${nm(p)}, выезд ${fdy(p.out)}`).join('\n') + '\n\n' : '') +
-      (L.length ? 'Брони:\n' + L.map((x) => '• ' + bookTxt(x)).join('\n') : ''));
+    return uiDialog({
+      title: 'Нет мест на эти даты',
+      body: `<p>В комнате <b>${key.replace('|', '-')}</b> с ${fdy(b.from)} по ${fdy(b.to)} все места заняты.</p>` +
+        (R_.length ? `<div class="bkw bad"><div class="bkw-h">${ico('users', 'sm')}Живут (${R_.length})</div>${R_.map((p) => `<div class="bkw-i"><b>${esc(nm(p))}</b> <span class="mu">· выезд ${fdy(p.out)}</span></div>`).join('')}</div>` : '') +
+        uiBookBox(DB, L, true, 'Брони'),
+      ok: 'Понятно', cancel: '',
+    });
   }
   b.by = me(); b.at = new Date().toISOString();
   bk().push(b);
