@@ -289,7 +289,23 @@ function askRoom(id, ar) {
 }
 const qGo = (id, k, third) => { closePicker(); doArrive(id, k, third); };
 const qOther = (id) => { closePicker(); pickFor(id); };
+// перед заселением — окно с выбором рейтинга (необязательно)
 function doArrive(id, k, third) {
+  load();
+  const e = DB.enc.find((x) => x.id == id);
+  if (!e) return;
+  if (!DB.rooms[k]) return doArriveNow(id, k, third);       // комнаты нет в проживании — просто отмечаем
+  pkShow(`<div class="pkb" style="max-width:620px"><div class="mh"><div><h2>Заселение: ${esc(full(e))}</h2><div class="mu">${e.emp ? 'таб. № ' + esc(e.emp) + ' · ' : ''}комната ${kd(k)}${third ? ' (третьим)' : ''}</div></div>
+    <button class="b g ic x" onclick="closePicker()">${ico('x')}</button></div>
+    ${rtField('ar-rt', rtGet(DB, e))}
+    <div class="mf"><button class="b" onclick="closePicker()">Отмена</button><button class="b p" onclick="arriveGo(${id},'${k}',${!!third})">${ico('check', 'sm')}Заселить</button></div></div>`);
+}
+function arriveGo(id, k, third) {
+  const v = rtRead('ar-rt');
+  closePicker();
+  doArriveNow(id, k, third, v);
+}
+function doArriveNow(id, k, third, v) {
   mut(() => {
     const e = DB.enc.find((x) => x.id == id), r = DB.rooms[k];
     if (!r) { e.done = true; return toast('Отмечен (комнаты нет в проживании: ' + (e.block || '—') + ')'); }
@@ -300,6 +316,7 @@ function doArrive(id, k, third) {
     DB.people.push(p); e.pid = p.id; e.block = r.b; e.room = String(r.n); e.done = true;
     if (ar && e.emp && !ar.a.emp) ar.a.emp = e.emp;                         // запоминаем табельный № в закреплении
     DB.book = DB.book.filter((b) => !(b.key === k && same(b, e)));
+    if (rtSet(DB, p, v)) log('Рейтинг', `${full(p)}: ${v.s}/5 (при заселении)`);
     log('Заселение (Enclosement)', `${full(e)} → ${k}${p.third ? ' (третьим)' : ''}`);
     toast('Заселён в ' + kd(k) + (p.third ? ' третьим' : ''));
   });
