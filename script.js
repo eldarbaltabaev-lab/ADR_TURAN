@@ -829,6 +829,10 @@ function roomTabIn(r, key, res) {
     ${fld('Вахта', `<select id="fs">${opts(['A', 'B'], '', 'Не указана')}</select>`)}
   </div>
   <div id="fe-note"></div>
+  <div class="grid2" style="margin-top:12px">
+    <div class="fld"><span>Рейтинг (необязательно)</span><div class="row" style="margin:0;min-height:38px"><span id="in-stars" data-s="0">${inStars(0)}</span><button class="b g s" onclick="pickIn(0)">Без оценки</button></div></div>
+    ${fld('Комментарий к рейтингу', '<input id="in-note" placeholder="Например: порядок, без замечаний">')}
+  </div>
   <div class="row end" style="margin-top:14px">${fld('Дата выезда', `<input id="fo" type="date" value="${addDays(today(), 15)}">`, 'sm')}
     ${[15, 16].map((n) => `<button class="b" onclick="$('#fo').value=addDays(today(),${n})">+${n} дн.</button>`).join('')}
     <button class="b p" style="margin-left:auto" onclick="doIn('${key}')">${ico('check', 'sm')}Заселить</button></div>`;
@@ -924,6 +928,9 @@ function lookupEmp(e) {
   const rt = rOf(found);
   $('#fe-note').innerHTML = rt && rt.s <= 2
     ? `<div class="card warn tight" style="margin-top:12px">${ico('alert', 'sm')} <b>Низкий рейтинг: ${rt.s}/5.</b> ${esc(rt.note || '')}</div>` : '';
+  // уже есть оценка — подставляем её, сотрудник может изменить
+  pickIn(rt?.s || 0);
+  $('#in-note').value = rt?.note || '';
   toast('Сотрудник найден: ' + nm(found));
 }
 
@@ -974,6 +981,16 @@ function fillIn(n, u, s, e) {
   $('#fe').value = decodeURIComponent(e || '');
   $('#fe').focus();
 }
+// выбор звёзд в форме заселения
+function inStars(s) {
+  return `<span class="stars ed lg">${[1, 2, 3, 4, 5].map((i) => `<svg viewBox="0 0 24 24" class="${i <= s ? 'on' : ''}" onclick="pickIn(${i})"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>`).join('')}</span>${s ? `<span class="rt-n">${s}/5</span>` : '<span class="mu" style="margin-left:6px">нет оценки</span>'}`;
+}
+function pickIn(s) {
+  const el = $('#in-stars');
+  if (!el) return;
+  el.dataset.s = s;
+  el.innerHTML = inStars(s);
+}
 function doIn(key) {
   const p = {
     id: newId(),
@@ -991,6 +1008,13 @@ function doIn(key) {
   if (DB.people.filter((x) => x.key == key).length >= 2) return toast('Мест нет — сначала выселите жильца');
   DB.people.push(p);
   log('Заселение', `${nm(p)} → ${key}, до ${p.out}`);
+  // рейтинг, выбранный при заселении
+  const rs = +($('#in-stars')?.dataset.s || 0), rn = ($('#in-note')?.value || '').trim();
+  if (rs) {
+    const R = rts(), k = rk(p);
+    R[k] = { ...(R[k] || {}), s: rs, note: rn || R[k]?.note || '', name: p.name, sur: p.sur, emp: p.emp, comp: p.comp, dept: p.dept, upd: today() };
+    log('Рейтинг', `${nm(p)}: ${rs}/5 (при заселении)`);
+  }
   S.mt = 'res';
   refresh();
   toast('Заселён');
