@@ -1764,7 +1764,10 @@ function pComments() {
 
 // ── сообщения между аккаунтами ──
 const msgs = () => DB.msgs || (DB.msgs = []);
-const myMsgs = () => msgs().filter((m) => m.to === 'all' || m.to === me() || m.from === me());
+// Сообщения общие на все городки. to: почта | 'all' (все в своём городке) | 'camp:<id>' (все в городке) | 'camp:*' (все городки)
+const mCamp = (m) => m.camp || 'turan';
+const campName = (id) => (CAMP_LIST.find((c) => c.id === id) || {}).title || id;
+const myMsgs = () => msgs().filter((m) => m.from === me() || m.to === me() || m.to === 'camp:*' || m.to === 'camp:' + CAMP.id || (m.to === 'all' && mCamp(m) === CAMP.id));
 const unread = () => myMsgs().filter((m) => m.from !== me() && !(m.read || []).includes(me())).length;
 function msgBadge() {
   const b = $('#msg-btn');
@@ -1775,20 +1778,40 @@ function msgBadge() {
   if (n > (S.lastUnread ?? n)) toast('Новое сообщение');
   S.lastUnread = n;
 }
-function openMsgs() {
+// пользователи других городков: подгружаются при открытии окна сообщений
+S.dir = S.dir || {};
+const dirName = (e) => { for (const id in S.dir) if (S.dir[id][e]) return [S.dir[id][e].name || e, id]; return [userName(e), null]; };
+const whoT = (e, camp) => {
+  if (e === me()) return 'Вы';
+  const [n, id] = (DB.roles || {})[e] ? [userName(e), CAMP.id] : dirName(e);
+  const c = id || camp;
+  return esc(n) + (c && c !== CAMP.id ? ` <span class="c">${esc(campName(c))}</span>` : '');
+};
+const toT = (m) => m.to === 'all' ? (mCamp(m) === CAMP.id ? 'всем' : 'всем в ' + esc(campName(mCamp(m))))
+  : m.to === 'camp:*' ? 'всем городкам' : m.to.startsWith('camp:') ? 'всем в ' + esc(campName(m.to.slice(5)))
+  : m.to === me() ? 'вам' : whoT(m.to);
+function openMsgs(fetched) {
   S.open = null;
-  const users = Object.keys(DB.roles || {}).filter((e) => e !== me());
+  if (!fetched && window.sbDirectory) window.sbDirectory().then((d) => { S.dir = d; if ($('#ms-to') && $('#ov').classList.contains('on')) openMsgs(true); });
+  const keep = $('#ms-t') ? [$('#ms-to').value, $('#ms-t').value] : null;
+  const own = Object.keys(DB.roles || {}).filter((e) => e !== me());
+  const others = CAMP_LIST.filter((c) => c.id !== CAMP.id);
+  const opt = (v, t) => `<option value="${esc(v)}">${esc(t)}</option>`;
+  const sel = opt('all', 'Всем в ' + CAMP.title) + own.map((e) => opt(e, userName(e))).join('')
+    + others.map((c) => `<optgroup label="${esc(c.title)}">${opt('camp:' + c.id, 'Всем в ' + c.title)}${Object.entries(S.dir[c.id] || {}).filter(([e]) => e !== me()).map(([e, u]) => opt(e, u.name || e)).join('')}</optgroup>`).join('')
+    + opt('camp:*', 'Всем городкам');
   const L = myMsgs().sort((a, b) => b.at.localeCompare(a.at)).slice(0, 100);
   const isNew = (m) => m.from !== me() && !(m.read || []).includes(me());
-  $('#md').innerHTML = `<div class="mh"><div><h2>Сообщения</h2><div class="mu">Вы: ${esc(userName(me()))}</div></div>
+  $('#md').innerHTML = `<div class="mh"><div><h2>Сообщения</h2><div class="mu">Вы: ${esc(userName(me()))} · ${esc(CAMP.title)}</div></div>
     <button class="b g ic x" onclick="closeM()">${ico('x')}</button></div>
-    <div class="row end" style="margin:0">${fld('Кому', `<select id="ms-to" class="ro-ok"><option value="all">Всем</option>${users.map((e) => `<option value="${esc(e)}">${esc(userName(e))}</option>`).join('')}</select>`)}</div>
+    <div class="row end" style="margin:0">${fld('Кому', `<select id="ms-to" class="ro-ok">${sel}</select>`)}</div>
     <textarea id="ms-t" rows="3" style="width:100%;margin-top:10px" placeholder="Текст сообщения"></textarea>
     <div class="mf" style="margin-top:12px"><button class="b p ro-ok" onclick="sendMsg()">${ico('send', 'sm')}Отправить</button></div>
     <div class="sec-t" style="margin:20px 0 10px">Переписка</div>
     ${L.length ? `<div class="lst">${L.map((m) => `<div class="it msg${isNew(m) ? ' new' : ''}${m.from === me() ? ' mine' : ''}"><div style="flex:1;min-width:0">
-      <div class="row" style="margin:0 0 4px;gap:8px"><b>${m.from === me() ? 'Вы' : esc(userName(m.from))}</b><span class="mu">→ ${m.to === 'all' ? 'всем' : m.to === me() ? 'вам' : esc(userName(m.to))} · ${fdt(m.at)}</span>${isNew(m) ? '<span class="c a">новое</span>' : ''}</div>
+      <div class="row" style="margin:0 0 4px;gap:8px"><b>${whoT(m.from, mCamp(m))}</b><span class="mu">→ ${toT(m)} · ${fdt(m.at)}</span>${isNew(m) ? '<span class="c a">новое</span>' : ''}</div>
       <div class="cm-t">${esc(m.text)}</div></div></div>`).join('')}</div>` : '<div class="mu">Сообщений пока нет</div>'}`;
+  if (keep) { if ([...$('#ms-to').options].some((o) => o.value === keep[0])) $('#ms-to').value = keep[0]; $('#ms-t').value = keep[1]; }
   $('#ov').classList.add('on');
   // отмечаем прочитанными
   let ch = false;
@@ -1798,8 +1821,9 @@ function openMsgs() {
 function sendMsg() {
   const text = $('#ms-t').value.trim();
   if (!text) return toast('Напишите сообщение');
-  msgs().push({ id: newId(), from: me(), to: $('#ms-to').value, text, at: new Date().toISOString(), read: [me()] });
-  saveSoc(); openMsgs(); toast('Отправлено');
+  msgs().push({ id: newId(), from: me(), camp: CAMP.id, to: $('#ms-to').value, text, at: new Date().toISOString(), read: [me()] });
+  $('#ms-t').value = '';
+  saveSoc(); openMsgs(true); toast('Отправлено');
 }
 
 // ── пользователи и роли (Данные → Пользователи) ──
