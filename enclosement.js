@@ -371,7 +371,16 @@ function saveCompanies() {
 }
 
 // ───────── ЗАКРЕПЛЁННЫЕ КОМНАТЫ, ВЫБОР КОМНАТЫ ДЛЯ ЧЕЛОВЕКА, ЗАСЕЛЕНИЕ ─────────
-const nrm = (s) => String(s || '').toLowerCase().replace(/[^a-zа-яәғқңөұүһі0-9]/g, '');
+// ключ имени для сравнения независимо от алфавита: «Садыков» и «Sadykov», «Жексенбаев» и «Zheksenbayev» дают одно и то же.
+// Кириллица (с казахскими буквами) переводится в латиницу, затем сглаживаются разные варианты написания (kh/h, zh/j, y/i, двойные буквы).
+const TR = Object.fromEntries([...'абвгдеёжзийклмнопрстуфхцчшщъыьэюяәғқңөұүһі'].map((c, i) =>
+  [c, ['a','b','v','g','d','e','e','zh','z','i','i','k','l','m','n','o','p','r','s','t','u','f','kh','ts','ch','sh','sch','','y','','e','yu','ya','a','g','k','n','o','u','u','h','i'][i]]));
+const nrm = (s) => {
+  let t = [...String(s || '').toLowerCase()].map((c) => TR[c] ?? c).join('').replace(/[^a-z]/g, '');
+  [['sch', 'sh'], ['kh', 'h'], ['dzh', 'j'], ['zh', 'j'], ['ts', 'c'], ['ch', 'c'], ['sh', 's'], ['yu', 'u'], ['iu', 'u'], ['ya', 'a'], ['ia', 'a'], ['ye', 'e'], ['yo', 'o'], ['q', 'k'], ['x', 'ks'], ['w', 'v'], ['y', 'i']]
+    .forEach(([a, b]) => (t = t.split(a).join(b)));
+  return t.replace(/(.)\1+/g, '$1');
+};
 const kd = (k) => k.replace('|', '-');
 const outTxt = (p) => (p.out ? 'выезд ' + p.out.split('-').reverse().slice(0, 2).join('.') : 'дата выезда не указана');
 
