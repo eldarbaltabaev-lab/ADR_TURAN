@@ -4,7 +4,7 @@
 (function () {
   const SB_URL = 'https://icvivxzjqegkmyblohxm.supabase.co';
   const SB_KEY = 'sb_publishable_TNIXU5f0j7TTGeeYAjbopQ_55Rt2mq_';
-  const LS = CAMP.ls, LS_SYNC = LS + '_sync', LS_DIRTY = LS + '_dirty';
+  const LS = CAMP.ls, LS_SYNC = LS + '_sync', LS_DIRTY = LS + '_dirty', LS_TS = LS + '_ts';
   // таблица в базе: у каждого городка свои (permanent_rooms …); рейтинг (rates) и сообщения (msgs) — общие на все городки
   const SHARED = new Set(['rates', 'msgs']);
   const T = (t) => (SHARED.has(t) ? t : CAMP.prefix + t);
@@ -46,7 +46,15 @@
   let subscribed = false, wasSubscribed = false, uiTimer = null, pendingUI = false;
   const lsGet = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
   const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
-  const persist = () => lsSet(LS, JSON.stringify(DB));
+  const persist = () => { clearTimeout(persistTimer); persistTimer = null; lsSet(LS, JSON.stringify(DB)); lsSet(LS_TS, JSON.stringify(TS)); };
+  // при потоке изменений из облака (кто-то загрузил ADR) сохраняем на диск один раз, а не на каждую строку
+  let persistTimer = null;
+  const persistSoon = () => { if (!persistTimer) persistTimer = setTimeout(persist, 400); };
+  window.addEventListener('pagehide', () => { if (persistTimer) persist(); });
+  // время последнего изменения в облаке по каждой таблице: при следующем входе скачиваем только то, что новее
+  let TS = {};
+  try { TS = JSON.parse(lsGet(LS_TS) || '{}') || {}; } catch (e) { TS = {}; }
+  const seen = (t, at) => { if (at && (!TS[t] || at > TS[t])) TS[t] = at; };
   // JSON с отсортированными ключами: Postgres хранит jsonb в своём порядке, сравнивать надо независимо от порядка
   const stab = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.keys(x).sort().reduce((o, kk) => ((o[kk] = x[kk]), o), {}) : x));
 
@@ -122,10 +130,11 @@
     const id = p.eventType === 'DELETE' ? p.old && p.old.id : p.new && p.new.id;
     if (id == null) return;
     const S_ = SNAP[t] || (SNAP[t] = new Map());
+    if (p.new && p.new.updated_at) { seen(t, p.new.updated_at); persistSoon(); }
     if (p.eventType === 'DELETE') { if (!S_.has(id)) return; S_.delete(id); dbRemove(t, id); }
     else { const j = stab(p.new.data); if (S_.get(id) === j) return; S_.set(id, j); dbPut(t, id, p.new.data); }
     if (t === 'kv' && id === 'roles') computeRole();
-    persist(); notify();
+    persistSoon(); notify();
   }
   // перерисовать экран, но не мешать, пока человек печатает в поле
   function notify() {
@@ -140,15 +149,61 @@
   document.addEventListener('focusout', () => { if (pendingUI) setTimeout(notify, 500); });
 
   // ───────── загрузка из облака ─────────
-  async function fetchAll(t) {
+  // постранично (не больше 1000 строк за запрос); since — только изменённые позже этого времени
+  async function fetchRows(t, cols, since) {
     let all = [], from = 0;
     for (;;) {
-      const { data, error } = await sb.from(T(t)).select('id,data').order('id').range(from, from + 999);
+      let q = sb.from(T(t)).select(cols);
+      if (since) q = q.gt('updated_at', since);
+      const { data, error } = await q.order('id').range(from, from + 999);
       if (error) throw error;
       all = all.concat(data);
       if (data.length < 1000) return all;
       from += 1000;
     }
+  }
+  let hasTs = true;                                   // есть ли в базе столбец updated_at (supabase/incremental_sync.sql)
+  async function fetchAll(t) {
+    if (hasTs) {
+      try { const R = await fetchRows(t, 'id,data,updated_at'); delete TS[t]; R.forEach((r) => seen(t, r.updated_at)); return R; }
+      catch (e) { if (!/updated_at/.test(e.message || '')) throw e; hasTs = false; }
+    }
+    return fetchRows(t, 'id,data');
+  }
+  // запас по времени: запись, сохранённая чуть раньше, могла стать видна чуть позже
+  const back = (at) => new Date(new Date(at).getTime() - 120000).toISOString();
+  // быстрый вход: локальная копия совпадает с облаком на момент прошлой синхронизации —
+  // скачиваем только изменённые строки и список номеров (чтобы заметить удалённые)
+  async function bootQuick() {
+    const ch = {}, ids = {};
+    for (const t of TABLES) {
+      if (!TS[t]) {                                   // для таблицы нет отметки (пустая или новая) — берём целиком
+        try { ch[t] = await fetchRows(t, 'id,data,updated_at'); ids[t] = 'all'; avail[t] = true; }
+        catch (e) { if (!OPTIONAL.has(t)) throw e; avail[t] = false; ch[t] = []; ids[t] = null; }
+        continue;
+      }
+      try {
+        ch[t] = await fetchRows(t, 'id,data,updated_at', back(TS[t]));
+        ids[t] = t === 'kv' ? null : new Set((await fetchRows(t, 'id')).map((r) => r.id));
+        avail[t] = true;
+      } catch (e) { if (!OPTIONAL.has(t)) throw e; avail[t] = false; ch[t] = []; ids[t] = null; }
+    }
+    SNAP = {};
+    let n = 0;
+    TABLES.forEach((t) => {
+      if (!avail[t]) return;
+      if (ids[t] === 'all') ids[t] = new Set(ch[t].map((r) => r.id));
+      const snap = (SNAP[t] = rowsOf(t));
+      if (ids[t] && t !== 'kv' && ids[t].size) snap.forEach   /* пустой ответ — не повод стереть всё локально */((_, id) => { if (!ids[t].has(id)) { snap.delete(id); dbRemove(t, id); n++; } });
+      ch[t].forEach((r) => {
+        seen(t, r.updated_at);
+        if (t === 'kv' && r.id === 'rating' && avail.rates) return;
+        const j = stab(r.data);
+        if (snap.get(r.id) === j) return;
+        snap.set(r.id, j); dbPut(t, r.id, r.data); n++;
+      });
+    });
+    console.info('sync: быстрый вход, изменений из облака —', n);
   }
   function applyCloud(raw, mode) {
     SNAP = {};
@@ -174,6 +229,15 @@
   }
   async function boot(silent) {
     badge('load');
+    const localHas0 = (DB.people && DB.people.length) || Object.keys(DB.rooms || {}).length;
+    if (hasTs && localHas0 && lsGet(LS_SYNC) === '1' && lsGet(LS_DIRTY) !== '1' && Object.keys(TS).length) {
+      try {
+        await bootQuick();
+        computeRole();
+        ready = true; persist(); notify(); subscribe(); badge('ok');
+        return;
+      } catch (e) { console.warn('sync: быстрый вход не удался, загружаем всё', e); }
+    }
     const raw = {};
     try {
       for (const t of TABLES) {
@@ -329,6 +393,6 @@
     if (data && data.session) signedIn(data.session.user); else showLogin();
   }
   // для тестов
-  window.__sbTest = { stab, rowsOf, applyCloud, onRemote, pushTable, setClient: (c) => { sb = c; }, snap: () => SNAP, setReady: (v) => { ready = v; } };
+  window.__sbTest = { stab, rowsOf, applyCloud, boot, onRemote, pushTable, setClient: (c) => { sb = c; }, snap: () => SNAP, setReady: (v) => { ready = v; } };
   if (!window.__SB_NO_START) start();
 })();

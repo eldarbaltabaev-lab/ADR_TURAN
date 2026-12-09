@@ -168,12 +168,18 @@ const idk = (e) => e.type + '|' + e.date + '|' + (e.emp ? 'e' + e.emp : 'n' + [n
 // слова имени без пометок: убираем всё с цифрами («09/12», «А8/1»), «over», одиночные буквы
 const words = (...a) => a.join(' ').split(/\s+/).filter((w) => w && !/\d/.test(w) && !/^over$/i.test(w)).map(nrm).filter((w) => w.length > 1);
 // тот же человек: таб. № совпал, или фамилия и имя из листа оба есть среди слов имени в списке (в любом порядке и алфавите)
+// слова имени человека из списка — считаем один раз на запись (кэш сбрасывается вместе с объектом)
+const WC = new WeakMap();
+const wordsOf = (x) => { let w = WC.get(x); if (!w || w.n !== x.name || w.s !== x.sur) { w = new Set(words(x.name, x.sur)); w.n = x.name; w.s = x.sur; WC.set(x, w); } return w; };
+// фамилия и имя записи Enclosement (первые слова) — тоже один раз на запись
+const EC = new WeakMap();
+const keyOf = (e) => { let k = EC.get(e); if (!k || k.n !== e.name || k.s !== e.sur) { k = { n: e.name, s: e.sur, a: words(e.sur)[0], b: words(e.name)[0] }; EC.set(e, k); } return k; };
 function samePerson(e, x) {
   if (e.emp && x.emp && String(x.emp) === String(e.emp)) return true;
-  const a = words(e.sur), b = words(e.name);
-  if (!a.length || !b.length) return false;
-  const W = words(x.name, x.sur);
-  return W.includes(a[0]) && W.includes(b[0]);
+  const k = keyOf(e);
+  if (!k.a || !k.b) return false;
+  const W = wordsOf(x);
+  return W.has(k.a) && W.has(k.b);
 }
 function whereIn(db, e) {
   const hit = (x) => samePerson(e, x);
@@ -370,7 +376,15 @@ function saveCompanies() {
 // Кириллица (с казахскими буквами) переводится в латиницу, затем сглаживаются разные варианты написания (kh/h, zh/j, y/i, двойные буквы).
 const TR = Object.fromEntries([...'абвгдеёжзийклмнопрстуфхцчшщъыьэюяәғқңөұүһі'].map((c, i) =>
   [c, ['a','b','v','g','d','e','e','zh','z','i','i','k','l','m','n','o','p','r','s','t','u','f','kh','ts','ch','sh','sch','','y','','e','yu','ya','a','g','k','n','o','u','u','h','i'][i]]));
+// перевод имени в латинский ключ — дорогой, поэтому запоминаем результат для каждой строки
+const NRM = new Map();
 const nrm = (s) => {
+  s = String(s || '');
+  let t = NRM.get(s);
+  if (t === undefined) { t = nrm0(s); if (NRM.size > 50000) NRM.clear(); NRM.set(s, t); }
+  return t;
+};
+const nrm0 = (s) => {
   let t = [...String(s || '').toLowerCase()].map((c) => TR[c] ?? c).join('').replace(/[^a-z]/g, '');
   [['sch', 'sh'], ['kh', 'h'], ['dzh', 'j'], ['zh', 'j'], ['ts', 'c'], ['ch', 'c'], ['sh', 's'], ['yu', 'u'], ['iu', 'u'], ['ya', 'a'], ['ia', 'a'], ['ye', 'e'], ['yo', 'o'], ['q', 'k'], ['x', 'ks'], ['w', 'v'], ['y', 'i']]
     .forEach(([a, b]) => (t = t.split(a).join(b)));

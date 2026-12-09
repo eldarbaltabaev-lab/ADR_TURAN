@@ -1127,10 +1127,13 @@ async function doIn(key) {
   toast('Заселён');
 }
 // табельный номер закрепления: сохранённый или найденный у проживающего с тем же именем
-function asgEmp(a) {
+// ix — справочник «имя → проживающие» (для длинных списков, чтобы не перебирать всех на каждой строке)
+const nameIdx = () => { const m = new Map(); DB.people.forEach((p) => { const n = nm(p).toLowerCase(); if (!m.has(n)) m.set(n, []); m.get(n).push(p); }); return m; };
+function asgEmp(a, ix) {
   if (a.emp) return a.emp;
   const n = nm(a).toLowerCase();
-  const p = n && (DB.people.find((p) => p.key == a.key && nm(p).toLowerCase() == n) || DB.people.find((p) => nm(p).toLowerCase() == n));
+  const L = n && (ix ? ix.get(n) || [] : DB.people.filter((p) => nm(p).toLowerCase() == n));
+  const p = n && (L.find((p) => p.key == a.key) || L[0]);
   return p ? p.emp || '' : '';
 }
 // подставить имя по табельному в форму закрепления: px — префикс полей ('a' — в карточке комнаты, 'p' — на странице)
@@ -1451,9 +1454,9 @@ function listA() {
     const c = a.shift + nm(a).toLowerCase();
     cnt[c] = (cnt[c] || 0) + 1;
   });
-  const I = idx(DB.people);
+  const I = idx(DB.people), NI = nameIdx();
   const L = DB.assign
-    .map((a) => ({ a, emp: asgEmp(a) }))
+    .map((a) => ({ a, emp: asgEmp(a, NI) }))
     .filter(({ a, emp }) =>
       (!e || normEmp(emp).includes(e)) &&
       (!q || (nm(a) + ' ' + a.key + ' ' + kd(a.key) + ' ' + a.shift + ' ' + emp).toLowerCase().includes(q)));
