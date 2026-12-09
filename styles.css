@@ -408,3 +408,15 @@ body.ro #md input, body.ro #md select:not(.ro-ok), body.ro .ctl input, body.ro t
 .dlg .mh h2 { font-size: 19px }
 .dlg p { margin: 0 0 12px; color: var(--tx) }
 .dlg button.b.d, .pkb button.b.d { background: var(--rd); color: #fff; border-color: var(--rd) }
+
+/* Enclosement: две таблицы рядом без горизонтальной прокрутки — компактные ячейки, кнопки в два ряда */
+table.enc { width: 100%; table-layout: fixed }
+table.enc th, table.enc td { padding: 9px 8px; overflow-wrap: anywhere }
+table.enc th:first-child, table.enc td:first-child { padding-left: 12px }
+table.enc td a { white-space: normal }
+table.enc td.act { white-space: normal; padding-right: 10px }
+table.enc .ea { display: grid; grid-template-columns: repeat(3, 30px); gap: 4px; justify-content: end }
+table.enc .ea .ea-m { grid-column: 1 / -1; width: 100%; padding: 0 6px }
+table.enc .ea .b + .b { margin-left: 0 }
+table.enc .c { white-space: normal }
+table.enc td:first-child, table.enc td:nth-child(2) { overflow-wrap: normal; white-space: nowrap }
