@@ -26,6 +26,9 @@ const S = {
   open: null,
   mt: 'res',
   dashDept: '',
+  dashComp: '',
+  dashBlk: '',
+  dashEmpty: false,
 };
 const iso = (d) =>
     new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10),
@@ -293,15 +296,22 @@ const PAGES = {
 };
 function go(p) {
   if (!PAGES[p]) p = 'dashboard';
+  DUP = null;
   S.page = p;
   if (!S.blk) S.blk = BL()[0] || '';
   const searching = p == 'board' && S.q.trim();
   $('#ptitle').textContent = searching ? 'Результаты поиска' : p == 'board' && S.blk ? 'Блок ' + S.blk : PAGES[p][0];
   $('#psub').textContent = searching ? 'По запросу «' + S.q.trim() + '»' : PAGES[p][1];
   $('#tabs').classList.toggle('on', p == 'board' && !searching);
-  $('#tabs').innerHTML = BL()
-    .map((b) => `<button class="${b == S.blk ? 'on' : ''}" onclick="S.blk='${b}';S.q='';$('#q').value='';go('board')">${b}</button>`)
-    .join('');
+  if (p == 'board' && !searching) {
+    const cnt = {};
+    DB.people.forEach((x) => { const b = DB.rooms[x.key]?.b; if (b) cnt[b] = (cnt[b] || 0) + 1; });
+    const tot = {};
+    Object.values(DB.rooms).forEach((r) => (tot[r.b] = (tot[r.b] || 0) + 2));
+    $('#tabs').innerHTML = BL()
+      .map((b) => `<button class="${b == S.blk ? 'on' : ''}" onclick="S.blk='${b}';S.q='';$('#q').value='';go('board')"><b>${b}</b><small>${Math.max(0, tot[b] - (cnt[b] || 0))} своб.</small></button>`)
+      .join('');
+  } else $('#tabs').innerHTML = '';
   document.querySelectorAll('#side nav button').forEach((b) => b.classList.toggle('on', b.dataset.p == p));
   if (location.hash.slice(1) !== p) history.replaceState(null, '', '#' + p);
   const n = DB.people.length,
@@ -344,80 +354,128 @@ function deptRooms(q) {
   return Object.values(DB.rooms).filter((r) => (r.dept ? m(r.dept) : (I[r.key] || []).some((p) => m(p.dept))));
 }
 const roomSort = (a, b) => a.b.localeCompare(b.b, 0, { numeric: true }) || a.n - b.n;
+// Один и тот же человек числится в нескольких комнатах: совпадает таб. № или имя (если таб. № у кого-то не указан)
+let DUP = null; // сбрасывается при каждой перерисовке (go)
+function dupIdx() {
+  if (DUP) return DUP;
+  const nk = (p) => nm(p).toLowerCase().replace(/\s+/g, ' ');
+  const byE = {}, byN = {};
+  DB.people.forEach((p) => {
+    const e = normEmp(p.emp), n = nk(p);
+    if (e) (byE[e] ??= []).push(p);
+    if (n) (byN[n] ??= []).push(p);
+  });
+  DUP = new Map();
+  DB.people.forEach((p) => {
+    const e = normEmp(p.emp), same = new Set(e ? byE[e] : []);
+    (byN[nk(p)] || []).forEach((o) => { const oe = normEmp(o.emp); if (!e || !oe || oe === e) same.add(o); });
+    const keys = [...new Set([...same].filter((o) => o.key !== p.key).map((o) => o.key))];
+    if (keys.length) DUP.set(p.id, keys);
+  });
+  return DUP;
+}
+const dupIcon = (p) => {
+  const k = dupIdx().get(p.id);
+  return k ? `<span class="dup" title="Этот человек также числится в комнате ${k.map(kd).join(', ')} — нажмите, чтобы открыть" onclick="event.stopPropagation();openRoom('${k[0]}')">${ico('copy', 'sm')}${k.length > 1 ? k.length : ''}</span>` : '';
+};
 function roomCard(r, res, as, withBlock) {
   const n = res.length;
   const beds = Array.from({ length: Math.max(2, n) }, (_, i) => res[i])
     .map((p) => {
       if (!p) return '<div class="bed fr"><span>Свободно</span></div>';
       const rt = rOf(p);
-      return `<div class="bed"><span>${shB(p.shift)}${esc(nm(p))}${rt && rt.s <= 2 ? ` <span class="c r" title="Низкий рейтинг">${rt.s}★</span>` : ''}</span>${chip(p)}</div>`;
+      return `<div class="bed"><span>${shB(p.shift)}${esc(nm(p))}${dupIcon(p)}${rt && rt.s <= 2 ? ` <span class="c r" title="Низкий рейтинг">${rt.s}★</span>` : ''}</span>${chip(p)}</div>`;
     })
     .join('');
-  const icons = (as ? ico('link', 'sm') : '') + (bk().some((b) => b.key == r.key) ? ico('cal', 'sm') : '');
+  const nc = typeof cmOpen === 'function' ? cmOpen(r.key) : 0;
+  const icons = (as ? ico('link', 'sm') : '') + (bk().some((b) => b.key == r.key) ? ico('cal', 'sm') : '') +
+    (nc ? `<span class="cmb" title="Комментарии: ${nc}">${ico('msg', 'sm')}${nc}</span>` : '');
   return `<div class="rc ${n == 0 ? '' : n == 1 ? 'h' : 'f'}" onclick="openRoom('${r.key}')">
     <div class="t"><span>${withBlock ? r.b + '-' : ''}${r.n}${icons}</span><small title="${esc(r.dept)}">${esc(r.dept)}</small></div>${beds}</div>`;
 }
 
+// ───────── ДАШБОРД ─────────
+// Фильтры: департамент, компания (нажатие на строку сводки), блок, «только пустые».
+// Ровно эти комнаты уходят в экспорт.
+const compOfP = (p) => String(p.comp || '').trim() || 'Без компании';
+function dashScope() {
+  const q = S.dashDept.trim(), I = idx(DB.people);
+  let rooms = q ? deptRooms(q) : Object.values(DB.rooms);
+  if (S.dashBlk) rooms = rooms.filter((r) => r.b === S.dashBlk);
+  if (S.dashComp) rooms = rooms.filter((r) => (I[r.key] || []).some((p) => compOfP(p) === S.dashComp));
+  if (S.dashEmpty) rooms = rooms.filter((r) => !(I[r.key] || []).length);
+  return rooms.sort(roomSort);
+}
+function dashSet(k, v) { S[k] = v; pDashboard(); }
 function pDashboard() {
+  if (!Object.keys(DB.rooms).length) return ($('#main').innerHTML = empty);
   const deptsList = depts();
   const q = S.dashDept.trim(), m = deptMatcher(q);
   const blocks = BL();
+  if (S.dashBlk && !blocks.includes(S.dashBlk)) S.dashBlk = '';
   const I = idx(DB.people);
-  const rooms = q ? deptRooms(q) : Object.values(DB.rooms);
-  const people = q ? DB.people.filter((p) => m(p.dept)) : DB.people;
+  const rooms = dashScope();
+  const filtered = !!(q || S.dashBlk || S.dashComp || S.dashEmpty);
+  // сводка: люди по департаменту и блоку (компанию не фильтруем — чтобы можно было выбрать другую строку)
+  const people = DB.people.filter((p) => (!q || m(p.dept)) && (!S.dashBlk || DB.rooms[p.key]?.b === S.dashBlk));
+  const scopePeople = rooms.flatMap((r) => (I[r.key] || []).filter((p) => !S.dashComp || compOfP(p) === S.dashComp));
 
-  if (!Object.keys(DB.rooms).length) return ($('#main').innerHTML = empty);
-
-  // KPI по выбранной области
   const places = rooms.length * 2,
     occ = rooms.reduce((s, r) => s + Math.min(2, (I[r.key] || []).length), 0),
     freeRooms = rooms.filter((r) => !(I[r.key] || []).length).length,
-    soon = people.filter((p) => p.out && diff(p.out) <= 2).length,
+    soon = scopePeople.filter((p) => p.out && diff(p.out) <= 2).length,
     load = places ? Math.round((occ / places) * 100) : 0;
 
   const matrix = {};
   people.forEach((p) => {
-    const comp = p.comp || 'Без компании';
+    const comp = compOfP(p);
     if (!matrix[comp]) matrix[comp] = { total: 0 };
     const b = DB.rooms[p.key]?.b || '?';
     matrix[comp][b] = (matrix[comp][b] || 0) + 1;
     matrix[comp].total++;
   });
+  if (S.dashComp && !matrix[S.dashComp]) matrix[S.dashComp] = { total: 0 };
 
+  const what = [q && `департамент «${esc(q)}»`, S.dashComp && `компания «${esc(S.dashComp)}»`, S.dashBlk && `блок ${S.dashBlk}`, S.dashEmpty && 'только пустые'].filter(Boolean).join(' · ');
   let h = `<div class="card"><div class="row end" style="margin:0">
-     ${fld('Департамент', `<input type="text" id="dash-dept" list="dl-dash" placeholder="Все департаменты — начните вводить название" oninput="S.dashFocus=1;S.dashDept=this.value;clearTimeout(window.dt);window.dt=setTimeout(pDashboard,300)" value="${esc(S.dashDept)}">`)}
+     ${fld('Департамент', `<input type="text" id="dash-dept" list="dl-dash" placeholder="Все департаменты" oninput="S.dashFocus=1;S.dashDept=this.value;clearTimeout(window.dt);window.dt=setTimeout(pDashboard,300)" value="${esc(S.dashDept)}">`)}
      <datalist id="dl-dash">${deptsList.map((d) => `<option value="${esc(d)}">`).join('')}</datalist>
-     ${q ? `<button class="b" onclick="S.dashDept='';pDashboard()">${ico('x', 'sm')}Сбросить</button>` : ''}
-     <button class="b p" onclick="exportDashboard()" ${q && !rooms.length ? 'disabled' : ''}>${ico('down', 'sm')}Экспорт в Excel (ADR)</button>
+     ${fld('Компания', `<select onchange="dashSet('dashComp',this.value)">${opts(Object.keys(matrix).sort((a, b) => a.localeCompare(b, 'ru')), S.dashComp, 'Все компании')}</select>`)}
+     ${fld('Блок', `<select onchange="dashSet('dashBlk',this.value)">${opts(blocks, S.dashBlk, 'Все блоки')}</select>`, 'sm')}
+     <label class="chk" title="Выгрузить только комнаты, где никто не живёт"><input type="checkbox" ${S.dashEmpty ? 'checked' : ''} onchange="dashSet('dashEmpty',this.checked)"> Только пустые комнаты</label>
    </div>
-   <div class="mu" style="margin-top:10px">${q
-     ? `В файл попадут только комнаты департамента «${esc(q)}»: <b>${rooms.length}</b> ${rooms.length ? '' : '— ничего не найдено'}`
-     : `В файл попадут все комнаты лагеря: <b>${rooms.length}</b>. Выберите департамент, чтобы выгрузить только его комнаты.`}</div></div>`;
+   <div class="row" style="margin:14px 0 0">
+     <span class="mu">${filtered ? `Выбрано: ${what}. В файл попадут <b>${rooms.length}</b> комн.` : `В файл попадут все комнаты лагеря: <b>${rooms.length}</b>.`}</span>
+     <span class="sp" style="flex:1"></span>
+     ${filtered ? `<button class="b ro-ok" onclick="S.dashDept='';S.dashComp='';S.dashBlk='';S.dashEmpty=false;pDashboard()">${ico('x', 'sm')}Сбросить фильтры</button>` : ''}
+     <button class="b p ro-ok" onclick="exportDashboard()" ${!rooms.length ? 'disabled' : ''}>${ico('down', 'sm')}Экспорт в Excel (ADR)</button>
+   </div></div>`;
 
   h += `<div class="kpis">
     <div class="kpi a"><div class="l">Загрузка</div><div class="v">${load}%</div><div class="meter ${load >= 95 ? 'f' : load >= 80 ? 'h' : ''}"><i style="width:${load}%"></i></div></div>
     <div class="kpi"><div class="l">Занято мест</div><div class="v">${occ}</div><div class="s">из ${places}</div></div>
     <div class="kpi g"><div class="l">Свободно мест</div><div class="v">${Math.max(0, places - occ)}</div><div class="s">пустых комнат: ${freeRooms}</div></div>
-    <div class="kpi"><div class="l">Комнат</div><div class="v">${rooms.length}</div><div class="s">${q ? 'в департаменте' : 'в ' + blocks.length + ' блоках'}</div></div>
+    <div class="kpi"><div class="l">Комнат</div><div class="v">${rooms.length}</div><div class="s">${filtered ? 'по фильтру' : 'в ' + blocks.length + ' блоках'}</div></div>
     <div class="kpi ${soon ? 'r' : ''}"><div class="l">Выезд в ближайшие 2 дня</div><div class="v">${soon}</div><div class="s"><a href="#" onclick="go('out');return false" style="color:inherit">все выезды →</a></div></div>
   </div>`;
 
   const comps = Object.keys(matrix).sort((a, b) => a.localeCompare(b, 'ru'));
+  const shownB = S.dashBlk ? [S.dashBlk] : blocks;
   const colTot = {};
-  comps.forEach((c) => blocks.forEach((b) => (colTot[b] = (colTot[b] || 0) + (matrix[c][b] || 0))));
-  h += `<h3>Проживающие по компаниям и блокам <span class="cnt">${people.length}</span></h3>` +
-    `<div class="tw"><table class="matrix-table"><thead><tr><th class="sticky-col">Компания</th>${blocks.map((b) => `<th>${b}</th>`).join('')}<th class="tot">Всего</th></tr></thead><tbody>` +
+  comps.forEach((c) => shownB.forEach((b) => (colTot[b] = (colTot[b] || 0) + (matrix[c][b] || 0))));
+  h += `<h3>Проживающие по компаниям и блокам <span class="cnt">${people.length}</span><span class="mu" style="text-transform:none;letter-spacing:0;font-weight:400">· нажмите на компанию или блок, чтобы показать их комнаты</span></h3>` +
+    `<div class="tw"><table class="matrix-table"><thead><tr><th class="sticky-col">Компания</th>${shownB.map((b) => `<th class="clk${S.dashBlk === b ? ' sel' : ''}" onclick="dashSet('dashBlk',S.dashBlk==='${b}'?'':'${b}')" title="Показать блок ${b}">${b}</th>`).join('')}<th class="tot">Всего</th></tr></thead><tbody>` +
     (comps.length
-      ? comps.map((c) => `<tr><td class="sticky-col">${esc(c)}</td>${blocks.map((b) => { const v = matrix[c][b] || 0; return `<td class="${v ? '' : 'cell-zero'}">${v || '—'}</td>`; }).join('')}<td class="tot">${matrix[c].total}</td></tr>`).join('') +
-        `<tr><td class="sticky-col"><b>Итого</b></td>${blocks.map((b) => `<td><b>${colTot[b] || '—'}</b></td>`).join('')}<td class="tot">${people.length}</td></tr>`
-      : noRows(blocks.length + 2, 'Нет данных')) +
+      ? comps.map((c) => `<tr class="k${S.dashComp === c ? ' sel' : ''}" onclick="dashSet('dashComp',S.dashComp===decodeURIComponent('${qa(c)}')?'':decodeURIComponent('${qa(c)}'))" title="Показать комнаты компании"><td class="sticky-col">${esc(c)}</td>${shownB.map((b) => { const v = matrix[c][b] || 0; return `<td class="${v ? '' : 'cell-zero'}">${v || '—'}</td>`; }).join('')}<td class="tot">${matrix[c].total}</td></tr>`).join('') +
+        `<tr><td class="sticky-col"><b>Итого</b></td>${shownB.map((b) => `<td><b>${colTot[b] || '—'}</b></td>`).join('')}<td class="tot">${people.length}</td></tr>`
+      : noRows(shownB.length + 2, 'Нет данных')) +
     '</tbody></table></div>';
 
-  if (q) {
+  if (filtered) {
     const A = idx(DB.assign);
-    h += `<h3>Комнаты департамента <span class="cnt">${rooms.length}</span></h3>`;
+    h += `<h3>Комнаты по фильтру <span class="cnt">${rooms.length}</span></h3>`;
     h += rooms.length
-      ? `<div class="rgrid">${rooms.sort(roomSort).map((r) => roomCard(r, I[r.key] || [], (A[r.key] || []).length, true)).join('')}</div>`
+      ? `<div class="rgrid">${rooms.map((r) => roomCard(r, I[r.key] || [], (A[r.key] || []).length, true)).join('')}</div>`
       : '<div class="card empty">Ничего не найдено</div>';
   } else {
     h += `<h3>Блоки</h3><div class="tiles">`;
@@ -689,35 +747,37 @@ async function adrWrite(sheets) {
   return wb.xlsx.writeBuffer();
 }
 
-// scope — департамент; пусто → весь лагерь
-async function exportADR(scope) {
+// rooms — какие комнаты выгружать (по умолчанию весь лагерь), tag — подпись в имени файла
+async function exportADR(rooms, tag) {
   if (typeof ExcelJS === 'undefined') return alert('Библиотека ExcelJS не загрузилась (нужен интернет). Обновите страницу и попробуйте снова.');
   if (!Object.keys(DB.rooms).length) return toast('Нет данных для экспорта');
-  scope = String(scope || '').trim();
   let src = DB;
-  if (scope) {
-    const rs = deptRooms(scope);
-    if (!rs.length) return toast('У департамента «' + scope + '» нет комнат');
-    const keys = new Set(rs.map((r) => r.key)), rooms = {};
-    rs.forEach((r) => (rooms[r.key] = r));
-    src = { rooms, people: DB.people.filter((p) => keys.has(p.key)), assign: DB.assign.filter((a) => keys.has(a.key)) };
+  if (rooms) {
+    if (!rooms.length) return toast('Нет комнат для экспорта');
+    const keys = new Set(rooms.map((r) => r.key)), rm = {};
+    rooms.forEach((r) => (rm[r.key] = r));
+    src = { rooms: rm, people: DB.people.filter((p) => keys.has(p.key)), assign: DB.assign.filter((a) => keys.has(a.key)) };
   }
   try {
     toast('Готовлю Excel…');
     const buf = await adrWrite(adrPlan(src));
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
-    const tag = scope ? '_' + scope.replace(/[\\/:*?"<>|]+/g, ' ').trim().replace(/\s+/g, '_') : '';
-    a.download = today().split('-').reverse().join('_') + '_ADR_TURAN' + tag + '.xlsx';
+    const t = tag ? '_' + tag.replace(/[\\/:*?"<>|«»]+/g, ' ').trim().replace(/\s+/g, '_') : '';
+    a.download = today().split('-').reverse().join('_') + '_ADR_TURAN' + t + '.xlsx';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 3000);
-    toast(scope ? `Экспорт готов: ${Object.keys(src.rooms).length} комнат департамента` : 'Экспорт готов');
+    toast(rooms ? `Экспорт готов: ${Object.keys(src.rooms).length} комн.` : 'Экспорт готов');
   } catch (err) {
     console.error(err);
     alert('Ошибка экспорта: ' + err.message);
   }
 }
-function exportDashboard() { return exportADR(S.dashDept); }
+function exportDashboard() {
+  const f = !!(S.dashDept.trim() || S.dashBlk || S.dashComp || S.dashEmpty);
+  if (!f) return exportADR();
+  return exportADR(dashScope(), [S.dashDept.trim(), S.dashComp, S.dashBlk, S.dashEmpty ? 'empty' : ''].filter(Boolean).join(' '));
+}
 function report() { return exportADR(); }
 
 // ───────── БЛОКИ ─────────
@@ -779,7 +839,7 @@ function peopleTable(L, limit = 500) {
     ['ФИО', 'Таб. №', 'Компания', 'Департамент', 'Комната', 'Вахта', 'Рейтинг', 'До выезда'],
     L.slice(0, limit).map((p) => {
       const r = rOf(p);
-      return `<tr class="k" onclick="openRoom('${p.key}')"><td><b>${esc(nm(p))}</b></td><td>${esc(p.emp) || '<span class="mu">—</span>'}</td><td>${esc(p.comp)}</td><td>${esc(p.dept)}</td><td>${kd(p.key)}</td><td>${shB(p.shift)}</td><td>${stars(r?.s, rk(p))}</td><td>${chip(p)}</td></tr>`;
+      return `<tr class="k" onclick="openRoom('${p.key}')"><td><b>${esc(nm(p))}</b>${dupIcon(p)}</td><td>${esc(p.emp) || '<span class="mu">—</span>'}</td><td>${esc(p.comp)}</td><td>${esc(p.dept)}</td><td>${kd(p.key)}</td><td>${shB(p.shift)}</td><td>${stars(r?.s, rk(p))}</td><td>${chip(p)}</td></tr>`;
     }).join('') || noRows(8),
     L.length > limit ? `Показаны первые ${limit} из ${L.length} — уточните фильтр` : ''
   );
@@ -805,7 +865,7 @@ function roomTabRes(r, key, res) {
     .map((p) => {
       const rt = rOf(p);
       return `<div class="res">
-      <div class="hd"><b>${esc(nm(p))}</b>${p.shift ? `<span class="c a">Вахта ${p.shift}</span>` : ''}${chip(p)}
+      <div class="hd"><b>${esc(nm(p))}</b>${dupIcon(p)}${p.shift ? `<span class="c a">Вахта ${p.shift}</span>` : ''}${chip(p)}
         <button class="b g s ic" style="margin-left:auto" onclick="editPerson(${p.id})" title="Редактировать">${ico('edit', 'sm')}</button></div>
       <div class="meta"><span>Таб. № <b>${esc(p.emp) || '—'}</b></span><span>Компания <b>${esc(p.comp) || '—'}</b></span><span>Департамент <b>${esc(p.dept) || '—'}</b></span><span>Заезд <b>${fd(p.in)}</b></span></div>
       <div class="row" style="margin:0 0 12px">${stars(rt?.s, rk(p))}${rt?.s ? `<span class="rt-n">${rt.s}/5</span>` : '<span class="mu">нет оценки</span>'}

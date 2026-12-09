@@ -362,3 +362,21 @@ body.solo main { margin: 0 auto; padding: 28px 40px 64px }
   body.solo .top .logo { border: 0; padding: 0 }
   body.solo main { padding: 16px }
 }
+
+/* ───────── Кнопки блоков, дубли, фильтры дашборда ───────── */
+#tabs { gap: 10px; padding-top: 18px }
+#tabs button { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; min-width: 88px; height: 56px; padding: 0 18px; border-radius: 12px; line-height: 1.2 }
+#tabs button b { font-size: 17px; font-weight: 500 }
+#tabs button small { font-size: 11px; color: var(--mu); font-weight: 400 }
+#tabs button.on small { color: rgba(255, 255, 255, .85) }
+.dup { display: inline-flex; align-items: center; gap: 2px; color: var(--rd); background: var(--rd-s); border-radius: 5px; padding: 1px 4px; font-size: 11px; font-weight: 700; cursor: pointer; flex-shrink: 0 }
+.dup:hover { background: #f7d4d4 }
+.dup svg.i.sm { width: 13px; height: 13px }
+.cmb { display: inline-flex; align-items: center; gap: 2px; color: var(--yl); font-size: 12px; font-weight: 500 }
+.chk { display: inline-flex; align-items: center; gap: 8px; height: 38px; cursor: pointer; font-size: 14px; color: var(--tx2); white-space: nowrap }
+.matrix-table th.clk { cursor: pointer }
+.matrix-table th.clk:hover { color: var(--ac) }
+.matrix-table th.sel { background: var(--ac); color: #fff }
+.matrix-table tr.k:hover td.sticky-col { background: #f6f8fb }
+.matrix-table tr.sel td, .matrix-table tr.sel td.sticky-col { background: var(--ac-s) }
+.matrix-table tr.sel td.sticky-col { color: var(--ac); box-shadow: inset 3px 0 0 var(--ac) }
