@@ -192,6 +192,14 @@ function importXlsx(f) {
         const m = /^(\d{1,2})[./](\d{1,2})[./](\d{4})$/.exec(String(v).trim());
         return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : '';
       };
+      // дата выезда без верного года: в ADR пишут «15.01» прошлым годом, а имеют в виду следующий.
+      // Если дата раньше чем 60 дней назад — переносим на следующий год (15.01.2026 → 15.01.2027).
+      const fwd = (d) => {
+        if (!d) return d;
+        const lim = new Date(Date.now() - 60 * 864e5).toISOString().slice(0, 10);
+        for (let i = 0; i < 3 && d < lim; i++) d = String(+d.slice(0, 4) + 1) + d.slice(4);
+        return d;
+      };
       wb.SheetNames.filter((n) => CAMP.sheet.test(n.trim())).forEach(
         (sn) => {
           const raw = XLSX.utils.sheet_to_json(wb.Sheets[sn], {
@@ -220,7 +228,7 @@ function importXlsx(f) {
                 const [sur, ot] = ovr(c(3)), name = c(2);
                 const key = cur.key,
                   o2 = old[key + '|' + (name + ' ' + sur).trim().toLowerCase()];
-                const kd = CAMP.dateCol != null ? xd(r[CAMP.dateCol + o]) : '';
+                const kd = CAMP.dateCol != null ? fwd(xd(r[CAMP.dateCol + o])) : '';
                 people.push({
                   id: newId(),
                   key,
