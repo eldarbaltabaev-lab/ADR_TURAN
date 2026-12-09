@@ -6,7 +6,7 @@
   const SB_KEY = 'sb_publishable_TNIXU5f0j7TTGeeYAjbopQ_55Rt2mq_';
   const LS = 'turan3', LS_SYNC = 'turan3_sync', LS_DIRTY = 'turan3_dirty';
   const TABLES = ['rooms', 'people', 'assign', 'book', 'enc', 'kv'];
-  const KV = ['depts', 'companies', 'hist'];
+  const KV = ['depts', 'companies', 'hist', 'rating'];
 
   // уникальный номер записи (у разных компьютеров не совпадёт)
   let lastId = 0;

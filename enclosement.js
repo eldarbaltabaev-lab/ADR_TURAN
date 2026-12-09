@@ -30,34 +30,45 @@ function roomChip(e) {
   return n >= 2 ? '<span class="c r">комната занята</span>' : n === 1 ? '<span class="c y">1 койка свободна</span>' : '<span class="c g">свободна</span>';
 }
 function row(e) {
-  const isIn = e.type === 'in', br = e.block === e.room ? e.block : e.block + (e.room ? '-' + e.room : '');
+  const isIn = e.type === 'in';
   return `<tr class="${e.done ? 'dn' : ''}"><td class="mu">${e.n}</td><td>${esc(e.time) || '—'}</td>
-  <td><button class="b s" style="padding:1px 5px; font-size:11px;" onclick="editEnc(${e.id})" title="Редактировать">✎</button><b>${esc(full(e))}</b><div class="mu">${esc(e.emp)} · ${esc(e.comp)}${e.out ? ' · выезд ' + e.out.split('-').reverse().slice(0, 2).join('.') : ''}</div></td>
-  <td>${roomCell(e)}</td><td>${e.done ? `<span class="c g">✓ ${isIn ? 'заселён' : 'выехал'}</span>` : isIn ? roomChip(e) : ''}</td>
-  <td style="white-space:nowrap">${e.done ? `<button class="b s" onclick="undo(${e.id})">↩</button>` : `<button class="b s p" onclick="${isIn ? 'arrive' : 'depart'}(${e.id})">${isIn ? 'Приехал' : 'Уехал'}</button>`}
-  <button class="b s d" onclick="del(${e.id})">✕</button></td></tr>`;
+  <td><b>${esc(full(e))}</b><div class="sub">${esc(e.emp)}${e.emp && e.comp ? ' · ' : ''}${esc(e.comp)}${e.out ? ' · выезд ' + e.out.split('-').reverse().slice(0, 2).join('.') : ''}</div></td>
+  <td>${roomCell(e)}</td><td>${e.done ? `<span class="c g">${isIn ? 'заселён' : 'выехал'}</span>` : isIn ? roomChip(e) : ''}</td>
+  <td class="act">${e.done ? `<button class="b s ic" title="Отменить отметку" onclick="undo(${e.id})">${ico('undo', 'sm')}</button>` : `<button class="b s p" onclick="${isIn ? 'arrive' : 'depart'}(${e.id})">${isIn ? 'Приехал' : 'Уехал'}</button>`}
+  <button class="b s ic" title="Редактировать" onclick="editEnc(${e.id})">${ico('edit', 'sm')}</button><button class="b s d ic" title="Удалить" onclick="del(${e.id})">${ico('x', 'sm')}</button></td></tr>`;
 }
 function render() {
   const q = S.q.toLowerCase().trim();
   const ev = DB.enc.filter((e) => e.date === S.date && (!q || (full(e) + ' ' + e.emp + ' ' + e.comp + ' ' + e.block + ' ' + e.room).toLowerCase().includes(q))).sort((a, b) => a.n - b.n);
   const all = DB.enc.filter((e) => e.date === S.date);
   const I = all.filter((e) => e.type === 'in'), O = all.filter((e) => e.type === 'out');
-  $('#stats').innerHTML = `Прибытие: <b>${I.filter((e) => e.done).length}</b>/${I.length} · Отправление: <b>${O.filter((e) => e.done).length}</b>/${O.length}`;
-  const tbl = (t, title) => {
+  $('#stats').innerHTML = `<div class="kp">Прибытие<b>${I.filter((e) => e.done).length} / ${I.length}</b></div><div class="kp">Отправление<b>${O.filter((e) => e.done).length} / ${O.length}</b></div>`;
+  const tbl = (t, title, ic) => {
     const L = ev.filter((e) => e.type === t);
-    return `<div><h3 style="margin-top:0">${title} · ${L.length}</h3><table><tr><th>№</th><th>Время</th><th>ФИО</th><th>Блок-комн.</th><th></th><th></th></tr>${L.map(row).join('') || '<tr><td colspan="6" class="mu">Пусто</td></tr>'}</table></div>`;
+    return `<div><h3>${ico(ic, 'sm')}${title} <span class="cnt">${L.length}</span></h3><div class="tw"><table><thead><tr><th>№</th><th>Время</th><th>ФИО</th><th>Комната</th><th></th><th></th></tr></thead><tbody>${L.map(row).join('') || '<tr><td colspan="6" class="mu" style="text-align:center;padding:24px">Пусто</td></tr>'}</tbody></table></div></div>`;
   };
+  const fb = (label, accept, h, p) => `<label class="b${p ? ' p' : ''}">${ico('up', 'sm')}${label}<input type="file" class="hid" accept="${accept}" onchange="${h};this.value=''"></label>`;
+  const f = (l, i, c) => `<label class="fld${c ? ' ' + c : ''}"><span>${l}</span>${i}</label>`;
   $('#main').innerHTML = `
-  <div class="bar"><button class="b" onclick="setDate(-1)">‹</button><input type="date" value="${S.date}" onchange="S.date=this.value;render()"><button class="b" onclick="setDate(1)">›</button>
+  <div class="bar"><button class="b ic" title="Предыдущий день" onclick="setDate(-1)">${ico('left')}</button><input type="date" value="${S.date}" onchange="S.date=this.value;render()"><button class="b ic" title="Следующий день" onclick="setDate(1)">${ico('right')}</button>
   <button class="b" onclick="S.date=today();render()">Сегодня</button>
-  <span style="margin-left:auto" class="mu">Импорт Excel:</span><input type="file" accept=".xlsx" onchange="importXlsx(this.files[0]);this.value=''"><button class="b" onclick="editCompanies()">🏢 Компании</button><button class="b" onclick="report()">📊 Отчёт</button></div>
-  <div class="bar"><b>✈️ Travel-календарь:</b><span class="mu">с</span><input type="date" value="${S.tf}" onchange="S.tf=this.value"><span class="mu">по</span><input type="date" value="${S.tt}" onchange="S.tt=this.value"><input type="file" accept=".xlsx" onchange="importTravel(this.files[0]);this.value=''"></div>
-  <div class="card"><div class="row"><select id="ft"><option value="in">Прибытие</option><option value="out">Отправление</option></select>
-  <input id="fm" placeholder="Время (18:40 / DAY SHIFT)" size="18"><input id="fe" placeholder="Таб. № (Enter — найти)" size="16" onkeydown="if(event.key==='Enter')lookup()">
-  <input id="fn" placeholder="Имя"><input id="fu" placeholder="Фамилия"><input id="fc" list="dl-comp" placeholder="Компания (поиск)" size="18"><datalist id="dl-comp">${companies().map((c) => `<option value="${esc(c)}">`).join('')}</datalist></div>
-  <div class="row"><input id="fb" placeholder="Блок" size="7"><input id="fr" placeholder="Комната" size="7"><button class="b" onclick="openPicker()">🏠 Выбрать комнату</button><span class="mu">Выезд (до какого числа):</span><input id="fo" type="date">
-  <button class="b p" style="margin-left:auto" onclick="addEv()">+ Добавить</button></div></div>
-  <div class="cols">${tbl('in', '🚌 Прибытие')}${tbl('out', '✈️ Отправление')}</div>`;
+  <span class="sp"></span>${fb('Импорт Excel', '.xlsx', 'importXlsx(this.files[0])')}<button class="b" onclick="editCompanies()">Компании</button><button class="b" onclick="report()">${ico('down', 'sm')}Отчёт</button></div>
+  <div class="cards2">
+  <div class="card"><h4>${ico('plus', 'sm')}Добавить запись на ${S.date.split('-').reverse().join('.')}</h4><div class="mu">Табельный номер + Enter — данные подставятся из проживания.</div>
+    <div class="grid3">
+      ${f('Тип', '<select id="ft"><option value="in">Прибытие</option><option value="out">Отправление</option></select>')}
+      ${f('Время', '<input id="fm" placeholder="18:40 / DAY SHIFT">')}
+      ${f('Таб. №', `<input id="fe" placeholder="Enter — найти" onkeydown="if(event.key==='Enter')lookup()">`)}
+      ${f('Имя', '<input id="fn">')}${f('Фамилия', '<input id="fu">')}
+      ${f('Компания', `<input id="fc" list="dl-comp"><datalist id="dl-comp">${companies().map((c) => `<option value="${esc(c)}">`).join('')}</datalist>`)}
+      ${f('Блок', '<input id="fb">')}${f('Комната', '<input id="fr">')}${f('Выезд (до)', '<input id="fo" type="date">')}
+    </div>
+    <div class="mf"><button class="b" onclick="openPicker()">${ico('home', 'sm')}Выбрать комнату</button><button class="b p" onclick="addEv()">${ico('plus', 'sm')}Добавить</button></div></div>
+  <div class="card"><h4>${ico('cal', 'sm')}Travel-календарь</h4><div class="mu">Импорт прибытий и отправлений за период.</div>
+    <div class="row end">${f('С', `<input type="date" value="${S.tf}" onchange="S.tf=this.value">`)}${f('По', `<input type="date" value="${S.tt}" onchange="S.tt=this.value">`)}</div>
+    <div class="mf">${fb('Загрузить календарь .xlsx', '.xlsx', 'importTravel(this.files[0])', true)}</div></div>
+  </div>
+  <div class="cols">${tbl('in', 'Прибытие', 'bus')}${tbl('out', 'Отправление', 'out')}</div>`;
 }
 const setDate = (n) => { S.date = shiftDay(S.date, n); render(); };
 
@@ -173,7 +184,7 @@ function editCompanies() {
   load();
   let pk = document.getElementById('pk');
   if (!pk) { pk = document.createElement('div'); pk.id = 'pk'; pk.className = 'pk'; pk.onclick = (e) => { if (e.target === pk) closePicker(); }; document.body.appendChild(pk); }
-  pk.innerHTML = `<div class="pkb"><div class="row"><b class="big">Компании (${companies().length})</b><button class="b s" style="margin-left:auto" onclick="closePicker()">✕</button></div>
+  pk.innerHTML = `<div class="pkb"><div class="row"><b class="big">Компании (${companies().length})</b><button class="b g ic" style="margin-left:auto" title="Закрыть" onclick="closePicker()">${ico('x')}</button></div>
   <div class="mu">Одна компания на строке. Можно вставить весь список из Excel (столбцом).</div>
   <textarea id="cl" style="width:100%;height:340px;margin-top:8px;background:var(--cd);color:var(--tx);border:1px solid var(--bd);border-radius:8px;padding:8px">${esc(companies().join('\n'))}</textarea>
   <div class="row"><button class="b p" style="margin-left:auto" onclick="saveCompanies()">Сохранить</button></div></div>`;
@@ -209,9 +220,9 @@ function roomCell(e) {
   const k = e.room || e.block ? key(e) : '';
   const br = e.block === e.room ? e.block : e.block + (e.room ? '-' + e.room : '');
   if (e.done) return esc(br);
-  let h = k ? `<a href="#" onclick="pickFor(${e.id});return false">${esc(br)}</a>` : `<button class="b s" onclick="pickFor(${e.id})">🏠 Выбрать</button>`;
+  let h = k ? `<a href="#" onclick="pickFor(${e.id});return false">${esc(br)}</a>` : `<button class="b s" onclick="pickFor(${e.id})">Выбрать</button>`;
   const ar = e.type === 'in' ? assignedFor(e) : null;
-  if (ar && ar.key !== k) h += `<div class="mu">🔗 ${kd(ar.key)} · ${DB.people.filter((p) => p.key === ar.key).length}/2</div>`;
+  if (ar && ar.key !== k) h += `<div class="mu">закреплена ${kd(ar.key)} · ${DB.people.filter((p) => p.key === ar.key).length}/2</div>`;
   return h;
 }
 const pickFor = (id) => { P.for = id; openPicker(); };
@@ -239,15 +250,15 @@ function openPicker() {
     .filter((x) => (asg && x.r.key === asg.key) || (P.mode === 'full' ? x.f === 2 : P.mode === 'half' ? x.f === 1 : x.f > 0))
     .sort((a, b) => a.r.n - b.r.n);
   const fls = [...new Set(L.map((x) => x.r.f))].sort();
-  let h = `<div class="pkb"><div class="row"><b class="big">Выбор комнаты${ev ? ': ' + esc(full(ev)) : ''}</b><button class="b s" style="margin-left:auto" onclick="closePicker()">✕</button></div>`;
+  let h = `<div class="pkb"><div class="row"><b class="big">Выбор комнаты${ev ? ': ' + esc(full(ev)) : ''}</b><button class="b g ic" style="margin-left:auto" title="Закрыть" onclick="closePicker()">${ico('x')}</button></div>`;
   if (asg) {
     const n = DB.people.filter((p) => p.key === asg.key).length;
-    h += `<div class="row"><button class="b p" onclick="pick('${asg.key}')">🔗 Закреплённая: ${kd(asg.key)} · занято ${n}/2</button>${n >= 2 ? '<span class="mu">комната полная — можно заселить третьим</span>' : ''}</div>`;
+    h += `<div class="row"><button class="b p" onclick="pick('${asg.key}')">Закреплённая: ${kd(asg.key)} · занято ${n}/2</button>${n >= 2 ? '<span class="mu">комната полная — можно заселить третьим</span>' : ''}</div>`;
   }
   h += `<div class="row" style="gap:3px">${bl.map((b) => `<button class="pill ${b === P.blk ? 'on' : ''}" onclick="P.blk='${b}';openPicker()">${b} <span class="mu">${cnt[b].f2}·${cnt[b].f1}</span></button>`).join('')}</div>
   <div class="row">${[['all', 'Все свободные'], ['full', 'Полностью свободные (2 места)'], ['half', 'Наполовину (1 место)']].map(([m, t]) => `<button class="pill ${P.mode === m ? 'on' : ''}" onclick="P.mode='${m}';openPicker()">${t}</button>`).join('')}</div>
   <div class="mu">Цифры у блока: пустых комнат · комнат с одной свободной койкой. Учтены проживающие, брони и ещё не заселённые на ${S.date}.</div>`;
-  h += fls.map((f) => `<h3>${f} этаж</h3><div class="pg">${L.filter((x) => x.r.f === f).map((x) => `<div class="pr ${x.f === 1 ? 'h' : ''} ${asg && x.r.key === asg.key ? 'asg' : ''}" onclick="pick('${x.r.key}')"><b>${x.r.n}</b> ${asg && x.r.key === asg.key ? '🔗' : ''} <span class="c ${x.f === 2 ? 'g' : x.f === 1 ? 'y' : 'r'}">${x.f === 2 ? '2 места' : x.f === 1 ? '1 место' : 'занята'}</span><div class="mu">${esc(x.r.dept)}</div></div>`).join('')}</div>`).join('') || '<div class="mu" style="padding:20px">Нет подходящих комнат в этом блоке</div>';
+  h += fls.map((f) => `<h3>${f} этаж</h3><div class="pg">${L.filter((x) => x.r.f === f).map((x) => `<div class="pr ${x.f === 1 ? 'h' : ''} ${asg && x.r.key === asg.key ? 'asg' : ''}" onclick="pick('${x.r.key}')"><b>${x.r.n}</b> ${asg && x.r.key === asg.key ? ico('link', 'sm') : ''} <span class="c ${x.f === 2 ? 'g' : x.f === 1 ? 'y' : 'r'}">${x.f === 2 ? '2 места' : x.f === 1 ? '1 место' : 'занята'}</span><div class="mu">${esc(x.r.dept)}</div></div>`).join('')}</div>`).join('') || '<div class="mu" style="padding:20px">Нет подходящих комнат в этом блоке</div>';
   pkShow(h + '</div>');
 }
 function pick(k) {
@@ -267,13 +278,13 @@ function arrive(id) {
 }
 function askRoom(id, ar) {
   const e = DB.enc.find((x) => x.id == id), k = ar.key, res = DB.people.filter((p) => p.key === k);
-  pkShow(`<div class="pkb" style="max-width:480px"><div class="row"><b class="big">Заселение: ${esc(full(e))}</b><button class="b s" style="margin-left:auto" onclick="closePicker()">✕</button></div>
+  pkShow(`<div class="pkb" style="max-width:480px"><div class="row"><b class="big">Заселение: ${esc(full(e))}</b><button class="b g ic" style="margin-left:auto" title="Закрыть" onclick="closePicker()">${ico('x')}</button></div>
   <div>Закреплена комната <b>${kd(k)}</b>${ar.shift ? ' (вахта ' + ar.shift + ')' : ''}.</div>
   ${res.length ? `<div class="card">Сейчас в комнате (${res.length}/2):${res.map((p) => `<div>${esc(full(p))} <span class="mu">· ${outTxt(p)}</span></div>`).join('')}</div>` : '<div class="mu">Комната пустая</div>'}
   <div class="row">${res.length < 2
-    ? `<button class="b p" onclick="qGo(${id},'${k}',false)">✅ В закреплённую ${kd(k)}</button>`
-    : `<button class="b p" onclick="qGo(${id},'${k}',true)">⚠ Занято — заселить третьим</button>`}
-  <button class="b" onclick="qOther(${id})">🏠 В другую комнату</button></div>
+    ? `<button class="b p" onclick="qGo(${id},'${k}',false)">В закреплённую ${kd(k)}</button>`
+    : `<button class="b p" onclick="qGo(${id},'${k}',true)">Занято — заселить третьим</button>`}
+  <button class="b" onclick="qOther(${id})">В другую комнату</button></div>
   ${res.length >= 2 ? '<div class="mu">Третьим можно: сменщик из этой комнаты скоро выезжает.</div>' : ''}</div>`);
 }
 const qGo = (id, k, third) => { closePicker(); doArrive(id, k, third); };
@@ -299,7 +310,7 @@ function editEnc(id) {
   const e = DB.enc.find((x) => x.id == id);
   if (!e) return;
 
-  let h = `<div class="row"><b class="big">Редактировать запись (№${e.n})</b><button class="b s" style="margin-left:auto" onclick="closePicker()">✕</button></div>
+  let h = `<div class="row"><b class="big">Редактировать запись (№${e.n})</b><button class="b g ic" style="margin-left:auto" title="Закрыть" onclick="closePicker()">${ico('x')}</button></div>
   <div class="row"><input id="ee_name" placeholder="Имя" value="${esc(e.name)}"><input id="ee_sur" placeholder="Фамилия" value="${esc(e.sur)}"></div>
   <div class="row"><input id="ee_emp" placeholder="Таб. №" value="${esc(e.emp)}"><input id="ee_comp" placeholder="Компания" value="${esc(e.comp)}"></div>
   <div class="row"><input id="ee_time" placeholder="Время" value="${esc(e.time)}"><input id="ee_blk" placeholder="Блок" value="${esc(e.block)}"><input id="ee_rm" placeholder="Комната" value="${esc(e.room)}"></div>

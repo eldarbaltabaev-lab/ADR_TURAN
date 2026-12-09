@@ -88,6 +88,82 @@ function chip(p) {
   if (d == 0) return '<span class="c r">выезд сегодня</span>';
   return `<span class="c ${d <= 2 ? 'r' : d <= 5 ? 'y' : 'g'}">${d} дн.</span>`;
 }
+const shB = (s) => (s ? `<span class="sh ${s}" title="Вахта ${s}">${s}</span>` : '');
+const kd = (k) => String(k).replace('|', '-');
+// значение для подстановки в onclick='…' (кавычки в именах не ломают разметку)
+const qa = (s) => encodeURIComponent(String(s)).replace(/'/g, '%27');
+// табельный номер: без пробелов и ведущих нулей
+const normEmp = (e) => String(e ?? '').trim().replace(/\s+/g, '').replace(/^0+(?=\d)/, '').toLowerCase();
+const fld = (label, input, cls) => `<label class="fld${cls ? ' ' + cls : ''}"><span>${label}</span>${input}</label>`;
+const tw = (head, rows, more) => `<div class="tw"><table><thead><tr>${head.map((h) => (typeof h === 'string' ? `<th>${h}</th>` : `<th class="${h[1]}">${h[0]}</th>`)).join('')}</tr></thead><tbody>${rows}</tbody></table>${more ? `<div class="more">${more}</div>` : ''}</div>`;
+const noRows = (n, t) => `<tr><td colspan="${n}" class="mu" style="text-align:center;padding:28px">${t || 'Ничего не найдено'}</td></tr>`;
+const fileBtn = (label, accept, handler, primary) => `<label class="b${primary ? ' p' : ''}">${ico('up', 'sm')}${label}<input type="file" class="hid" accept="${accept}" onchange="${handler};this.value=''"></label>`;
+
+// ───────── РЕЙТИНГ ЖИЛЬЦОВ ─────────
+// Хранится отдельно от проживания (DB.rating), чтобы оценка оставалась после выселения и повторного заезда.
+// Ключ — табельный номер, а если его нет — имя и фамилия.
+const rts = () => DB.rating || (DB.rating = {});
+const rk = (p) => (normEmp(p.emp) ? 'e:' + normEmp(p.emp) : 'n:' + nm(p).toLowerCase().replace(/\s+/g, ' '));
+const rOf = (p) => rts()[rk(p)] || null;
+function stars(s, key, big) {
+  const ed = key != null;
+  return `<span class="stars${ed ? ' ed' : ''}${big ? ' lg' : ''}" ${ed ? 'title="Нажмите, чтобы оценить"' : ''}>` +
+    [1, 2, 3, 4, 5].map((i) => `<svg viewBox="0 0 24 24" class="${i <= (s || 0) ? 'on' : ''}"${ed ? ` onclick="event.stopPropagation();rate('${qa(key)}',${i})"` : ''}><path d="${'M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z'}"/></svg>`).join('') +
+    '</span>';
+}
+// найти человека (жильца, бронь или уже оценённого) по ключу рейтинга
+function rPerson(key) {
+  return DB.people.find((p) => rk(p) === key) || bk().find((p) => rk(p) === key) || rts()[key] || null;
+}
+function rate(k, s) {
+  const key = decodeURIComponent(k), p = rPerson(key);
+  if (!p) return;
+  const R = rts(), o = R[key] || {};
+  R[key] = { ...o, s, name: p.name || '', sur: p.sur || '', emp: p.emp || '', comp: p.comp || '', dept: p.dept || '', upd: today() };
+  log('Рейтинг', `${nm(p)}: ${s}/5`);
+  save();
+  toast(`Оценка ${nm(p)}: ${s} из 5`);
+  rerender();
+}
+function rateNote(k) {
+  const key = decodeURIComponent(k), p = rPerson(key);
+  if (!p) return;
+  const r = rts()[key] || {};
+  $('#md').innerHTML = `<div class="mh"><div><h2>Оценка жильца</h2><div class="mu">${esc(nm(p))}${p.emp ? ' · таб. № ' + esc(p.emp) : ''}</div></div>
+    <button class="b g ic x" onclick="rateClose()">${ico('x')}</button></div>
+    <div class="row" id="rt-s" data-s="${r.s || 0}">${[1, 2, 3, 4, 5].map((i) => `<button class="b s ${i == r.s ? 'p' : ''}" onclick="document.getElementById('rt-s').dataset.s=${i};this.parentNode.querySelectorAll('button').forEach((b,j)=>b.classList.toggle('p',j+1==${i}))">${i}</button>`).join('')}
+      <span class="mu">1 — плохо, 5 — отлично</span></div>
+    ${fld('Комментарий (нарушения, порядок в комнате, отзывы)', `<textarea id="rt-n" rows="4" placeholder="Например: порядок в комнате, без замечаний">${esc(r.note || '')}</textarea>`)}
+    <div class="mf">${r.s ? `<button class="b d" style="margin-right:auto" onclick="rateDel('${qa(key)}')">Сбросить оценку</button>` : ''}
+      <button class="b" onclick="rateClose()">Отмена</button><button class="b p" onclick="rateSave('${qa(key)}')">Сохранить</button></div>`;
+  S.rtRoom = S.open; // вернуться в карточку комнаты после сохранения
+  S.open = null;
+  $('#ov').classList.add('on');
+}
+function rateClose() {
+  const k = S.rtRoom;
+  S.rtRoom = null;
+  closeM();
+  if (k && DB.rooms[k]) openRoom(k);
+}
+function rateSave(k) {
+  const key = decodeURIComponent(k), p = rPerson(key), s = +$('#rt-s').dataset.s;
+  if (!s) return toast('Выберите оценку от 1 до 5');
+  const R = rts();
+  R[key] = { ...(R[key] || {}), s, note: $('#rt-n').value.trim(), name: p.name || '', sur: p.sur || '', emp: p.emp || '', comp: p.comp || '', dept: p.dept || '', upd: today() };
+  log('Рейтинг', `${nm(p)}: ${s}/5`);
+  save(); toast('Оценка сохранена'); go(S.page); rateClose();
+}
+function rateDel(k) {
+  const key = decodeURIComponent(k);
+  delete rts()[key];
+  save(); toast('Оценка сброшена'); go(S.page); rateClose();
+}
+// перерисовать текущую страницу и открытую карточку комнаты
+function rerender() {
+  go(S.page);
+  if (S.open && DB.rooms[S.open]) openRoom(S.open);
+}
 
 // ───────── ИМПОРТ EXCEL ─────────
 function importXlsx(f) {
@@ -203,50 +279,104 @@ function importXlsx(f) {
 }
 
 // ───────── НАВИГАЦИЯ ─────────
+const PAGES = {
+  dashboard: ['Дашборд', 'Загрузка лагеря по компаниям и блокам'],
+  board: ['Блоки', 'Комнаты по этажам — нажмите на комнату, чтобы заселить, выселить или продлить'],
+  employees: ['Сотрудники', 'Все проживающие с фильтрами'],
+  rating: ['Рейтинг жильцов', 'Оценки от 1 до 5 и комментарии — сохраняются и после выезда'],
+  assign: ['Закрепления', 'Комнаты, закреплённые за департаментами и людьми'],
+  out: ['Выезды', 'Проживающие по дате выезда'],
+  book: ['Брони', 'Будущие заезды по дате'],
+  search: ['Поиск мест и овертайм', 'Свободные места на дату и продление проживания'],
+  depts: ['Департаменты', 'Справочник департаментов'],
+  data: ['Данные', 'Импорт, экспорт, резервные копии и история'],
+};
 function go(p) {
+  if (!PAGES[p]) p = 'dashboard';
   S.page = p;
   if (!S.blk) S.blk = BL()[0] || '';
+  const searching = p == 'board' && S.q.trim();
+  $('#ptitle').textContent = searching ? 'Результаты поиска' : p == 'board' && S.blk ? 'Блок ' + S.blk : PAGES[p][0];
+  $('#psub').textContent = searching ? 'По запросу «' + S.q.trim() + '»' : PAGES[p][1];
+  $('#tabs').classList.toggle('on', p == 'board' && !searching);
   $('#tabs').innerHTML = BL()
-    .map(
-      (b) =>
-        `<button class="${
-          b == S.blk && S.page == 'board' ? 'on' : ''
-        }" onclick="S.blk='${b}';S.q='';$('#q').value='';go('board')">${b}</button>`
-    )
+    .map((b) => `<button class="${b == S.blk ? 'on' : ''}" onclick="S.blk='${b}';S.q='';$('#q').value='';go('board')">${b}</button>`)
     .join('');
-  document
-    .querySelectorAll('nav button')
-    .forEach((b) => b.classList.toggle('on', b.dataset.p == p));
+  document.querySelectorAll('#side nav button').forEach((b) => b.classList.toggle('on', b.dataset.p == p));
+  if (location.hash.slice(1) !== p) history.replaceState(null, '', '#' + p);
   const n = DB.people.length,
     t = Object.keys(DB.rooms).length * 2,
     l = DB.people.filter((p) => p.out && diff(p.out) <= 2).length;
-  $('#stats').innerHTML = `Занято <b>${n}</b> / ${t} · Свободно мест <b>${Math.max(0, t - n)}</b> · Выезд ≤2 дн: <b>${l}</b>`;
-  if (p === 'dashboard') pDashboard();
-  else
-    ({
-      board,
-      search: pSearch,
-      assign: pAssign,
-      out: pOut,
-      book: pBook,
-      employees: pEmployees,
-      depts: pDepts,
-      data: pData,
-    })[p]();
+  $('#stats').innerHTML = `<div class="kp">Занято<b>${n} / ${t}</b></div><div class="kp">Свободно<b>${Math.max(0, t - n)}</b></div><div class="kp${l ? ' w' : ''}">Выезд ≤ 2 дн.<b>${l}</b></div>`;
+  ({
+    dashboard: pDashboard,
+    board,
+    search: pSearch,
+    assign: pAssign,
+    out: pOut,
+    book: pBook,
+    employees: pEmployees,
+    rating: pRating,
+    depts: pDepts,
+    data: pData,
+  })[p]();
 }
 
-const empty =
-  '<div class="mu" style="padding:40px;text-align:center">Нет данных. Откройте «💾 Данные» и импортируйте Excel (ADR).</div>';
+const empty = `<div class="card empty">${ico('inbox')}<div class="big" style="color:var(--tx)">Данных пока нет</div>
+  <div style="margin:6px 0 16px">Импортируйте рабочий файл ADR (Excel), чтобы появились блоки и комнаты.</div>
+  <button class="b p" onclick="go('data')">Перейти к импорту</button></div>`;
 
 // ───────── ДАШБОРД ─────────
+// Департамент: если введено точное название из справочника — только он, иначе поиск по части названия
+function deptMatcher(q) {
+  q = String(q || '').trim().toLowerCase();
+  if (!q) return () => true;
+  const exact = depts().some((d) => d.toLowerCase() === q);
+  return (d) => {
+    d = String(d || '').trim().toLowerCase();
+    return !!d && (exact ? d === q : d.includes(q));
+  };
+}
+// комнаты департамента: закреплённые за ним; комнаты без департамента — если в них живёт кто-то из него.
+// Комнаты других департаментов не попадают, даже если там живёт его сотрудник. Это же уходит в экспорт.
+function deptRooms(q) {
+  const m = deptMatcher(q), I = idx(DB.people);
+  return Object.values(DB.rooms).filter((r) => (r.dept ? m(r.dept) : (I[r.key] || []).some((p) => m(p.dept))));
+}
+const roomSort = (a, b) => a.b.localeCompare(b.b, 0, { numeric: true }) || a.n - b.n;
+function roomCard(r, res, as, withBlock) {
+  const n = res.length;
+  const beds = Array.from({ length: Math.max(2, n) }, (_, i) => res[i])
+    .map((p) => {
+      if (!p) return '<div class="bed fr"><span>Свободно</span></div>';
+      const rt = rOf(p);
+      return `<div class="bed"><span>${shB(p.shift)}${esc(nm(p))}${rt && rt.s <= 2 ? ` <span class="c r" title="Низкий рейтинг">${rt.s}★</span>` : ''}</span>${chip(p)}</div>`;
+    })
+    .join('');
+  const icons = (as ? ico('link', 'sm') : '') + (bk().some((b) => b.key == r.key) ? ico('cal', 'sm') : '');
+  return `<div class="rc ${n == 0 ? '' : n == 1 ? 'h' : 'f'}" onclick="openRoom('${r.key}')">
+    <div class="t"><span>${withBlock ? r.b + '-' : ''}${r.n}${icons}</span><small title="${esc(r.dept)}">${esc(r.dept)}</small></div>${beds}</div>`;
+}
+
 function pDashboard() {
   const deptsList = depts();
-  const selDept = S.dashDept.toLowerCase();
-
+  const q = S.dashDept.trim(), m = deptMatcher(q);
   const blocks = BL();
+  const I = idx(DB.people);
+  const rooms = q ? deptRooms(q) : Object.values(DB.rooms);
+  const people = q ? DB.people.filter((p) => m(p.dept)) : DB.people;
+
+  if (!Object.keys(DB.rooms).length) return ($('#main').innerHTML = empty);
+
+  // KPI по выбранной области
+  const places = rooms.length * 2,
+    occ = rooms.reduce((s, r) => s + Math.min(2, (I[r.key] || []).length), 0),
+    freeRooms = rooms.filter((r) => !(I[r.key] || []).length).length,
+    soon = people.filter((p) => p.out && diff(p.out) <= 2).length,
+    load = places ? Math.round((occ / places) * 100) : 0;
+
   const matrix = {};
-  DB.people.forEach((p) => {
-    if (selDept && (!p.dept || !p.dept.toLowerCase().includes(selDept))) return;
+  people.forEach((p) => {
     const comp = p.comp || 'Без компании';
     if (!matrix[comp]) matrix[comp] = { total: 0 };
     const b = DB.rooms[p.key]?.b || '?';
@@ -254,82 +384,51 @@ function pDashboard() {
     matrix[comp].total++;
   });
 
-  let h = `<div class="bar">
-   <input type="text" id="dash-dept" list="dl-dash" placeholder="Умный поиск департамента..." oninput="S.dashFocus=1;S.dashDept=this.value;clearTimeout(window.dt);window.dt=setTimeout(pDashboard,300)" value="${esc(
-     S.dashDept
-   )}" style="width:260px">
-   <datalist id="dl-dash">${deptsList
-     .map((d) => `<option value="${esc(d)}">`)
-     .join('')}</datalist>
-   <button class="b p" onclick="exportDashboard()">📥 Экспорт в Excel (ADR)</button>
- </div>`;
+  let h = `<div class="card"><div class="row end" style="margin:0">
+     ${fld('Департамент', `<input type="text" id="dash-dept" list="dl-dash" placeholder="Все департаменты — начните вводить название" oninput="S.dashFocus=1;S.dashDept=this.value;clearTimeout(window.dt);window.dt=setTimeout(pDashboard,300)" value="${esc(S.dashDept)}">`)}
+     <datalist id="dl-dash">${deptsList.map((d) => `<option value="${esc(d)}">`).join('')}</datalist>
+     ${q ? `<button class="b" onclick="S.dashDept='';pDashboard()">${ico('x', 'sm')}Сбросить</button>` : ''}
+     <button class="b p" onclick="exportDashboard()" ${q && !rooms.length ? 'disabled' : ''}>${ico('down', 'sm')}Экспорт в Excel (ADR)</button>
+   </div>
+   <div class="mu" style="margin-top:10px">${q
+     ? `В файл попадут только комнаты департамента «${esc(q)}»: <b>${rooms.length}</b> ${rooms.length ? '' : '— ничего не найдено'}`
+     : `В файл попадут все комнаты лагеря: <b>${rooms.length}</b>. Выберите департамент, чтобы выгрузить только его комнаты.`}</div></div>`;
 
-  h += `<h3>Сводка по компаниям и блокам</h3><div style="overflow-x:auto"><table class="matrix-table"><thead><tr><th class="sticky-col">Компания</th>`;
-  blocks.forEach((b) => (h += `<th>${b}</th>`));
-  h += `<th style="background:rgba(79,142,247,.2);color:var(--ac)">ВСЕГО</th></tr></thead><tbody>`;
+  h += `<div class="kpis">
+    <div class="kpi a"><div class="l">Загрузка</div><div class="v">${load}%</div><div class="meter ${load >= 95 ? 'f' : load >= 80 ? 'h' : ''}"><i style="width:${load}%"></i></div></div>
+    <div class="kpi"><div class="l">Занято мест</div><div class="v">${occ}</div><div class="s">из ${places}</div></div>
+    <div class="kpi g"><div class="l">Свободно мест</div><div class="v">${Math.max(0, places - occ)}</div><div class="s">пустых комнат: ${freeRooms}</div></div>
+    <div class="kpi"><div class="l">Комнат</div><div class="v">${rooms.length}</div><div class="s">${q ? 'в департаменте' : 'в ' + blocks.length + ' блоках'}</div></div>
+    <div class="kpi ${soon ? 'r' : ''}"><div class="l">Выезд в ближайшие 2 дня</div><div class="v">${soon}</div><div class="s"><a href="#" onclick="go('out');return false" style="color:inherit">все выезды →</a></div></div>
+  </div>`;
 
-  const comps = Object.keys(matrix).sort();
-  if (!comps.length) {
-    h += `<tr><td colspan="${
-      blocks.length + 2
-    }" style="text-align:center;color:var(--mu)">Нет данных</td></tr>`;
+  const comps = Object.keys(matrix).sort((a, b) => a.localeCompare(b, 'ru'));
+  const colTot = {};
+  comps.forEach((c) => blocks.forEach((b) => (colTot[b] = (colTot[b] || 0) + (matrix[c][b] || 0))));
+  h += `<h3>Проживающие по компаниям и блокам <span class="cnt">${people.length}</span></h3>` +
+    `<div class="tw"><table class="matrix-table"><thead><tr><th class="sticky-col">Компания</th>${blocks.map((b) => `<th>${b}</th>`).join('')}<th class="tot">Всего</th></tr></thead><tbody>` +
+    (comps.length
+      ? comps.map((c) => `<tr><td class="sticky-col">${esc(c)}</td>${blocks.map((b) => { const v = matrix[c][b] || 0; return `<td class="${v ? '' : 'cell-zero'}">${v || '—'}</td>`; }).join('')}<td class="tot">${matrix[c].total}</td></tr>`).join('') +
+        `<tr><td class="sticky-col"><b>Итого</b></td>${blocks.map((b) => `<td><b>${colTot[b] || '—'}</b></td>`).join('')}<td class="tot">${people.length}</td></tr>`
+      : noRows(blocks.length + 2, 'Нет данных')) +
+    '</tbody></table></div>';
+
+  if (q) {
+    const A = idx(DB.assign);
+    h += `<h3>Комнаты департамента <span class="cnt">${rooms.length}</span></h3>`;
+    h += rooms.length
+      ? `<div class="rgrid">${rooms.sort(roomSort).map((r) => roomCard(r, I[r.key] || [], (A[r.key] || []).length, true)).join('')}</div>`
+      : '<div class="card empty">Ничего не найдено</div>';
   } else {
-    comps.forEach((c) => {
-      h += `<tr><td class="sticky-col">${esc(c)}</td>`;
-      blocks.forEach((b) => {
-        const val = matrix[c][b] || 0;
-        h += `<td class="${val ? '' : 'cell-zero'}">${val || '—'}</td>`;
-      });
-      h += `<td style="font-weight:800;color:var(--ac)">${matrix[c].total}</td></tr>`;
-    });
-  }
-  h += `</tbody></table></div>`;
-
-  if (S.dashDept) {
-    h += `<h3>Комнаты по запросу: "${esc(
-      S.dashDept
-    )}"</h3><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:8px;">`;
-    const filteredRooms = Object.values(DB.rooms).filter((r) => {
-      if (r.dept && r.dept.toLowerCase().includes(selDept)) return true;
-      const rp = DB.people.filter((p) => p.key === r.key);
-      return rp.some((p) => p.dept && p.dept.toLowerCase().includes(selDept));
-    });
-
-    if (!filteredRooms.length) h += `<div class="mu">Ничего не найдено</div>`;
-    else {
-      filteredRooms
-        .sort((a, b) => a.b.localeCompare(b.b) || a.n - b.n)
-        .forEach((r) => {
-          const res = DB.people.filter((p) => p.key === r.key);
-          h += `<div class="rc ${
-            res.length == 0 ? '' : res.length == 1 ? 'h' : 'f'
-          }" onclick="openRoom('${r.key}')">
-         <div class="t"><span>${r.b}-${r.n}</span><small>${esc(
-            r.dept
-          )}</small></div>
-         ${
-           res
-             .map(
-               (p) =>
-                 `<div class="bed"><span>${esc(nm(p))}</span>${chip(p)}</div>`
-             )
-             .join('') || '<div class="bed fr">Свободно</div>'
-         }
-       </div>`;
-        });
-    }
-    h += `</div>`;
-  } else {
-    h += `<h3>Обзор блоков</h3><div class="fl">`;
+    h += `<h3>Блоки</h3><div class="tiles">`;
     blocks.forEach((b) => {
-      const roomsInB = Object.values(DB.rooms).filter((r) => r.b === b);
-      const totalPeople = DB.people.filter(
-        (p) => DB.rooms[p.key]?.b === b
-      ).length;
-      h += `<div class="rc" onclick="S.blk='${b}';go('board')">
-       <div class="t"><span>Блок ${b}</span><small>${roomsInB.length} комнат</small></div>
-       <div class="bed"><span>Проживает:</span><b>${totalPeople} чел.</b></div>
-     </div>`;
+      const rs = Object.values(DB.rooms).filter((r) => r.b === b);
+      const occB = rs.reduce((s, r) => s + Math.min(2, (I[r.key] || []).length), 0), pl = rs.length * 2;
+      const pc = pl ? Math.round((occB / pl) * 100) : 0;
+      h += `<div class="tile" onclick="S.blk='${b}';go('board')">
+        <div class="t"><b>${b}</b><span>${pc}%</span></div>
+        <div class="meter ${pc >= 95 ? 'f' : pc >= 80 ? 'h' : ''}"><i style="width:${pc}%"></i></div>
+        <div class="ft"><span>${occB} из ${pl} мест</span><span>${rs.length} комн.</span></div></div>`;
     });
     h += `</div>`;
   }
@@ -353,16 +452,17 @@ const adrCol = (n) => { let s = ''; while (n > 0) { const m = (n - 1) % 26; s = 
 const adrQ = (b) => "'" + String(b).replace(/'/g, "''") + "'";
 const adrOrd = (f) => (f == 1 ? '1ST' : f == 2 ? '2ND' : f == 3 ? '3RD' : f + 'TH');
 
-function adrPlan() {
-  const I = idx(DB.people), A = idx(DB.assign);
-  const blocks = BL();
+// src — какие комнаты выгружать: по умолчанию весь лагерь, при выборе департамента — только его комнаты
+function adrPlan(src = DB) {
+  const I = idx(src.people), A = idx(src.assign);
+  const blocks = [...new Set(Object.values(src.rooms).map((r) => r.b))].sort((a, b) => a.localeCompare(b, 0, { numeric: true }));
   const order = [...ADR_ORDER.filter((b) => blocks.includes(b)), ...blocks.filter((b) => !ADR_ORDER.includes(b))];
   const compOf = (p) => String(p.comp || '').trim();
 
   // ---- мета по блокам: этажи, позиции статистики ----
   const meta = {};
   order.forEach((b) => {
-    const rs = Object.values(DB.rooms).filter((r) => r.b === b).sort((x, y) => x.n - y.n);
+    const rs = Object.values(src.rooms).filter((r) => r.b === b).sort((x, y) => x.n - y.n);
     const fl = {};
     rs.forEach((r) => (fl[r.f] = fl[r.f] || []).push(r));
     const groups = Object.keys(fl).map(Number).sort((x, y) => x - y)
@@ -416,9 +516,9 @@ function adrPlan() {
     put(sm, r, tc, F(`SUM(B${r}:${adrCol(tc - 1)}${r})`), { b: true, al: 'center', bd: 'thin' });
   });
   // компании
-  const allComps = [...new Set(DB.people.map(compOf).filter(Boolean))].sort((x, y) => x.localeCompare(y, 'ru'));
+  const allComps = [...new Set(src.people.map(compOf).filter(Boolean))].sort((x, y) => x.localeCompare(y, 'ru'));
   const compRows = allComps.map((c) => ({ label: c, blank: false }));
-  if (DB.people.some((p) => !compOf(p))) compRows.push({ label: 'Без компании', blank: true });
+  if (src.people.some((p) => !compOf(p))) compRows.push({ label: 'Без компании', blank: true });
   const r0 = 10;
   hdr(r0 - 1, 'COMPANIES');
   compRows.forEach((cr, ri) => {
@@ -552,7 +652,7 @@ function adrPlan() {
     .forEach((t, i) => put(pr, 1, i + 1, t, { b: true, fill: ADR_FILL.sum, bd: 'thin' }));
   [8, 10, 16, 20, 14, 28, 24, 8, 12, 12, 14].forEach((w, i) => (pr.widths[i + 1] = w));
   const rank = (b) => { const i = order.indexOf(b); return i < 0 ? 999 : i; };
-  const ppl = DB.people.map((p) => ({ p, r: DB.rooms[p.key] })).filter((x) => x.r)
+  const ppl = src.people.map((p) => ({ p, r: src.rooms[p.key] })).filter((x) => x.r)
     .sort((x, y) => rank(x.r.b) - rank(y.r.b) || x.r.n - y.r.n || (x.p.sur || '').localeCompare(y.p.sur || ''));
   ppl.forEach(({ p, r }, i) => {
     [r.b, r.n, p.name, p.sur, p.emp, p.comp, p.dept, p.shift, p.in, p.out, p.out ? diff(p.out) : '']
@@ -589,24 +689,35 @@ async function adrWrite(sheets) {
   return wb.xlsx.writeBuffer();
 }
 
-async function exportADR() {
+// scope — департамент; пусто → весь лагерь
+async function exportADR(scope) {
   if (typeof ExcelJS === 'undefined') return alert('Библиотека ExcelJS не загрузилась (нужен интернет). Обновите страницу и попробуйте снова.');
   if (!Object.keys(DB.rooms).length) return toast('Нет данных для экспорта');
+  scope = String(scope || '').trim();
+  let src = DB;
+  if (scope) {
+    const rs = deptRooms(scope);
+    if (!rs.length) return toast('У департамента «' + scope + '» нет комнат');
+    const keys = new Set(rs.map((r) => r.key)), rooms = {};
+    rs.forEach((r) => (rooms[r.key] = r));
+    src = { rooms, people: DB.people.filter((p) => keys.has(p.key)), assign: DB.assign.filter((a) => keys.has(a.key)) };
+  }
   try {
     toast('Готовлю Excel…');
-    const buf = await adrWrite(adrPlan());
+    const buf = await adrWrite(adrPlan(src));
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
-    a.download = today().split('-').reverse().join('_') + '_ADR_TURAN.xlsx';
+    const tag = scope ? '_' + scope.replace(/[\\/:*?"<>|]+/g, ' ').trim().replace(/\s+/g, '_') : '';
+    a.download = today().split('-').reverse().join('_') + '_ADR_TURAN' + tag + '.xlsx';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 3000);
-    toast('Экспорт готов');
+    toast(scope ? `Экспорт готов: ${Object.keys(src.rooms).length} комнат департамента` : 'Экспорт готов');
   } catch (err) {
     console.error(err);
     alert('Ошибка экспорта: ' + err.message);
   }
 }
-function exportDashboard() { return exportADR(); }
+function exportDashboard() { return exportADR(S.dashDept); }
 function report() { return exportADR(); }
 
 // ───────── БЛОКИ ─────────
@@ -618,28 +729,12 @@ function board() {
     return;
   }
 
-  // Поиск (остается без изменений)
+  // глобальный поиск из шапки
   if (q) {
     const L = DB.people
-      .filter((p) =>
-        (nm(p) + ' ' + p.emp + ' ' + p.key + ' ' + p.dept + ' ' + p.comp)
-          .toLowerCase()
-          .includes(q)
-      )
+      .filter((p) => (nm(p) + ' ' + p.emp + ' ' + p.key + ' ' + kd(p.key) + ' ' + p.dept + ' ' + p.comp).toLowerCase().includes(q))
       .slice(0, 200);
-    M.innerHTML =
-      `<h3>Найдено: ${L.length}</h3><table><tr><th>ФИО</th><th>Таб. №</th><th>Компания</th><th>Деп.</th><th>Блок-комн.</th><th>Вахта</th><th>Осталось</th></tr>` +
-      L.map(
-        (p) =>
-          `<tr class="k" onclick="openRoom('${p.key}')"><td>${esc(
-            nm(p)
-          )}</td><td>${esc(p.emp)}</td><td>${esc(p.comp)}</td><td>${esc(
-            p.dept
-          )}</td><td>${p.key.replace('|', '-')}</td><td>${
-            p.shift ? `<span class="sh ${p.shift}">${p.shift}</span>` : ''
-          }</td><td>${chip(p)}</td></tr>`
-      ).join('') +
-      '</table>';
+    M.innerHTML = `<h3>Найдено <span class="cnt">${L.length}</span></h3>` + peopleTable(L);
     return;
   }
 
@@ -648,71 +743,50 @@ function board() {
     rs = Object.values(DB.rooms)
       .filter((r) => r.b == S.blk)
       .sort((a, b) => a.n - b.n);
+  const occ = rs.reduce((s, r) => s + Math.min(2, (I[r.key] || []).length), 0);
 
-  // Верхняя панель фильтров (убрал кнопки этажей, так как они теперь всегда на экране)
   let h = `<div class="bar">
-  <input list="dl-board" value="${esc(S.dept || '')}" placeholder="Департамент (поиск)…" onchange="S.dept=this.value.trim();board()" style="width:230px"><datalist id="dl-board">${depts().map((d) => `<option value="${esc(d)}">`).join('')}</datalist>
- <label class="mu"><input type="checkbox" ${
-   S.free ? 'checked' : ''
- } onchange="S.free=this.checked;board()"> только со свободными местами</label></div>`;
+    <input list="dl-board" value="${esc(S.dept || '')}" placeholder="Фильтр по департаменту" onchange="S.dept=this.value.trim();board()" style="width:280px"><datalist id="dl-board">${depts().map((d) => `<option value="${esc(d)}">`).join('')}</datalist>
+    ${S.dept ? `<button class="b" onclick="S.dept='';board()">${ico('x', 'sm')}Сбросить</button>` : ''}
+    <label class="mu" style="display:inline-flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" ${S.free ? 'checked' : ''} onchange="S.free=this.checked;board()"> Только со свободными местами</label>
+    <span class="sp"></span>
+    <span class="mu"><span class="c g">свободна</span> <span class="c y">1 место</span> <span class="c r">занята</span> · занято ${occ} из ${rs.length * 2}</span>
+  </div>`;
 
-  // 3 колонки для этажей
-// колонки только для тех этажей, которые есть в блоке
-const fls = [...new Set(rs.map((r) => r.f))].sort((a, b) => a - b);
-h += `<div class="floors-row" style="--cols:${fls.length || 1}">`;
-
-fls.forEach((f) => {
-    // Фильтруем комнаты для текущего этажа
+  // колонки только для тех этажей, которые есть в блоке
+  const fls = [...new Set(rs.map((r) => r.f))].sort((a, b) => a - b);
+  const dm = S.dept ? deptMatcher(S.dept) : null;
+  h += `<div class="floors-row" style="--cols:${fls.length || 1}">`;
+  fls.forEach((f) => {
     const L = rs.filter(
       (r) =>
         r.f == f &&
-        (!S.dept ||
-          (r.dept || '').toLowerCase().includes(S.dept.toLowerCase()) ||
-          (I[r.key] || []).some((p) =>
-            (p.dept || '').toLowerCase().includes(S.dept.toLowerCase())
-          )) &&
+        (!dm || (r.dept ? dm(r.dept) : (I[r.key] || []).some((p) => dm(p.dept)))) &&
         (!S.free || (I[r.key] || []).length < 2)
     );
-
-    h += `<div class="floor-column">`;
-    h += `<h3 style="margin-top:0">${f} этаж · ${L.length} комнат</h3>`;
-    h += `<div style="display:grid;grid-template-columns:1fr;gap:8px;">`;
-
-    h += L.map((r) => {
-      const res = I[r.key] || [],
-        n = res.length;
-      const beds = Array.from({ length: Math.max(2, res.length) }, (_, i) => i)
-        .map((i) => {
-          const p = res[i];
-          return p
-            ? `<div class="bed"><span>${esc(nm(p))}${
-                p.shift ? ` <span class="sh ${p.shift}">${p.shift}</span>` : ''
-              }</span>${chip(p)}</div>`
-            : `<div class="bed fr">— свободно</div>`;
-        })
-        .join('');
-      return `<div class="rc ${
-        n == 0 ? '' : n == 1 ? 'h' : 'f'
-      }" onclick="openRoom('${r.key}')">
-       <div class="t"><span>${r.n}${(A[r.key] || []).length ? ' 🔗' : ''}${
-        bk().some((b) => b.key == r.key) ? ' 📅' : ''
-      }</span><small>${esc(r.dept)}</small></div>
-       ${beds}
-     </div>`;
-    }).join('');
-
-    h += `</div>`; // конец .fl
-    if (!L.length) h += `<div class="mu" style="padding:10px">Нет комнат</div>`;
-    h += `</div>`; // конец .floor-column
+    h += `<div class="floor-column"><h3>${f} этаж <span class="cnt">${L.length}</span></h3><div class="fl">`;
+    h += L.map((r) => roomCard(r, I[r.key] || [], (A[r.key] || []).length)).join('');
+    if (!L.length) h += `<div class="mu" style="padding:10px 2px">Нет комнат</div>`;
+    h += `</div></div>`;
   });
-
-  h += `</div>`; // конец .floors-row
+  h += `</div>`;
   M.innerHTML = h;
+}
+
+// общая таблица людей (поиск, сотрудники)
+function peopleTable(L, limit = 500) {
+  return tw(
+    ['ФИО', 'Таб. №', 'Компания', 'Департамент', 'Комната', 'Вахта', 'Рейтинг', 'До выезда'],
+    L.slice(0, limit).map((p) => {
+      const r = rOf(p);
+      return `<tr class="k" onclick="openRoom('${p.key}')"><td><b>${esc(nm(p))}</b></td><td>${esc(p.emp) || '<span class="mu">—</span>'}</td><td>${esc(p.comp)}</td><td>${esc(p.dept)}</td><td>${kd(p.key)}</td><td>${shB(p.shift)}</td><td>${stars(r?.s, rk(p))}</td><td>${chip(p)}</td></tr>`;
+    }).join('') || noRows(8),
+    L.length > limit ? `Показаны первые ${limit} из ${L.length} — уточните фильтр` : ''
+  );
 }
 
 // ───────── КАРТОЧКА КОМНАТЫ ─────────
 // Модалка показывает ОДИН раздел за раз (вкладки), а не всё сразу.
-// Полные списки закреплений / броней по-прежнему доступны на страницах «Закрепления» и «Брони».
 const MTABS = [
   ['res', 'Жильцы'],
   ['in', 'Заселить'],
@@ -725,61 +799,79 @@ function setMT(t) {
 }
 function roomTabRes(r, key, res) {
   if (!res.length)
-    return `<div class="mu" style="padding:14px 0">Комната свободна.</div>
-      <button class="b p" onclick="setMT('in')">Заселить →</button>`;
+    return `<div class="empty" style="padding:30px">${ico('bus')}<div style="margin-bottom:14px">Комната свободна</div>
+      <button class="b p" onclick="setMT('in')">${ico('plus', 'sm')}Заселить</button></div>`;
   return res
-    .map(
-      (p) => `<div class="card"><div class="row"><b>${esc(nm(p))}</b><button class="b s" style="padding:1px 6px;font-size:11px" onclick="editPerson(${p.id})" title="Редактировать сотрудника">✎</button>${
-        p.shift ? `<span class="sh ${p.shift}">Вахта ${p.shift}</span>` : ''
-      }<span style="margin-left:auto">${chip(p)}</span></div>
-  <div class="mu">Таб. № ${esc(p.emp) || '—'} · ${esc(p.comp) || '—'} · ${esc(p.dept) || '—'} · заезд ${fd(p.in)}</div>
-  <div class="row"><span class="mu">Выезд:</span><input type="date" value="${p.out}" onchange="setOut(${p.id},this.value)">
-  <span class="mu">Овертайм:</span>${[1, 3, 7, 15]
-    .map((n) => `<button class="b s" onclick="ext(${p.id},${n})">+${n}</button>`)
-    .join('')}
-  <button class="b s d" style="margin-left:auto" onclick="checkout(${p.id})">Выселить</button></div></div>`
-    )
+    .map((p) => {
+      const rt = rOf(p);
+      return `<div class="res">
+      <div class="hd"><b>${esc(nm(p))}</b>${p.shift ? `<span class="c a">Вахта ${p.shift}</span>` : ''}${chip(p)}
+        <button class="b g s ic" style="margin-left:auto" onclick="editPerson(${p.id})" title="Редактировать">${ico('edit', 'sm')}</button></div>
+      <div class="meta"><span>Таб. № <b>${esc(p.emp) || '—'}</b></span><span>Компания <b>${esc(p.comp) || '—'}</b></span><span>Департамент <b>${esc(p.dept) || '—'}</b></span><span>Заезд <b>${fd(p.in)}</b></span></div>
+      <div class="row" style="margin:0 0 12px">${stars(rt?.s, rk(p))}${rt?.s ? `<span class="rt-n">${rt.s}/5</span>` : '<span class="mu">нет оценки</span>'}
+        ${rt?.note ? `<span class="rt-note" title="${esc(rt.note)}">${esc(rt.note)}</span>` : ''}
+        <button class="b g s" onclick="rateNote('${qa(rk(p))}')">${rt ? 'Комментарий' : 'Оценить с комментарием'}</button></div>
+      <div class="ctl"><span class="mu">Выезд</span><input type="date" value="${p.out}" onchange="setOut(${p.id},this.value)">
+        <span class="mu" style="margin-left:6px">Продлить</span>${[1, 3, 7, 15].map((n) => `<button class="b s" onclick="ext(${p.id},${n})">+${n} дн.</button>`).join('')}
+        <button class="b s d" style="margin-left:auto" onclick="checkout(${p.id})">Выселить</button></div></div>`;
+    })
     .join('');
 }
 function roomTabIn(r, key, res) {
-  if (res.length >= 2) return '<div class="mu" style="padding:14px 0">Мест нет — сначала выселите жильца.</div>';
-  return `<div class="card">
- <div class="row"><input id="fe" placeholder="Таб. №" size="8" onkeydown="lookupEmp(event)"><span class="mu" style="font-size:10px;margin-right:auto">(Enter для поиска)</span></div>
- <div class="row"><input id="fn" placeholder="Имя"><input id="fu" placeholder="Фамилия"></div>
- <div class="row"><input id="fc" placeholder="Компания"><input id="fd" list="dl" placeholder="Департамент" value="${esc(r.dept)}"><select id="fs">${opts(['A', 'B'], '', 'Вахта?')}</select></div>
- <div class="row"><span class="mu">Выезд:</span><input id="fo" type="date" value="${addDays(today(), 15)}">${[15, 16]
-    .map((n) => `<button class="b s" onclick="$('#fo').value=addDays(today(),${n})">+${n}</button>`)
-    .join('')}<button class="b p" style="margin-left:auto" onclick="doIn('${key}')">Заселить</button></div></div>`;
+  if (res.length >= 2) return '<div class="empty" style="padding:30px">Мест нет — сначала выселите жильца.</div>';
+  return `<div class="hint" style="margin:0 0 14px">Введите табельный номер и нажмите Enter — данные подставятся автоматически.</div>
+  <div class="grid3">
+    ${fld('Табельный номер', `<input id="fe" placeholder="Например, 12345" onkeydown="lookupEmp(event)">`)}
+    ${fld('Имя', '<input id="fn">')}
+    ${fld('Фамилия', '<input id="fu">')}
+    ${fld('Компания', '<input id="fc">')}
+    ${fld('Департамент', `<input id="fd" list="dl" value="${esc(r.dept)}">`)}
+    ${fld('Вахта', `<select id="fs">${opts(['A', 'B'], '', 'Не указана')}</select>`)}
+  </div>
+  <div id="fe-note"></div>
+  <div class="row end" style="margin-top:14px">${fld('Дата выезда', `<input id="fo" type="date" value="${addDays(today(), 15)}">`, 'sm')}
+    ${[15, 16].map((n) => `<button class="b" onclick="$('#fo').value=addDays(today(),${n})">+${n} дн.</button>`).join('')}
+    <button class="b p" style="margin-left:auto" onclick="doIn('${key}')">${ico('check', 'sm')}Заселить</button></div>`;
 }
 function roomTabBook(r, key, res) {
   const bs = bk().filter((b) => b.key == key).sort((a, c) => a.from.localeCompare(c.from));
   return (
-    (bs
-      .map(
-        (b) => `<div class="row"><span>${esc(nm(b))}</span>${b.shift ? `<span class="sh ${b.shift}">${b.shift}</span>` : ''}<span class="mu">${fd(b.from)} → ${fd(b.to)}</span>${fromChip(b)}
- ${res.length < 2 ? `<button class="b s p" onclick="checkInBook(${b.id})">Заселить</button>` : ''}<button class="b s d" style="margin-left:auto" onclick="delBook(${b.id})">✕</button></div>`
-      )
-      .join('') || '<div class="mu">Броней нет</div>') +
-    `<div class="card"><div class="row"><input id="bn" placeholder="Имя"><input id="bu" placeholder="Фамилия"><input id="be" placeholder="Таб. №" size="8" onkeydown="if(event.key==='Enter')fillBook()"></div>
- <div class="row"><input id="bc" placeholder="Компания"><input id="bd" list="dl" placeholder="Департамент" value="${esc(r.dept)}"><select id="bs">${opts(['A', 'B'], '', 'Вахта?')}</select></div>
- <div class="row"><span class="mu">С:</span><input id="bf" type="date" value="${today()}"><span class="mu">По:</span><input id="bt" type="date" value="${addDays(today(), 15)}"><button class="b p" style="margin-left:auto" onclick="addBook('${key}')">Забронировать</button></div></div>`
+    (bs.length
+      ? `<div class="lst">${bs.map((b) => `<div class="it">${shB(b.shift)}<b>${esc(nm(b))}</b><span class="mu">${fd(b.from)} → ${fd(b.to)}</span>${fromChip(b)}
+          <span style="margin-left:auto"></span>${res.length < 2 ? `<button class="b s p" onclick="checkInBook(${b.id})">Заселить</button>` : ''}<button class="b s d ic" title="Удалить бронь" onclick="delBook(${b.id})">${ico('x', 'sm')}</button></div>`).join('')}</div>`
+      : '<div class="mu" style="margin-bottom:14px">Броней нет</div>') +
+    `<div class="sec-t" style="margin:18px 0 12px">Новая бронь</div>
+    <div class="grid3">
+      ${fld('Табельный номер', `<input id="be" placeholder="Enter — найти" onkeydown="if(event.key==='Enter')fillBook()">`)}
+      ${fld('Имя', '<input id="bn">')}
+      ${fld('Фамилия', '<input id="bu">')}
+      ${fld('Компания', '<input id="bc">')}
+      ${fld('Департамент', `<input id="bd" list="dl" value="${esc(r.dept)}">`)}
+      ${fld('Вахта', `<select id="bs">${opts(['A', 'B'], '', 'Не указана')}</select>`)}
+      ${fld('С', `<input id="bf" type="date" value="${today()}">`)}
+      ${fld('По', `<input id="bt" type="date" value="${addDays(today(), 15)}">`)}
+    </div>
+    <div class="mf"><button class="b p" onclick="addBook('${key}')">${ico('cal', 'sm')}Забронировать</button></div>`
   );
 }
 function roomTabAssign(r, key, res, as) {
   return (
-    (as
-      .map((a) => {
-        const here = res.some((p) => nm(p).toLowerCase() == nm(a).toLowerCase());
-        return `<div class="row"><span class="sh ${a.shift}">${a.shift}</span><span>${esc(nm(a))}${a.emp ? ' <span class="mu">№ ' + esc(a.emp) + '</span>' : ''}</span>${
-          here
-            ? '<span class="c g">живёт</span>'
-            : res.length < 2
-            ? `<button class="b s p" onclick="fillIn('${esc(a.name).replace(/'/g, "\\'")}','${esc(a.sur).replace(/'/g, "\\'")}','${a.shift}')">Заселить</button>`
-            : ''
-        }<button class="b s d" style="margin-left:auto" onclick="delA(${a.id})">✕</button></div>`;
-      })
-      .join('') || '<div class="mu">Нет закреплений за людьми</div>') +
-    `<div class="row"><select id="as">${opts(['A', 'B'])}</select><input id="an" placeholder="Имя"><input id="au" placeholder="Фамилия"><button class="b s" onclick="addA('${key}')">+ Закрепить человека</button></div>`
+    (as.length
+      ? `<div class="lst">${as.map((a) => {
+          const here = res.some((p) => nm(p).toLowerCase() == nm(a).toLowerCase());
+          const emp = asgEmp(a);
+          return `<div class="it">${shB(a.shift)}<b>${esc(nm(a))}</b>${emp ? `<span class="mu">таб. № ${esc(emp)}</span>` : ''}<span style="margin-left:auto"></span>${
+            here ? '<span class="c g">живёт здесь</span>'
+            : res.length < 2 ? `<button class="b s p" onclick="fillIn('${qa(a.name)}','${qa(a.sur)}','${a.shift}','${qa(emp)}')">Заселить</button>` : ''
+          }<button class="b s d ic" title="Снять закрепление" onclick="delA(${a.id})">${ico('x', 'sm')}</button></div>`;
+        }).join('')}</div>`
+      : '<div class="mu" style="margin-bottom:14px">Нет закреплений за людьми</div>') +
+    `<div class="sec-t" style="margin:18px 0 12px">Закрепить человека за комнатой</div>
+    <div class="row end" style="margin:0">
+      ${fld('Таб. №', `<input id="ae" placeholder="Enter — найти" onkeydown="if(event.key==='Enter')fillAsg('a')">`, 'sm')}
+      ${fld('Имя', '<input id="an">')}${fld('Фамилия', '<input id="au">')}
+      ${fld('Вахта', `<select id="as">${opts(['A', 'B'])}</select>`, 'sm')}
+      <button class="b p" onclick="addA('${key}')">${ico('link', 'sm')}Закрепить</button></div>`
   );
 }
 function openRoom(key, tab) {
@@ -798,35 +890,41 @@ function openRoom(key, tab) {
     : S.mt == 'book' ? roomTabBook(r, key, res)
     : S.mt == 'assign' ? roomTabAssign(r, key, res, as)
     : roomTabRes(r, key, res);
-  const h = `<div class="row" style="margin-top:0"><h2>Блок ${r.b} · комната ${r.n}</h2><button class="b s" style="margin-left:auto" onclick="closeM()">✕</button></div>
- <div class="row"><span class="mu">Департамент:</span><input id="rd" list="dl" value="${esc(r.dept)}" style="flex:1;min-width:120px"><button class="b s" onclick="setDept('${key}')">Закрепить</button></div>
- <datalist id="dl">${depts().map((d) => `<option value="${esc(d)}">`).join('')}</datalist>
- <div class="mtabs">${MTABS.map(
-   ([t, n]) => `<button class="${S.mt == t ? 'on' : ''}" onclick="setMT('${t}')">${n}${cnt[t] !== '' ? ` <small>${cnt[t]}</small>` : ''}</button>`
- ).join('')}</div>
- <div class="mbody">${body}</div>`;
+  const st = res.length >= 2 ? '<span class="c r">занята</span>' : res.length ? '<span class="c y">1 место свободно</span>' : '<span class="c g">свободна</span>';
+  const h = `<div class="mh"><div><h2>Блок ${r.b} · комната ${r.n}</h2><div class="mu">${r.f} этаж · ${st}</div></div>
+    <button class="b g ic x" onclick="closeM()" title="Закрыть (Esc)">${ico('x')}</button></div>
+  <div class="row end" style="margin:0">${fld('Департамент комнаты', `<input id="rd" list="dl" value="${esc(r.dept)}" placeholder="Не закреплена">`)}
+    <button class="b" onclick="setDept('${key}')">Сохранить</button></div>
+  <datalist id="dl">${depts().map((d) => `<option value="${esc(d)}">`).join('')}</datalist>
+  <div class="mtabs">${MTABS.map(([t, n]) => `<button class="${S.mt == t ? 'on' : ''}" onclick="setMT('${t}')">${n}${cnt[t] !== '' ? ` <small>${cnt[t]}</small>` : ''}</button>`).join('')}</div>
+  <div class="mbody">${body}</div>`;
   $('#md').innerHTML = h;
   $('#ov').classList.add('on');
 }
 
+// поиск человека по табельному: проживающие → брони → закрепления → рейтинг
+function findByEmp(emp) {
+  const e = normEmp(emp);
+  if (!e) return null;
+  const m = (x) => normEmp(x.emp) === e;
+  return DB.people.find(m) || bk().find(m) || DB.assign.find(m) || Object.values(rts()).find(m) || null;
+}
 function lookupEmp(e) {
-  if (e.key === 'Enter') {
-    e.preventDefault();
-    const emp = e.target.value.trim();
-    if (!emp) return;
-    const ne = (x) => String(x || '').trim().replace(/^0+(?=\d)/, '').toLowerCase();
-    const found = DB.people.find((p) => ne(p.emp) === ne(emp));
-    if (found) {
-      $('#fn').value = found.name || '';
-      $('#fu').value = found.sur || '';
-      $('#fc').value = found.comp || '';
-      $('#fd').value = found.dept || '';
-      $('#fs').value = found.shift || '';
-      toast('Сотрудник найден!');
-    } else {
-      toast('Сотрудник не найден');
-    }
-  }
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  const emp = e.target.value.trim();
+  if (!emp) return;
+  const found = findByEmp(emp);
+  if (!found) { $('#fe-note').innerHTML = ''; return toast('Сотрудник не найден — заполните данные вручную'); }
+  $('#fn').value = found.name || '';
+  $('#fu').value = found.sur || '';
+  if (found.comp) $('#fc').value = found.comp;
+  if (found.dept) $('#fd').value = found.dept;
+  if (found.shift) $('#fs').value = found.shift;
+  const rt = rOf(found);
+  $('#fe-note').innerHTML = rt && rt.s <= 2
+    ? `<div class="card warn tight" style="margin-top:12px">${ico('alert', 'sm')} <b>Низкий рейтинг: ${rt.s}/5.</b> ${esc(rt.note || '')}</div>` : '';
+  toast('Сотрудник найден: ' + nm(found));
 }
 
 function closeM() {
@@ -843,6 +941,7 @@ function setDept(k) {
   DB.rooms[k].dept = $('#rd').value.trim();
   log('Закрепление', `${k} → ${DB.rooms[k].dept}`);
   refresh();
+  toast('Департамент комнаты сохранён');
 }
 function setOut(id, v) {
   DB.people.find((p) => p.id == id).out = v;
@@ -866,12 +965,13 @@ function checkout(id) {
   log('Выселение', `${nm(p)} из ${p.key}`);
   refresh();
 }
-function fillIn(n, u, s) {
+function fillIn(n, u, s, e) {
   S.mt = 'in';
   if (S.open) openRoom(S.open);
-  $('#fn').value = n;
-  $('#fu').value = u;
+  $('#fn').value = decodeURIComponent(n);
+  $('#fu').value = decodeURIComponent(u);
   $('#fs').value = s;
+  $('#fe').value = decodeURIComponent(e || '');
   $('#fe').focus();
 }
 function doIn(key) {
@@ -895,6 +995,24 @@ function doIn(key) {
   refresh();
   toast('Заселён');
 }
+// табельный номер закрепления: сохранённый или найденный у проживающего с тем же именем
+function asgEmp(a) {
+  if (a.emp) return a.emp;
+  const n = nm(a).toLowerCase();
+  const p = n && (DB.people.find((p) => p.key == a.key && nm(p).toLowerCase() == n) || DB.people.find((p) => nm(p).toLowerCase() == n));
+  return p ? p.emp || '' : '';
+}
+// подставить имя по табельному в форму закрепления: px — префикс полей ('a' — в карточке комнаты, 'p' — на странице)
+function fillAsg(px) {
+  const emp = $('#' + px + 'e').value.trim();
+  if (!emp) return;
+  const f = findByEmp(emp);
+  if (!f) return toast('Табельный № не найден — введите имя вручную');
+  $('#' + px + 'n').value = f.name || '';
+  $('#' + px + 'u').value = f.sur || '';
+  if (f.shift) $('#' + px + 's').value = f.shift;
+  toast('Найден: ' + nm(f) + (f.key ? ' · живёт в ' + kd(f.key) : ''));
+}
 function addA(key) {
   const a = {
     id: newId(),
@@ -902,8 +1020,10 @@ function addA(key) {
     shift: $('#as').value,
     name: $('#an').value.trim(),
     sur: $('#au').value.trim(),
+    emp: $('#ae').value.trim(),
   };
-  if (!a.name && !a.sur) return;
+  if (!a.name && !a.sur) return toast('Укажите имя или найдите по табельному №');
+  if (!a.emp) delete a.emp;
   DB.assign.push(a);
   log('Закрепление', `${nm(a)} → ${key} (${a.shift})`);
   refresh();
@@ -913,33 +1033,89 @@ function delA(id) {
   refresh();
 }
 
-// 
-
 // ───────── ВСЕ СОТРУДНИКИ ─────────
-function pEmployees(){
-  $('#main').innerHTML=`<div class="bar"><input id="eq" placeholder="ФИО, таб. №, компания…" oninput="listEmp()" style="width:280px">
-  <select id="eb" onchange="listEmp()">${opts(BL(),'','Все блоки')}</select>
-  <select id="ed" onchange="listEmp()">${opts(depts(),'','Все департаменты')}</select>
-  <select id="es" onchange="listEmp()">${opts(['A','B'],'','Любая вахта')}</select></div><div id="res"></div>`;
-  listEmp()}
-function listEmp(){
-  const q=$('#eq').value.toLowerCase(),b=$('#eb').value,d=$('#ed').value,s=$('#es').value;
-  const L=DB.people.filter(p=>(!b||p.key.split('|')[0]==b)&&(!d||p.dept==d)&&(!s||p.shift==s)&&(!q||(nm(p)+' '+p.emp+' '+p.comp).toLowerCase().includes(q)))
-    .sort((a,c)=>(a.sur||'').localeCompare(c.sur||''));
-  $('#res').innerHTML=`<h3>Найдено: ${L.length}</h3><table><tr><th>ФИО</th><th>Таб. №</th><th>Компания</th><th>Департамент</th><th>Блок-комн.</th><th>Вахта</th><th>Осталось</th></tr>`+
-  L.slice(0,500).map(p=>`<tr class="k" onclick="openRoom('${p.key}')"><td>${esc(nm(p))}</td><td>${esc(p.emp)}</td><td>${esc(p.comp)}</td><td>${esc(p.dept)}</td><td>${p.key.replace('|','-')}</td><td>${p.shift?`<span class="sh ${p.shift}">${p.shift}</span>`:''}</td><td>${chip(p)}</td></tr>`).join('')+'</table>'+(L.length>500?'<div class="mu">Показаны первые 500, уточните фильтр</div>':'')}
+function pEmployees() {
+  $('#main').innerHTML = `<div class="bar"><input id="eq" placeholder="ФИО, таб. №, компания…" oninput="listEmp()" style="width:300px">
+  <select id="eb" onchange="listEmp()">${opts(BL(), '', 'Все блоки')}</select>
+  <select id="ed" onchange="listEmp()" style="max-width:280px">${opts(depts(), '', 'Все департаменты')}</select>
+  <select id="es" onchange="listEmp()">${opts(['A', 'B'], '', 'Любая вахта')}</select></div><div id="res"></div>`;
+  listEmp();
+}
+function listEmp() {
+  const q = $('#eq').value.toLowerCase(), b = $('#eb').value, d = $('#ed').value, s = $('#es').value;
+  const L = DB.people
+    .filter((p) => (!b || p.key.split('|')[0] == b) && (!d || p.dept == d) && (!s || p.shift == s) && (!q || (nm(p) + ' ' + p.emp + ' ' + p.comp).toLowerCase().includes(q)))
+    .sort((a, c) => (a.sur || '').localeCompare(c.sur || ''));
+  $('#res').innerHTML = `<h3>Найдено <span class="cnt">${L.length}</span></h3>` + peopleTable(L);
+}
 
-  // ───────── ДЕПАРТАМЕНТЫ ─────────
+// ───────── РЕЙТИНГ ─────────
+function pRating() {
+  S.rt = S.rt || { q: '', f: '', sort: 'desc', who: 'all' };
+  $('#main').innerHTML = `<div id="rt-k"></div>
+  <div class="bar"><input id="rq" placeholder="ФИО, таб. №, компания…" value="${esc(S.rt.q)}" oninput="S.rt.q=this.value;listRating()" style="width:300px">
+    <select onchange="S.rt.f=this.value;listRating()">${[['', 'Все оценки'], ['good', 'Хорошие (4–5)'], ['mid', 'Средние (3)'], ['bad', 'Проблемные (1–2)'], ['none', 'Без оценки']].map(([v, t]) => `<option value="${v}" ${S.rt.f == v ? 'selected' : ''}>${t}</option>`).join('')}</select>
+    <select onchange="S.rt.who=this.value;listRating()">${[['all', 'Проживающие и выехавшие'], ['in', 'Только проживающие'], ['gone', 'Только выехавшие']].map(([v, t]) => `<option value="${v}" ${S.rt.who == v ? 'selected' : ''}>${t}</option>`).join('')}</select>
+    <select onchange="S.rt.sort=this.value;listRating()">${[['desc', 'Сначала лучшие'], ['asc', 'Сначала худшие'], ['name', 'По фамилии'], ['upd', 'Недавно оценённые']].map(([v, t]) => `<option value="${v}" ${S.rt.sort == v ? 'selected' : ''}>${t}</option>`).join('')}</select>
+  </div>
+  <div class="hint">Нажмите на звёзды, чтобы поставить оценку. Комментарий — кнопкой справа. Оценка привязана к табельному номеру и сохраняется после выезда: при новом заселении низкий рейтинг будет виден.</div>
+  <div id="res"></div>`;
+  listRating();
+}
+function listRating() {
+  const R = rts(), seen = new Set(), rows = [];
+  DB.people.forEach((p) => {
+    const k = rk(p);
+    if (seen.has(k)) return;
+    seen.add(k);
+    rows.push({ k, p, r: R[k] || null, live: true });
+  });
+  Object.entries(R).forEach(([k, r]) => { if (!seen.has(k)) rows.push({ k, p: r, r, live: false }); });
+  const rated = rows.filter((x) => x.r?.s);
+  const avg = rated.length ? rated.reduce((s, x) => s + x.r.s, 0) / rated.length : 0;
+  $('#rt-k').innerHTML = `<div class="kpis">
+    <div class="kpi"><div class="l">Оценено</div><div class="v">${rated.length}</div><div class="s">из ${rows.length} человек</div></div>
+    <div class="kpi a"><div class="l">Средняя оценка</div><div class="v">${avg ? avg.toFixed(1) : '—'}</div><div class="s">${stars(Math.round(avg))}</div></div>
+    <div class="kpi g"><div class="l">Хорошие (4–5)</div><div class="v">${rated.filter((x) => x.r.s >= 4).length}</div></div>
+    <div class="kpi r"><div class="l">Проблемные (1–2)</div><div class="v">${rated.filter((x) => x.r.s <= 2).length}</div></div>
+  </div>`;
+  const q = S.rt.q.trim().toLowerCase(), f = S.rt.f;
+  const L = rows.filter((x) => {
+    const s = x.r?.s || 0;
+    if (S.rt.who == 'in' && !x.live) return false;
+    if (S.rt.who == 'gone' && x.live) return false;
+    if (f == 'good' && s < 4) return false;
+    if (f == 'mid' && s != 3) return false;
+    if (f == 'bad' && !(s && s <= 2)) return false;
+    if (f == 'none' && s) return false;
+    return !q || (nm(x.p) + ' ' + (x.p.emp || '') + ' ' + (x.p.comp || '') + ' ' + (x.p.dept || '')).toLowerCase().includes(q);
+  });
+  const by = { desc: (a, b) => (b.r?.s || 0) - (a.r?.s || 0), asc: (a, b) => (a.r?.s || 9) - (b.r?.s || 9), upd: (a, b) => (b.r?.upd || '').localeCompare(a.r?.upd || ''), name: () => 0 }[S.rt.sort];
+  L.sort((a, b) => by(a, b) || (a.p.sur || '').localeCompare(b.p.sur || '', 'ru'));
+  $('#res').innerHTML = `<h3>Список <span class="cnt">${L.length}</span></h3>` + tw(
+    ['ФИО', 'Таб. №', 'Компания', 'Комната', 'Оценка', 'Комментарий', ['Обновлено', ''], ''],
+    L.slice(0, 500).map((x) => `<tr${x.live ? ` class="k" onclick="openRoom('${x.p.key}')"` : ''}>
+      <td><b>${esc(nm(x.p))}</b><div class="sub">${esc(x.p.dept || '')}</div></td><td>${esc(x.p.emp) || '<span class="mu">—</span>'}</td><td>${esc(x.p.comp)}</td>
+      <td>${x.live ? kd(x.p.key) : '<span class="c n">выехал</span>'}</td>
+      <td style="white-space:nowrap">${stars(x.r?.s, x.k)}${x.r?.s ? `<span class="rt-n">${x.r.s}</span>` : ''}</td>
+      <td><div class="rt-note" title="${esc(x.r?.note || '')}">${esc(x.r?.note || '')}</div></td>
+      <td class="mu">${x.r?.upd ? fd(x.r.upd) : ''}</td>
+      <td class="act"><button class="b s" onclick="event.stopPropagation();rateNote('${qa(x.k)}')">${ico('edit', 'sm')}Комментарий</button></td></tr>`).join('') || noRows(8, 'Нет жильцов по этому фильтру'),
+    L.length > 500 ? `Показаны первые 500 из ${L.length}` : ''
+  );
+}
+
+// ───────── ДЕПАРТАМЕНТЫ ─────────
 function pDepts() {
   const ds = depts(), R = {}, P = {};
   Object.values(DB.rooms).forEach((r) => { if (r.dept) R[r.dept] = (R[r.dept] || 0) + 1; });
   DB.people.forEach((p) => { if (p.dept) P[p.dept] = (P[p.dept] || 0) + 1; });
   $('#main').innerHTML =
-    `<div class="bar"><input id="nd" placeholder="Новый департамент" style="width:260px" onkeydown="if(event.key==='Enter')addDept()">
-    <button class="b p" onclick="addDept()">+ Добавить</button><span class="mu">Всего: <b>${ds.length}</b></span></div>
-    <table><tr><th>Департамент</th><th>Комнат</th><th>Людей</th><th></th></tr>` +
-    ds.map((d, i) => `<tr><td><b>${esc(d)}</b></td><td>${R[d] || 0}</td><td>${P[d] || 0}</td>
-      <td><button class="b s" onclick="renameDept(${i})">✎</button> <button class="b s d" onclick="delDept(${i})">✕</button></td></tr>`).join('') + '</table>';
+    `<div class="bar"><input id="nd" placeholder="Название нового департамента" style="width:320px" onkeydown="if(event.key==='Enter')addDept()">
+    <button class="b p" onclick="addDept()">${ico('plus', 'sm')}Добавить</button><span class="sp"></span><span class="mu">Всего: <b>${ds.length}</b></span></div>` +
+    tw(['Департамент', ['Комнат', 'num'], ['Людей', 'num'], ''],
+      ds.map((d, i) => `<tr><td><b>${esc(d)}</b></td><td class="num">${R[d] || 0}</td><td class="num">${P[d] || 0}</td>
+      <td class="act"><button class="b s" onclick="S.dashDept=depts()[${i}];go('dashboard')" title="Показать на дашборде">Комнаты</button><button class="b s ic" title="Переименовать" onclick="renameDept(${i})">${ico('edit', 'sm')}</button><button class="b s d ic" title="Удалить" onclick="delDept(${i})">${ico('x', 'sm')}</button></td></tr>`).join('') || noRows(4, 'Департаментов пока нет'));
 }
 function addDept() {
   const v = $('#nd').value.trim();
@@ -1011,14 +1187,16 @@ function delBook(id) {
   DB.book = bk().filter((b) => b.id != id);
   refresh();
 }
-function fillBook(){
-  const e=$('#be').value.trim().toLowerCase();if(!e)return;
-  const p=DB.people.find(x=>String(x.emp).trim().toLowerCase()==e)||bk().find(x=>String(x.emp).trim().toLowerCase()==e);
-  if(!p)return toast('Табельный № не найден');
-  $('#bn').value=p.name;$('#bu').value=p.sur;$('#bc').value=p.comp||'';
-  if(p.dept)$('#bd').value=p.dept;
-  if(p.shift)$('#bs').value=p.shift;
-  toast('Данные подставлены: '+nm(p));$('#bf').focus()}
+function fillBook() {
+  const p = findByEmp($('#be').value);
+  if (!p) return toast('Табельный № не найден');
+  $('#bn').value = p.name || ''; $('#bu').value = p.sur || ''; $('#bc').value = p.comp || '';
+  if (p.dept) $('#bd').value = p.dept;
+  if (p.shift) $('#bs').value = p.shift;
+  const rt = rOf(p);
+  toast('Данные подставлены: ' + nm(p) + (rt && rt.s <= 2 ? ` · ⚠ рейтинг ${rt.s}/5` : ''));
+  $('#bf').focus();
+}
 
 function checkInBook(id) {
   const b = bk().find((x) => x.id == id);
@@ -1045,38 +1223,35 @@ function checkInBook(id) {
 function pBook() {
   const L = [...bk()].sort((a, b) => a.from.localeCompare(b.from));
   $('#main').innerHTML =
-    `<div class="mu">Все брони по дате заезда.</div><table><tr><th>ФИО</th><th>Блок-комн.</th><th>Вахта</th><th>Период</th><th>Заезд</th><th></th></tr>` +
-    L.map(
-      (b) => `<tr class="k" onclick="openRoom('${b.key}')"><td>${esc(
-        nm(b)
-      )}</td><td>${b.key.replace('|', '-')}</td><td>${
-        b.shift ? `<span class="sh ${b.shift}">${b.shift}</span>` : ''
-      }</td><td>${fd(b.from)} → ${fd(b.to)}</td><td>${fromChip(b)}</td>
-  <td><button class="b s p" onclick="event.stopPropagation();checkInBook(${
-    b.id
-  })">Заселить</button></td></tr>`
-    ).join('') +
-    '</table>' +
-    (L.length ? '' : '<div class="mu" style="padding:20px">Броней нет</div>');
+    `<div class="hint" style="margin-top:0">Новую бронь можно создать в карточке комнаты (вкладка «Брони»).</div>` +
+    tw(['ФИО', 'Таб. №', 'Комната', 'Вахта', 'Период', 'Заезд', ''],
+      L.map((b) => `<tr class="k" onclick="openRoom('${b.key}','book')"><td><b>${esc(nm(b))}</b><div class="sub">${esc(b.comp || '')}</div></td><td>${esc(b.emp) || '<span class="mu">—</span>'}</td>
+        <td>${kd(b.key)}</td><td>${shB(b.shift)}</td><td>${fd(b.from)} → ${fd(b.to)}</td><td>${fromChip(b)}</td>
+        <td class="act"><button class="b s p" onclick="event.stopPropagation();checkInBook(${b.id})">Заселить</button><button class="b s d ic" title="Удалить" onclick="event.stopPropagation();if(confirm('Удалить бронь?'))delBook(${b.id})">${ico('x', 'sm')}</button></td></tr>`).join('') || noRows(7, 'Броней нет'));
 }
 
 // ───────── ЗАКРЕПЛЕНИЯ ─────────
 function pAssign() {
-  $(
-    '#main'
-  ).innerHTML = `<div class="card"><div class="row"><b>Закрепить комнату за департаментом</b><select id="gb" onchange="">${opts(
-    BL()
-  )}</select><input id="gr" placeholder="Комната (напр. 101)" size="10"><input id="gd" list="dl2" placeholder="Департамент"><datalist id="dl2">${depts()
-    .map((d) => `<option value="${esc(d)}">`)
-    .join(
-      ''
-    )}</datalist><button class="b p" onclick="gDept()">Закрепить</button></div>
- <div class="row"><b>Закрепить за человеком</b><select id="pb">${opts(
-   BL()
- )}</select><input id="pr" placeholder="Комната" size="10"><select id="ps">${opts(
-    ['A', 'B']
-  )}</select><input id="pn" placeholder="Имя"><input id="pu" placeholder="Фамилия"><button class="b p" onclick="gPers()">Закрепить</button></div></div>
- <div class="bar"><input id="aq" placeholder="Фильтр: имя, комната, вахта…" oninput="listA()" style="width:280px"></div><div id="res"></div>`;
+  S.aq = S.aq || ''; S.ae = S.ae || '';
+  $('#main').innerHTML = `<div class="cards2">
+  <div class="card"><h4>${ico('link', 'sm')}Закрепить за человеком</h4><div class="mu">Введите табельный номер и нажмите Enter — имя подставится само.</div>
+    <div class="grid3">
+      ${fld('Таб. №', `<input id="pe" placeholder="Enter — найти" onkeydown="if(event.key==='Enter')fillAsg('p')">`)}
+      ${fld('Имя', '<input id="pn">')}${fld('Фамилия', '<input id="pu">')}
+      ${fld('Блок', `<select id="pb">${opts(BL())}</select>`)}${fld('Комната', '<input id="pr" placeholder="Например, 101">')}${fld('Вахта', `<select id="ps">${opts(['A', 'B'])}</select>`)}
+    </div><div class="mf"><button class="b p" onclick="gPers()">Закрепить</button></div></div>
+  <div class="card"><h4>${ico('tag', 'sm')}Закрепить комнату за департаментом</h4><div class="mu">Комната будет отмечена как комната департамента.</div>
+    <div class="grid3">
+      ${fld('Блок', `<select id="gb">${opts(BL())}</select>`)}${fld('Комната', '<input id="gr" placeholder="Например, 101">')}
+      ${fld('Департамент', `<input id="gd" list="dl2"><datalist id="dl2">${depts().map((d) => `<option value="${esc(d)}">`).join('')}</datalist>`)}
+    </div><div class="mf"><button class="b p" onclick="gDept()">Закрепить</button></div></div>
+  </div>
+  <h3>Найти закрепление</h3>
+  <div class="bar">
+    <div class="srch" style="margin:0;flex:0 1 260px">${ico('search', 'sm')}<input id="ae2" placeholder="Табельный номер" value="${esc(S.ae)}" oninput="S.ae=this.value;listA()" inputmode="numeric"></div>
+    <input id="aq" placeholder="Имя, комната, вахта…" value="${esc(S.aq)}" oninput="S.aq=this.value;listA()" style="width:280px">
+  </div>
+  <div id="emp-hit"></div><div id="res"></div>`;
   listA();
 }
 function gDept() {
@@ -1085,7 +1260,7 @@ function gDept() {
   DB.rooms[k].dept = $('#gd').value.trim();
   log('Закрепление', `${k} → ${DB.rooms[k].dept}`);
   save();
-  toast('Готово');
+  toast('Готово: ' + kd(k) + ' → ' + (DB.rooms[k].dept || 'без департамента'));
 }
 function gPers() {
   const k = $('#pb').value + '|' + $('#pr').value.trim();
@@ -1096,109 +1271,94 @@ function gPers() {
     shift: $('#ps').value,
     name: $('#pn').value.trim(),
     sur: $('#pu').value.trim(),
+    emp: $('#pe').value.trim(),
   };
-  if (!a.name && !a.sur) return;
+  if (!a.name && !a.sur) return toast('Укажите имя или найдите по табельному №');
+  if (!a.emp) delete a.emp;
   DB.assign.push(a);
   log('Закрепление', `${nm(a)} → ${k} (${a.shift})`);
   save();
   toast('Готово');
+  ['pe', 'pn', 'pu', 'pr'].forEach((id) => ($('#' + id).value = ''));
   listA();
 }
 function listA() {
-  const q = ($('#aq')?.value || '').toLowerCase(),
+  const q = S.aq.trim().toLowerCase(), e = normEmp(S.ae),
     cnt = {};
   DB.assign.forEach((a) => {
     const c = a.shift + nm(a).toLowerCase();
     cnt[c] = (cnt[c] || 0) + 1;
   });
-  const I = idx(DB.people),
-    L = DB.assign.filter((a) =>
-      (nm(a) + ' ' + a.key + ' ' + a.shift + ' ' + (a.emp || '')).toLowerCase().includes(q)
-    );
+  const I = idx(DB.people);
+  const L = DB.assign
+    .map((a) => ({ a, emp: asgEmp(a) }))
+    .filter(({ a, emp }) =>
+      (!e || normEmp(emp).includes(e)) &&
+      (!q || (nm(a) + ' ' + a.key + ' ' + kd(a.key) + ' ' + a.shift + ' ' + emp).toLowerCase().includes(q)));
+  // карточка найденного по табельному: где живёт сейчас и что за ним закреплено
+  let hit = '';
+  if (e) {
+    const p = DB.people.find((x) => normEmp(x.emp) === e) || bk().find((x) => normEmp(x.emp) === e);
+    const mine = L.filter((x) => normEmp(x.emp) === e);
+    if (p) {
+      const live = DB.people.includes(p);
+      hit = `<div class="card acc tight"><div class="row" style="margin:0"><b>${esc(nm(p))}</b><span class="mu">таб. № ${esc(p.emp)}${p.comp ? ' · ' + esc(p.comp) : ''}${p.dept ? ' · ' + esc(p.dept) : ''}</span>
+        <span class="c ${live ? 'g' : 'a'}">${live ? 'живёт в ' + kd(p.key) : 'бронь в ' + kd(p.key)}</span>
+        ${mine.length ? mine.map((x) => `<span class="c a">${ico('link', 'sm')}закреплён ${kd(x.a.key)} · ${x.a.shift}</span>`).join('') : '<span class="c n">закрепления нет</span>'}
+        ${!mine.length && live ? `<button class="b s p" style="margin-left:auto" onclick="asgHere(${p.id})">Закрепить за текущей комнатой</button>` : ''}</div></div>`;
+    } else if (!mine.length) hit = '<div class="card tight mu">По этому табельному номеру никого не найдено</div>';
+  }
+  $('#emp-hit').innerHTML = hit;
   $('#res').innerHTML =
-    `<h3>Закреплений: ${L.length}${
-      Object.values(cnt).some((c) => c > 1)
-        ? ' · <span class="w">⚠ есть дубли</span>'
-        : ''
-    }</h3><table><tr><th>Вахта</th><th>ФИО</th><th>Блок-комн.</th><th>Деп. комнаты</th><th></th><th></th></tr>` +
-    L.slice(0, 300)
-      .map(
-        (a) => `<tr class="k" onclick="openRoom('${
-          a.key
-        }')"><td><span class="sh ${a.shift}">${a.shift}</span></td><td>${esc(
-          nm(a)
-        )}</td><td>${a.key.replace('|', '-')}</td><td>${esc(
-          DB.rooms[a.key]?.dept
-        )}</td>
- <td>${
-   (I[a.key] || []).some((p) => nm(p).toLowerCase() == nm(a).toLowerCase())
-     ? '<span class="c g">живёт</span>'
-     : ''
- }${
-          cnt[a.shift + nm(a).toLowerCase()] > 1
-            ? ' <span class="c y">⚠ дубль</span>'
-            : ''
-        }</td><td><button class="b s d" onclick="event.stopPropagation();delA(${
-          a.id
-        })">✕</button></td></tr>`
-      )
-      .join('') +
-    '</table>';
+    `<h3>Закреплений <span class="cnt">${L.length}</span>${Object.values(cnt).some((c) => c > 1) ? ' <span class="c y">есть дубли</span>' : ''}</h3>` +
+    tw(['Вахта', 'ФИО', 'Таб. №', 'Комната', 'Департамент комнаты', 'Статус', ''],
+      L.slice(0, 300).map(({ a, emp }) => `<tr class="k" onclick="openRoom('${a.key}','assign')"><td>${shB(a.shift)}</td><td><b>${esc(nm(a))}</b></td>
+        <td>${emp ? esc(emp) + (a.emp ? '' : ' <span class="sub" title="Найден по имени у проживающего">(по имени)</span>') : '<span class="mu">—</span>'}</td>
+        <td>${kd(a.key)}</td><td>${esc(DB.rooms[a.key]?.dept)}</td>
+        <td>${(I[a.key] || []).some((p) => nm(p).toLowerCase() == nm(a).toLowerCase()) ? '<span class="c g">живёт</span>' : ''}${cnt[a.shift + nm(a).toLowerCase()] > 1 ? ' <span class="c y">дубль</span>' : ''}</td>
+        <td class="act"><button class="b s d ic" title="Снять закрепление" onclick="event.stopPropagation();delA(${a.id})">${ico('x', 'sm')}</button></td></tr>`).join('') || noRows(7),
+      L.length > 300 ? `Показаны первые 300 из ${L.length}` : '');
+}
+// закрепить проживающего за комнатой, где он живёт
+function asgHere(id) {
+  const p = DB.people.find((x) => x.id == id);
+  if (!p) return;
+  const a = { id: newId(), key: p.key, shift: p.shift || 'A', name: p.name, sur: p.sur };
+  if (p.emp) a.emp = p.emp;
+  DB.assign.push(a);
+  log('Закрепление', `${nm(a)} → ${p.key} (${a.shift})`);
+  save(); toast('Закреплён за ' + kd(p.key)); listA();
 }
 
 // ───────── ВЫЕЗДЫ ─────────
 function pOut() {
-  const L = [...DB.people].sort((a, b) =>
-    (a.out || '9').localeCompare(b.out || '9')
-  );
-  $('#main').innerHTML =
-    `<div class="mu">Все проживающие по дате выезда.</div><table><tr><th>ФИО</th><th>Блок-комн.</th><th>Вахта</th><th>Выезд</th><th>Осталось</th><th>Овертайм</th></tr>` +
-    L.slice(0, 500)
-      .map(
-        (p) => `<tr><td class="k" onclick="openRoom('${p.key}')">${esc(
-          nm(p)
-        )}</td><td>${p.key.replace('|', '-')}</td><td>${
-          p.shift ? `<span class="sh ${p.shift}">${p.shift}</span>` : ''
-        }</td><td><input type="date" value="${p.out}" onchange="setOut(${
-          p.id
-        },this.value)"></td><td>${chip(p)}</td>
- <td>${[1, 3, 7]
-   .map((n) => `<button class="b s" onclick="ext(${p.id},${n})">+${n}</button>`)
-   .join(' ')}</td></tr>`
-      )
-      .join('') +
-    '</table>';
+  const L = [...DB.people].sort((a, b) => (a.out || '9').localeCompare(b.out || '9'));
+  $('#main').innerHTML = tw(['ФИО', 'Комната', 'Вахта', 'Дата выезда', 'Осталось', 'Продлить'],
+    L.slice(0, 500).map((p) => `<tr><td class="k" onclick="openRoom('${p.key}')"><b>${esc(nm(p))}</b><div class="sub">${esc(p.comp || '')}</div></td><td>${kd(p.key)}</td><td>${shB(p.shift)}</td>
+      <td><input type="date" value="${p.out}" onchange="setOut(${p.id},this.value)" style="height:32px"></td><td>${chip(p)}</td>
+      <td style="white-space:nowrap">${[1, 3, 7].map((n) => `<button class="b s" onclick="ext(${p.id},${n})">+${n}</button>`).join(' ')}</td></tr>`).join('') || noRows(6, 'Никто не проживает'),
+    L.length > 500 ? `Показаны первые 500 из ${L.length}` : '');
 }
 
 // ───────── ДАННЫЕ ─────────
 function pData() {
-  $('#main').innerHTML = `
-  <div class="card">
-    <div class="row"><b>Импорт из Excel (ADR)</b><input type="file" accept=".xlsx" onchange="importXlsx(this.files[0]);this.value=''"></div>
-    <div class="mu">Читает листы A1…C4: комнаты, проживающих, «Вахта А / Вахта В», департаменты.</div>
+  $('#main').innerHTML = `<div class="cards2">
+  <div class="card"><h4>${ico('file', 'sm')}Импорт из Excel (ADR)</h4>
+    <div class="mu">Читает листы A1…C4: комнаты, проживающих, «Вахта А / Вахта В», департаменты. Перед заменой скачивается резервная копия.</div>
+    ${fileBtn('Выбрать файл .xlsx', '.xlsx', 'importXlsx(this.files[0])', true)}</div>
+  <div class="card"><h4>${ico('file', 'sm')}Импорт JSON (WFM)</h4>
+    <div class="mu">Обновляет даты выезда и компании. JSON берётся из DevTools: Network → Copy response.</div>
+    ${fileBtn('Выбрать файл .json', '.json', 'importWfmJson(this.files[0])')}</div>
+  <div class="card"><h4>${ico('down', 'sm')}Отчёт в Excel (формат ADR)</h4>
+    <div class="mu">Весь лагерь. Чтобы выгрузить один департамент — выберите его на дашборде.</div>
+    <button class="b p" onclick="report()">${ico('down', 'sm')}Скачать отчёт</button></div>
+  <div class="card"><h4>${ico('db', 'sm')}Резервная копия</h4>
+    <div class="mu">Полная копия базы в JSON. Восстановление заменит текущие данные.</div>
+    <div class="row" style="margin-bottom:0"><button class="b" onclick="backup()">${ico('down', 'sm')}Скачать копию</button>
+    ${fileBtn('Восстановить из файла', '.json', 'restore(this.files[0])')}</div></div>
   </div>
-  
-  <div class="card">
-    <div class="row">
-      <button class="b p" onclick="report()">📊 Отчёт в Excel (формат ADR)</button>
-      <button class="b" onclick="backup()">⬇ Резервная копия (JSON)</button>
-      <span class="mu">Восстановить:</span><input type="file" accept=".json" onchange="restore(this.files[0]);this.value=''">
-    </div>
-  </div>
-  
-  <!-- НОВАЯ КАРТОЧКА ДЛЯ JSON WFM -->
-  <div class="card" style="margin-top: 16px; border-color: var(--gr); border-left-width: 4px;">
-    <div class="row">
-      <b style="color: var(--gr)">🔥 Импорт JSON (новый WFM)</b>
-      <input type="file" accept=".json" onchange="importWfmJson(this.files[0]);this.value=''">
-    </div>
-    <div class="mu">Загрузите JSON-файл, скопированный из DevTools (Network -> Copy response).</div>
-  </div>
-  <!-- КОНЕЦ НОВОЙ КАРТОЧКИ -->
-
-  <h3>История</h3>
-  ${DB.hist.slice(0, 50).map((h) => `<div class="mu">${h.t} · <b>${esc(h.a)}</b> · ${esc(h.d)}</div>`).join('') || '<div class="mu">Пусто</div>'}
-  `;
+  <h3>История изменений</h3>
+  <div class="tw hist">${DB.hist.slice(0, 50).map((h) => `<div>${h.t} · <b>${esc(h.a)}</b> · ${esc(h.d)}</div>`).join('') || '<div>Пусто</div>'}</div>`;
 }
 function backup() {
   const a = document.createElement('a');
@@ -1229,74 +1389,31 @@ function restore(f) {
 // ───────── ПОИСК МЕСТ / ОВЕРТАЙМ ─────────
 function pSearch() {
   S.qOt = S.qOt || '';
-
-  // 1. Блок поиска конкретного человека для овертайма
-  let h = `<div class="card" style="margin-bottom: 20px; border-color: var(--yl);">
-    <div class="row">
-      <b style="color: var(--yl)">⏳ Оформить овертайм сотруднику:</b>
-      <input type="text" placeholder="Найти по ФИО или таб. №" value="${esc(
-        S.qOt
-      )}" oninput="S.qOt=this.value; runSearch()" style="width:250px">
-    </div>
-    <div id="ot-person-result"></div>
-  </div>`;
-
-  // 2. Блок поиска свободных комнат (как было)
-  h += `<div class="bar"><span class="mu">Нужно свободное место с даты:</span><input type="date" id="sf" value="${today()}" onchange="runSearch()">
-    <select id="sd" onchange="runSearch()">${opts(
-      depts(),
-      '',
-      'Любой департамент'
-    )}</select><select id="sb" onchange="runSearch()">${opts(
-    BL(),
-    '',
-    'Все блоки'
-  )}</select>
-    <label class="mu"><input type="checkbox" id="sw" onchange="runSearch()"> только пустые комнаты</label>
+  $('#main').innerHTML = `<div class="card warn"><h4>${ico('clock', 'sm')}Овертайм — продлить проживание</h4>
+    <div class="mu">Найдите сотрудника по ФИО или табельному номеру.</div>
+    <div class="srch" style="margin:0;max-width:420px">${ico('search', 'sm')}<input type="text" placeholder="ФИО или таб. №" value="${esc(S.qOt)}" oninput="S.qOt=this.value;runSearch()"></div>
+    <div id="ot-person-result"></div></div>
+  <h3>Свободные места</h3>
+  <div class="bar">${fld('С даты', `<input type="date" id="sf" value="${today()}" onchange="runSearch()">`, 'sm')}
+    ${fld('Департамент', `<select id="sd" onchange="runSearch()">${opts(depts(), '', 'Любой')}</select>`)}
+    ${fld('Блок', `<select id="sb" onchange="runSearch()">${opts(BL(), '', 'Все блоки')}</select>`, 'sm')}
+    <label class="mu" style="display:inline-flex;gap:8px;align-items:center;align-self:flex-end;height:38px;cursor:pointer"><input type="checkbox" id="sw" onchange="runSearch()"> Только пустые комнаты</label>
   </div>
-  <div class="mu">Показаны комнаты, где к выбранной дате есть свободное место.</div><div id="res"></div>`;
-
-  $('#main').innerHTML = h;
+  <div class="hint">Комнаты, где к выбранной дате есть свободное место. Комнаты выбранного департамента — первыми.</div><div id="res"></div>`;
   runSearch();
 }
 
 function runSearch() {
-  // Отрисовка поиска человека
-  const otQ = (S.qOt || '').toLowerCase();
+  const otQ = (S.qOt || '').trim().toLowerCase();
   if (otQ) {
-    const people = DB.people.filter((p) =>
-      (nm(p) + ' ' + p.emp).toLowerCase().includes(otQ)
-    );
-    if (people.length > 0) {
-      $('#ot-person-result').innerHTML = people
-        .map(
-          (p) => `
-        <div class="row" style="border-top:1px solid var(--bd); padding-top:5px; margin-top:5px;">
-          <b>${esc(nm(p))}</b> <span class="mu">(Таб. ${esc(p.emp)})</span>
-          <span>Блок ${p.key.replace('|', '-')}</span>
-          <span class="mu">До: ${fd(p.out)}</span>
-          ${[1, 3, 7, 14]
-            .map(
-              (n) =>
-                `<button class="b s p" onclick="ext(${p.id},${n});runSearch()">+${n} дн.</button>`
-            )
-            .join(' ')}
-        </div>
-      `
-        )
-        .join('');
-    } else {
-      $(
-        '#ot-person-result'
-      ).innerHTML = `<div class="mu">Сотрудник не найден</div>`;
-    }
-  } else {
-    $(
-      '#ot-person-result'
-    ).innerHTML = `<div class="mu">Введите имя или табельный номер, чтобы продлить пребывание (овертайм).</div>`;
-  }
+    const people = DB.people.filter((p) => (nm(p) + ' ' + p.emp).toLowerCase().includes(otQ)).slice(0, 30);
+    $('#ot-person-result').innerHTML = people.length
+      ? `<div class="lst" style="margin:14px 0 0">${people.map((p) => `<div class="it"><b>${esc(nm(p))}</b><span class="mu">таб. № ${esc(p.emp) || '—'}</span><span>${kd(p.key)}</span>
+          <span class="mu">выезд ${fd(p.out)}</span>${chip(p)}<span style="margin-left:auto"></span>
+          ${[1, 3, 7, 14].map((n) => `<button class="b s" onclick="ext(${p.id},${n});runSearch()">+${n} дн.</button>`).join('')}</div>`).join('')}</div>`
+      : '<div class="mu" style="margin-top:12px">Сотрудник не найден</div>';
+  } else $('#ot-person-result').innerHTML = '';
 
-  // Отрисовка свободных комнат (как было)
   const f = $('#sf').value || today(),
     d = $('#sd').value,
     b = $('#sb').value,
@@ -1310,47 +1427,18 @@ function runSearch() {
       busy = res.filter((p) => !p.out || p.out >= f),
       fr = 2 - busy.length - bk().filter((x) => x.key === r.key && x.from <= f && x.to >= f).length;
     if (fr < (full ? 2 : 1)) return;
-    L.push({
-      r,
-      fr,
-      res,
-      as: A[r.key] || [],
-      m: d && r.dept == d ? 0 : d && !r.dept ? 1 : 2,
-    });
+    L.push({ r, fr, res, as: A[r.key] || [], m: d && r.dept == d ? 0 : d && !r.dept ? 1 : 2 });
   });
-  L.sort(
-    (x, y) =>
-      x.m - y.m ||
-      y.fr - x.fr ||
-      x.r.b.localeCompare(y.r.b, 0, { numeric: true }) ||
-      x.r.n - y.r.n
-  );
+  L.sort((x, y) => x.m - y.m || y.fr - x.fr || x.r.b.localeCompare(y.r.b, 0, { numeric: true }) || x.r.n - y.r.n);
 
   $('#res').innerHTML =
-    `<h3>Свободных комнат: ${L.length}</h3><table><tr><th>Блок-комн.</th><th>Мест</th><th>Департамент</th><th>Сосед</th></tr>` +
-    L.slice(0, 150)
-      .map(
-        (x) => `
-    <tr class="k" onclick="openRoom('${x.r.key}')">
-      <td><b>${x.r.b}-${x.r.n}</b></td>
-      <td><span class="c ${x.fr == 2 ? 'g' : 'y'}">${x.fr}</span></td>
-      <td>${x.m == 0 ? '<b style="color:var(--gr)">' : '<span>'}${
-          esc(x.r.dept) || '—'
-        }${x.m == 0 ? '</b>' : '</span>'}</td>
-      <td>${
-        x.res
-          .map(
-            (p) =>
-              esc(nm(p)) +
-              (p.out ? ` <span class="mu">(до ${fd(p.out)})</span>` : '')
-          )
-          .join('<br>') || '—'
-      }</td>
-    </tr>
-  `
-      )
-      .join('') +
-    '</table>';
+    `<h3>Свободных комнат <span class="cnt">${L.length}</span></h3>` +
+    tw(['Комната', 'Мест', 'Департамент', 'Сейчас живут'],
+      L.slice(0, 150).map((x) => `<tr class="k" onclick="openRoom('${x.r.key}')"><td><b>${x.r.b}-${x.r.n}</b></td>
+        <td><span class="c ${x.fr == 2 ? 'g' : 'y'}">${x.fr == 2 ? '2 места' : '1 место'}</span></td>
+        <td>${x.m == 0 ? `<span class="c g">${esc(x.r.dept)}</span>` : esc(x.r.dept) || '<span class="mu">—</span>'}</td>
+        <td>${x.res.map((p) => esc(nm(p)) + (p.out ? ` <span class="mu">до ${fd(p.out)}</span>` : '')).join('<br>') || '<span class="mu">—</span>'}</td></tr>`).join('') || noRows(4, 'Свободных мест нет'),
+      L.length > 150 ? `Показаны первые 150 из ${L.length}` : '');
 }
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') closeM();
@@ -1378,29 +1466,19 @@ window.addEventListener('storage', (e) => {
 function editPerson(id) {
   const p = DB.people.find((x) => x.id == id);
   if (!p) return;
-
-  let h = `<div class="row"><h2>Редактировать: ${esc(nm(p))}</h2><button class="b s" style="margin-left:auto" onclick="closeM()">✕</button></div>
-  <div class="row">
-    <input id="ep_name" placeholder="Имя" value="${esc(p.name)}">
-    <input id="ep_sur" placeholder="Фамилия" value="${esc(p.sur)}">
+  $('#md').innerHTML = `<div class="mh"><div><h2>Редактировать сотрудника</h2><div class="mu">${esc(nm(p))} · комната ${kd(p.key)}</div></div>
+    <button class="b g ic x" onclick="closeM()">${ico('x')}</button></div>
+  <div class="grid2">
+    ${fld('Имя', `<input id="ep_name" value="${esc(p.name)}">`)}
+    ${fld('Фамилия', `<input id="ep_sur" value="${esc(p.sur)}">`)}
+    ${fld('Табельный номер', `<input id="ep_emp" value="${esc(p.emp)}">`)}
+    ${fld('Компания', `<input id="ep_comp" value="${esc(p.comp)}">`)}
+    ${fld('Департамент', `<input id="ep_dept" list="dl-edit" value="${esc(p.dept)}"><datalist id="dl-edit">${depts().map((d) => `<option value="${esc(d)}">`).join('')}</datalist>`)}
+    ${fld('Вахта', `<select id="ep_shift">${opts(['A', 'B'], p.shift, 'Не указана')}</select>`)}
+    ${fld('Дата заезда', `<input type="date" id="ep_in" value="${p.in}">`)}
+    ${fld('Дата выезда', `<input type="date" id="ep_out" value="${p.out}">`)}
   </div>
-  <div class="row">
-    <input id="ep_emp" placeholder="Таб. №" value="${esc(p.emp)}">
-    <input id="ep_comp" placeholder="Компания" value="${esc(p.comp)}">
-  </div>
-  <div class="row">
-    <input id="ep_dept" list="dl-edit" placeholder="Департамент" value="${esc(p.dept)}">
-    <datalist id="dl-edit">${depts().map(d => `<option value="${esc(d)}">`).join('')}</datalist>
-    <select id="ep_shift">${opts(['A','B'], p.shift, 'Вахта?')}</select>
-  </div>
-  <div class="row">
-    <span class="mu">Заезд:</span><input type="date" id="ep_in" value="${p.in}">
-    <span class="mu">Выезд:</span><input type="date" id="ep_out" value="${p.out}">
-  </div>
-  <div class="row" style="margin-top:15px">
-    <button class="b p" style="width:100%; padding:10px" onclick="savePerson(${p.id})">Сохранить изменения</button>
-  </div>`;
-  $('#md').innerHTML = h;
+  <div class="mf"><button class="b" onclick="closeM();openRoom('${p.key}')">Отмена</button><button class="b p" onclick="savePerson(${p.id})">Сохранить изменения</button></div>`;
   $('#ov').classList.add('on');
 }
 
@@ -1528,4 +1606,5 @@ window.onSbData = () => {
   go(S.page);
   if (S.open && DB.rooms[S.open]) openRoom(S.open);
 };
-go('dashboard');
+go(location.hash.slice(1) || 'dashboard');
+window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (h && h !== S.page) go(h); });

@@ -1,35 +1,30 @@
 <!DOCTYPE html>
 <html lang="ru"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Turan Camp — Проживание</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap&subset=cyrillic" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
 <link rel="stylesheet" href="styles.css">
 <link rel="icon" type="image/png" href="favicon.png">
 </head>
-<body>
+<body data-page="main">
 
-<header>
-<div class="r1">
-  <div class="logo">TURAN <span>CAMP</span></div>
-<nav>
-  <button data-p="dashboard" onclick="go('dashboard')">📊 Дашборд</button>
-  <button data-p="board" onclick="go('board')">🏢 Блоки</button>
-  <button data-p="employees" onclick="go('employees')">👥 Все сотрудники</button> <!-- НОВАЯ КНОПКА -->
-  <button data-p="search" onclick="go('search')">🔍 Поиск мест / Овертайм</button>
-  <button data-p="assign" onclick="go('assign')">🔗 Закрепления</button>
-  <button data-p="out" onclick="go('out')">⏳ Выезды</button>
-  <button data-p="book" onclick="go('book')">📅 Брони</button>
-  <button data-p="depts" onclick="go('depts')">🏷️ Департаменты</button>
-  <button data-p="data" onclick="go('data')">💾 Данные</button>
-  <button onclick="window.open('enclosement.html', '_blank')">🚌 Enclosement</button>
-</nav>
-  <input id="q" placeholder="Поиск: ФИО, таб. №, комната…" oninput="S.q=this.value;go('board')">
-  <div id="stats"></div>
+<aside id="side"></aside>
+<script src="ui.js"></script>
+
+<div class="app">
+  <header class="top">
+    <div class="ttl"><h1 id="ptitle">Дашборд</h1><p id="psub"></p></div>
+    <div class="srch"><svg class="i sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+      <input id="q" placeholder="Поиск: ФИО, таб. №, комната…" oninput="S.q=this.value;go('board')"></div>
+    <div id="stats"></div>
+  </header>
+  <div id="tabs"></div>
+  <main id="main"></main>
 </div>
-<div class="r2"><div id="tabs"></div></div>
-</header>
 
-<main id="main"></main>
 <div id="ov" onclick="if(event.target===this)closeM()"><div id="md"></div></div>
 <div id="toast"></div>
 <script src="script.js"></script>
