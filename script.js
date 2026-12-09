@@ -230,7 +230,10 @@ function importXlsx(f) {
                 const mm = /\s+([A-CА-С]\d+(?:\.\d+)?)\s*[\/-]\s*(\d{1,3})$/i.exec(sur);
                 if (mm) { mv = mm[1].toUpperCase().replace(/А/g, 'A').replace(/В/g, 'B').replace(/С/g, 'C') + '|' + +mm[2]; sur = sur.slice(0, mm.index).trim(); }
                 if (!ot) [sur, ot] = ovr(sur);
-                const name = c(2);
+                // прочие пометки с цифрами рядом с именем («09/12» и т.п.) — убираем из имени, сохраняем как заметку
+                const notes = [], cl = (x) => x.split(/\s+/).filter((w) => (/\d/.test(w) ? (notes.push(w), false) : true)).join(' ');
+                sur = cl(sur);
+                const name = cl(c(2));
                 const key = cur.key,
                   o2 = old[key + '|' + (name + ' ' + sur).trim().toLowerCase()];
                 const kd = CAMP.dateCol != null ? fwd(xd(r[CAMP.dateCol + o])) : '';
@@ -248,11 +251,12 @@ function importXlsx(f) {
                   out: kd || o2?.out || '',
                   ...(ot ? { ot: true } : {}),
                   ...(mv ? { mv } : {}),
+                  ...(notes.length ? { note: notes.join(' ') } : {}),
                 });
               }
               CAMP.assign.forEach(([x, s]) => {
                 if (c(x) || c(x + 1))
-                  assign.push({ id: newId(), key: cur.key, shift: s, name: c(x), sur: ovr(c(x + 1))[0] });
+                  assign.push({ id: newId(), key: cur.key, shift: s, name: c(x).replace(/\s+\S*\d\S*/g, ''), sur: ovr(c(x + 1))[0].replace(/\s+\S*\d\S*/g, '') });
               });
               // Кереге: Booking Plan — «Имя Фамилия» одной ячейкой
               if (CAMP.planCol != null && c(CAMP.planCol)) {

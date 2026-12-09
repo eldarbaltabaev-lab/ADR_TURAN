@@ -134,8 +134,7 @@ const del = async (id) => {
 function residentFor(e) {
   let p = e.emp ? DB.people.find((x) => x.emp && String(x.emp) === String(e.emp)) : null;
   if (!p) {
-    const n1 = nrm(e.name) + nrm(e.sur), n2 = nrm(e.sur) + nrm(e.name);
-    p = n1 ? DB.people.find((x) => { const m = nrm(x.name) + nrm(x.sur); return m && (m === n1 || m === n2); }) : null;
+    p = DB.people.find((x) => samePerson(e, x)) || null;
   }
   return p || null;
 }
@@ -207,9 +206,18 @@ function parseOld(raw) {
 // один и тот же человек в один день и в одну сторону: по таб. №, иначе по фамилии и имени
 const idk = (e) => e.type + '|' + e.date + '|' + (e.emp ? 'e' + e.emp : 'n' + [nrm(e.sur), nrm(e.name)].sort().join('-'));
 // где человек: живёт или закреплён (в данных любого городка)
+// слова имени без пометок: убираем всё с цифрами («09/12», «А8/1»), «over», одиночные буквы
+const words = (...a) => a.join(' ').split(/\s+/).filter((w) => w && !/\d/.test(w) && !/^over$/i.test(w)).map(nrm).filter((w) => w.length > 1);
+// тот же человек: таб. № совпал, или фамилия и имя из листа оба есть среди слов имени в списке (в любом порядке и алфавите)
+function samePerson(e, x) {
+  if (e.emp && x.emp && String(x.emp) === String(e.emp)) return true;
+  const a = words(e.sur), b = words(e.name);
+  if (!a.length || !b.length) return false;
+  const W = words(x.name, x.sur);
+  return W.includes(a[0]) && W.includes(b[0]);
+}
 function whereIn(db, e) {
-  const n1 = nrm(e.name) + nrm(e.sur), n2 = nrm(e.sur) + nrm(e.name);
-  const hit = (x) => (e.emp && x.emp && String(x.emp) === String(e.emp)) || (n1 && [n1, n2].includes(nrm(x.name) + nrm(x.sur)));
+  const hit = (x) => samePerson(e, x);
   const p = (db.people || []).find(hit), a = (db.assign || []).find(hit);
   if (e.type === 'out') return p ? p.key : a ? a.key : '';
   return a ? a.key : p ? p.key : '';
@@ -249,13 +257,14 @@ function importXlsx(f) {
           try {
             const [people, assign] = await Promise.all(['people', 'assign'].map((t) => sbCamp.fetch(c.prefix, t).then((R) => R.map((x) => x.data))));
             return { c, db: { people, assign } };
-          } catch (e) { return { c, db: null }; }
+          } catch (e) { return { c, db: null, err: e.message || String(e) }; }
         }));
       }
       recs.forEach((r) => {
         const k = whereIn(DB, r);
         if (k) { const [b, n] = k.split('|'); return mine.push({ ...r, block: b, room: n }); }
         const o = otherDB.find((x) => x.db && whereIn(x.db, r));
+        if (o) o.hit = (o.hit || 0) + 1;
         if (o) { const [b, n] = whereIn(o.db, r).split('|'); (others[o.c.id] = others[o.c.id] || { c: o.c, L: [] }).L.push({ ...r, block: b, room: n, from: CAMP.id }); }
         else mine.push(r);
       });
@@ -271,6 +280,8 @@ function importXlsx(f) {
           <div class="bkw" style="background:var(--gr-s,#e9f8f1);border-color:#bfe8d4"><div class="bkw-h" style="color:#1e7a50">${ico('check', 'sm')}${CAMP.title}</div>
           <div class="bkw-i">Новых записей: <b>${res.add}</b>${res.upd ? ` · уже в списке: <b>${res.upd}</b>` : ''}</div></div>
           ${sent.map((x) => `<div class="bkw"><div class="bkw-h">${ico('right', 'sm')}Отправлено в ${esc(x.c.title)}</div><div class="bkw-i">${x.err ? `<span style="color:var(--rd)">Не удалось: ${esc(x.err)}</span>` : `новых: <b>${x.add}</b>${x.upd ? `, уже в списке: <b>${x.upd}</b>` : ''} — живут или закреплены там`}</div></div>`).join('')}
+          ${otherDB.length ? `<div class="mu" style="margin-top:6px"><b>Проверка других городков:</b><br>${otherDB.map((x) => x.err ? `${esc(x.c.title)}: ошибка чтения — ${esc(x.err)}`
+            : `${esc(x.c.title)}: в базе ${x.db.people.length} жильцов и ${x.db.assign.length} закреплений, найдено ${x.hit || 0}` + (!x.db.people.length && !x.db.assign.length ? ' — <b>пусто: загрузите ADR на сайте этого городка</b>' : '')).join('<br>')}</div>` : ''}
           ${window.sbCamp && sbCamp.ok() ? '' : '<div class="mu">Нет связи с базой — другие городки не проверялись, все записи остались здесь.</div>'}`,
       });
     } catch (err) { console.error(err); alert('Ошибка импорта: ' + err.message); }
@@ -389,8 +400,7 @@ function assignedFor(e) {
   const A = DB.assign || [];
   let a = e.emp ? A.find((x) => x.emp && String(x.emp) === String(e.emp)) : null;
   if (!a) {
-    const n1 = nrm(e.name) + nrm(e.sur), n2 = nrm(e.sur) + nrm(e.name);
-    a = n1 ? A.find((x) => { const m = nrm(x.name) + nrm(x.sur); return m && (m === n1 || m === n2); }) : null;
+    a = A.find((x) => samePerson(e, x)) || null;
   }
   return a ? { key: a.key, shift: a.shift, a } : null;
 }
