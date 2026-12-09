@@ -32,6 +32,8 @@
       order: null,
     },
   };
+  // все городки — для сообщений между ними
+  window.CAMP_LIST = Object.entries(CAMPS).map(([id, c]) => ({ id, name: c.name, title: c.title, prefix: c.prefix }));
   const id = CAMPS[window.CAMP_ID] ? window.CAMP_ID : 'turan';
   const C = (window.CAMP = Object.assign({ id }, CAMPS[id]));
   document.title = document.title.replace('Turan Camp', C.title);

@@ -5,8 +5,9 @@
   const SB_URL = 'https://icvivxzjqegkmyblohxm.supabase.co';
   const SB_KEY = 'sb_publishable_TNIXU5f0j7TTGeeYAjbopQ_55Rt2mq_';
   const LS = CAMP.ls, LS_SYNC = LS + '_sync', LS_DIRTY = LS + '_dirty';
-  // таблица в базе: у каждого городка свои (permanent_rooms …); рейтинг (rates) — общий на все городки
-  const T = (t) => (t === 'rates' ? t : CAMP.prefix + t);
+  // таблица в базе: у каждого городка свои (permanent_rooms …); рейтинг (rates) и сообщения (msgs) — общие на все городки
+  const SHARED = new Set(['rates', 'msgs']);
+  const T = (t) => (SHARED.has(t) ? t : CAMP.prefix + t);
   const TABLES = ['rooms', 'people', 'assign', 'book', 'enc', 'kv', 'comments', 'msgs', 'rates'];
   const KV = ['depts', 'companies', 'hist', 'rating', 'roles'];
   // comments и msgs — новые таблицы (supabase/roles_comments_messages.sql). Пока их нет в базе — сайт работает без них.
@@ -280,6 +281,18 @@
   };
   window.sbLogout = async function () { if (sb) await sb.auth.signOut(); location.reload(); };
   window.sbPush = sbPush;
+  // пользователи всех городков (списки «Пользователи и доступ») — для выбора получателя сообщения
+  window.sbDirectory = async function () {
+    const out = {};
+    if (!sb) return out;
+    await Promise.all(CAMP_LIST.map(async (c) => {
+      try {
+        const { data } = await sb.from(c.prefix + 'kv').select('data').eq('id', 'roles').maybeSingle();
+        out[c.id] = (data && data.data && data.data.v) || {};
+      } catch (e) { out[c.id] = {}; }
+    }));
+    return out;
+  };
 
   window.addEventListener('beforeunload', (e) => { if (pushTimer || pushing) { e.preventDefault(); e.returnValue = ''; } });
   setInterval(() => { if (ready && lsGet(LS_DIRTY) === '1' && !pushing && !pushTimer) doPush(); }, 15000);
