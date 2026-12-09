@@ -32,17 +32,20 @@ function roomChip(e) {
 function row(e) {
   const isIn = e.type === 'in';
   const st = e.done ? `<span class="c g">${isIn ? 'заселён' : 'выехал'}</span>` : isIn ? roomChip(e) : '';
-  return `<tr class="${e.done ? 'dn' : ''}"><td class="mu">${e.n}</td><td style="white-space:nowrap">${esc(e.time) || '—'}</td>
-  <td><b>${esc(full(e))}</b><div class="sub">${[esc(e.emp), esc(e.comp), e.out ? 'выезд ' + e.out.split('-').reverse().slice(0, 2).join('.') : ''].filter(Boolean).join(' · ')}</div></td>
+  // отправление: время автобуса из этого городка (если есть в листе), ниже — время поезда
+  const bt = !isIn && e.bus && e.bus[CAMP.id];
+  const fio = [e.sur, e.name, e.mid].filter(Boolean).join(' ');
+  return `<tr class="${e.done ? 'dn' : ''}"><td class="mu">${e.n}</td><td style="white-space:nowrap">${bt ? `<b>${esc(bt)}</b><div class="sub">поезд ${esc(e.time) || '—'}</div>` : esc(e.time) || '—'}</td>
+  <td><b>${esc(e.mid ? fio : full(e))}</b>${e.from && e.from !== CAMP.id ? ` <span class="c" title="Пришла из другого ВГ">из ${esc((CAMP_LIST.find((c) => c.id === e.from) || {}).title || e.from)}</span>` : ''}<div class="sub">${[esc(e.emp), esc(e.comp), e.out ? 'выезд ' + e.out.split('-').reverse().slice(0, 2).join('.') : ''].filter(Boolean).join(' · ')}</div></td>
   <td>${roomCell(e)}${st ? `<div style="margin-top:4px">${st}</div>` : ''}</td>
   <td class="act">${e.done ? `<button class="b s ic" title="Отменить отметку" onclick="undo(${e.id})">${ico('undo', 'sm')}</button>` : `<button class="b s p" onclick="${isIn ? 'arrive' : 'depart'}(${e.id})">${isIn ? 'Приехал' : 'Уехал'}</button>`}
-  <button class="b s g ic" title="Редактировать" onclick="editEnc(${e.id})">${ico('edit', 'sm')}</button><button class="b s g ic" title="Удалить" onclick="del(${e.id})">${ico('x', 'sm')}</button></td></tr>`;
+  ${e.done ? '' : `<button class="b s g ic" title="Перевести в другой ВГ" onclick="moveCamp(${e.id})">${ico('extlink', 'sm')}</button>`}<button class="b s g ic" title="Редактировать" onclick="editEnc(${e.id})">${ico('edit', 'sm')}</button><button class="b s g ic" title="Удалить" onclick="del(${e.id})">${ico('x', 'sm')}</button></td></tr>`;
 }
 const fmtD = (d) => d.split('-').reverse().join('.');
 const WD = ['воскресенье', 'понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота'];
 function render() {
   const q = S.q.toLowerCase().trim();
-  const all = DB.enc.filter((e) => e.date === S.date);
+  const all = DB.enc.filter((e) => e.date === S.date && !e.del);
   const ev = all.filter((e) => !q || (full(e) + ' ' + e.emp + ' ' + e.comp + ' ' + e.block + ' ' + e.room).toLowerCase().includes(q)).sort((a, b) => a.n - b.n);
   const I = all.filter((e) => e.type === 'in'), O = all.filter((e) => e.type === 'out');
   const di = I.filter((e) => e.done).length, dout = O.filter((e) => e.done).length;
@@ -58,9 +61,10 @@ function render() {
       <button class="b g ic ro-ok" title="Следующий день" onclick="setDate(1)">${ico('right')}</button></div>
     ${isToday ? '' : `<button class="b g ro-ok" onclick="S.date=today();render()">Сегодня</button>`}
     <span class="sp"></span>
-    <label class="b p">${ico('up', 'sm')}Импорт файла за день<input type="file" class="hid" accept=".xlsx" onchange="importXlsx(this.files[0]);this.value=''"></label>
+    <label class="b p">${ico('up', 'sm')}Импорт файла<input type="file" class="hid" accept=".xlsx" onchange="importXlsx(this.files[0]);this.value=''"></label>
     <button class="b" onclick="openTravel()">${ico('cal', 'sm')}Travel-календарь</button>
     <button class="b" onclick="openAdd()">${ico('plus', 'sm')}Добавить вручную</button>
+    ${all.length ? `<button class="b d" onclick="clearDay()">${ico('x', 'sm')}Очистить день</button>` : ''}
   </div>
   ${all.length ? `<div class="kpis">
     <div class="kpi"><div class="l">Прибытие</div><div class="v">${di} <span class="mu" style="font-size:16px">из ${I.length}</span></div><div class="meter"><i style="width:${I.length ? Math.round(di / I.length * 100) : 0}%"></i></div></div>
@@ -69,7 +73,7 @@ function render() {
   ${all.length ? `<div class="cols">${tbl('in', 'Прибытие', 'bus')}${tbl('out', 'Отправление', 'out')}</div>`
     : `<div class="card empty">${ico('inbox')}<div class="big" style="color:var(--tx)">На ${fmtD(S.date)} записей нет</div>
        <div style="margin:6px 0 18px">Загрузите файл прибытий и отправлений — записи разложатся по таблицам.</div>
-       <label class="b p">${ico('up', 'sm')}Импорт файла за день<input type="file" class="hid" accept=".xlsx" onchange="importXlsx(this.files[0]);this.value=''"></label></div>`}
+       <label class="b p">${ico('up', 'sm')}Импорт файла<input type="file" class="hid" accept=".xlsx" onchange="importXlsx(this.files[0]);this.value=''"></label></div>`}
   <div class="enc-foot"><button class="b g s ro-ok" onclick="report()">${ico('down', 'sm')}Отчёт за день</button><button class="b g s" onclick="editCompanies()">Справочник компаний</button></div>`;
 }
 // окно «Добавить вручную» — отдельный слой, чтобы поверх него можно было открыть выбор комнаты
@@ -118,7 +122,12 @@ function addEv() {
   if (!e.name && !e.sur) return toast('Укажите имя');
   mut(() => { e.id = newId(); e.n = Math.max(0, ...DB.enc.filter((x) => x.date === S.date && x.type === e.type).map((x) => x.n)) + 1; DB.enc.push(e); const cs = companies(); if (e.comp && !cs.includes(e.comp)) DB.companies = [...cs, e.comp]; });
 }
-const del = (id) => { if (confirm('Удалить запись?')) mut(() => { DB.enc = DB.enc.filter((e) => e.id != id); }); };
+// удалённая запись остаётся скрытой отметкой: повторный импорт того же листа не вернёт человека, номера не сдвигаются
+const del = async (id) => {
+  const e = DB.enc.find((x) => x.id == id);
+  if (!e || !(await uiDialog({ title: 'Удалить запись?', body: `<p><b>${esc(e.mid ? [e.sur, e.name, e.mid].join(' ') : full(e))}</b> — ${e.type === 'in' ? 'прибытие' : 'отправление'} ${fmtD(e.date)}, № ${e.n}.</p><div class="mu">Номера остальных не изменятся. При повторном импорте этого листа человек не вернётся.</div>`, ok: 'Удалить', danger: true }))) return;
+  mut(() => { const x = DB.enc.find((y) => y.id == id); if (x) x.del = true; });
+};
 
 
 // кто сейчас живёт в проживании: по табельному №, потом по имени и фамилии
@@ -154,40 +163,174 @@ function undo(id) {
 
 // ───────── ИМПОРТ EXCEL / ОТЧЁТ ─────────
 const tm = (v) => typeof v === 'number' ? String(Math.floor(Math.round(v * 1440) % 1440 / 60)).padStart(2, '0') + ':' + String(Math.round(v * 1440) % 60).padStart(2, '0') : String(v || '').trim();
+// ───────── ИМПОРТ: лист «Прибытие и отправление» (рассылка на SITE) ─────────
+// Слева — отправление, справа — прибытие. Строка человека: № · ФИО · таб. № (KAZ Minerals) или компания · поезд · маршрут · время.
+// Над группами отправления — автобус: строка «Вахтовый городок» (Kerege / Permanent / Turan) и строка «Время выезда».
+const KAZ = 'KAZ MINERALS AKTOGAY';
+const xDate = (v) => {
+  if (typeof v === 'number' && v > 40000) return new Date(Math.round((v - 25569) * 864e5)).toISOString().slice(0, 10);
+  const m = /^(\d{1,2})[./](\d{1,2})[./](\d{4})/.exec(String(v).trim());
+  return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : '';
+};
+function parseSite(raw) {
+  const out = [], str = (v) => { const s = String(v ?? '').trim(); return s.startsWith('#') ? '' : s; };
+  [[0, 'out'], [8, 'in']].forEach(([o, type]) => {
+    let date = '', camps = null, bus = {};
+    raw.forEach((r) => {
+      const h = str(r[o + 1]);
+      if (/Дата\/Date|Күн\//i.test(h)) { date = xDate(r[o + 2]); return; }
+      if (/Вахтовый городок|Camp$/i.test(h)) { camps = [2, 3, 4].map((k) => str(r[o + k]).toLowerCase()); return; }
+      if (/Время выезда|Departure time/i.test(h)) { bus = {}; (camps || []).forEach((c, k) => { if (c) bus[c] = tm(r[o + 2 + k]); }); return; }
+      if (/Транспорт\/Car/i.test(h)) { bus = {}; camps = null; return; }
+      if (typeof r[o] !== 'number' || !h || /без пассажира/i.test(h) || !date) return;
+      const w = h.split(/\s+/), id = r[o + 2], isEmp = typeof id === 'number' || /^\d{3,}$/.test(str(id));
+      out.push({
+        type, date, time: tm(r[o + 5]), sur: w[0], name: w[1] || '', mid: w.slice(2).join(' '),
+        emp: isEmp ? String(id).replace(/\.0$/, '') : '', comp: isEmp ? KAZ : str(id),
+        train: str(r[o + 3]), route: str(r[o + 4]), ...(Object.keys(bus).length ? { bus: { ...bus } } : {}),
+      });
+    });
+  });
+  return out;
+}
+// старый формат (лист «Прибытия и Отправления» на один день)
+function parseOld(raw) {
+  const out = [], c = (r, i) => { const s = String(r[i] ?? '').trim(); return s.startsWith('#') ? '' : s; };
+  const nmc = (r, i) => { const s = c(r, i); return /^\d+$/.test(s) ? '' : s; };
+  for (let i = 4; i < raw.length; i++) {
+    const r = raw[i];
+    if (nmc(r, 3) || nmc(r, 4)) out.push({ type: 'in', date: S.date, time: tm(r[1]), name: nmc(r, 3), sur: nmc(r, 4), emp: c(r, 5), comp: c(r, 6), block: c(r, 7), room: c(r, 8) });
+    if (nmc(r, 19) || nmc(r, 20)) out.push({ type: 'out', date: S.date, time: tm(r[17]), name: nmc(r, 19), sur: nmc(r, 20), emp: c(r, 21), comp: c(r, 22), block: c(r, 23), room: c(r, 24) });
+  }
+  return out;
+}
+// один и тот же человек в один день и в одну сторону: по таб. №, иначе по фамилии и имени
+const idk = (e) => e.type + '|' + e.date + '|' + (e.emp ? 'e' + e.emp : 'n' + [nrm(e.sur), nrm(e.name)].sort().join('-'));
+// где человек: живёт или закреплён (в данных любого городка)
+function whereIn(db, e) {
+  const n1 = nrm(e.name) + nrm(e.sur), n2 = nrm(e.sur) + nrm(e.name);
+  const hit = (x) => (e.emp && x.emp && String(x.emp) === String(e.emp)) || (n1 && [n1, n2].includes(nrm(x.name) + nrm(x.sur)));
+  const p = (db.people || []).find(hit), a = (db.assign || []).find(hit);
+  if (e.type === 'out') return p ? p.key : a ? a.key : '';
+  return a ? a.key : p ? p.key : '';
+}
+// добавить записи в список (без перезаписи): уже существующие — обновляются (время, автобус), новые — получают следующий №
+function mergeEnc(list, recs) {
+  const by = {}; list.forEach((e) => (by[idk(e)] = e));
+  let add = 0, upd = 0;
+  recs.forEach((r) => {
+    const x = by[idk(r)];
+    if (x && x.del) return;                                   // удалён вручную — не возвращаем
+    if (x) { ['time', 'train', 'route', 'bus', 'comp', 'mid'].forEach((k) => { if (r[k]) x[k] = r[k]; }); if (!x.block && r.block) { x.block = r.block; x.room = r.room; } upd++; return; }
+    const n = Math.max(0, ...list.filter((e) => e.date === r.date && e.type === r.type).map((e) => e.n || 0)) + 1;
+    const e = { ...r, id: newId(), n, out: r.out || '', done: false, src: 'file' };
+    list.push(e); by[idk(e)] = e; add++;
+  });
+  return { add, upd };
+}
 function importXlsx(f) {
   if (!f) return;
-  const r = new FileReader();
-  r.onload = (ev) => {
+  const rd = new FileReader();
+  rd.onload = async (ev) => {
     try {
       const wb = XLSX.read(ev.target.result, { type: 'array' });
-      const ws = wb.Sheets['Прибытия и Отправления'] || wb.Sheets[wb.SheetNames[0]];
+      const site = wb.SheetNames.find((n) => /рассылка|site/i.test(n));
+      const ws = wb.Sheets[site || 'Прибытия и Отправления'] || wb.Sheets[wb.SheetNames[0]];
       const raw = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
-      const out = [];
-      // значения-ошибки Excel (#N/A) считаем пустыми
-      const c = (r, i) => { const s = String(r[i] ?? '').trim(); return s.startsWith('#') ? '' : s; };
-      // в имени и фамилии не бывает чисто цифр (так иногда приходит код ошибки)
-      const nmc = (r, i) => { const s = c(r, i); return /^\d+$/.test(s) ? '' : s; };
-      let ni = 0, no = 0;
-      for (let i = 4; i < raw.length; i++) {
-        const r = raw[i];
-        if (nmc(r, 3) || nmc(r, 4)) out.push({ type: 'in', n: ++ni, time: tm(r[1]), name: nmc(r, 3), sur: nmc(r, 4), emp: c(r, 5), comp: c(r, 6), block: c(r, 7), room: c(r, 8) });
-        if (nmc(r, 19) || nmc(r, 20)) out.push({ type: 'out', n: ++no, time: tm(r[17]), name: nmc(r, 19), sur: nmc(r, 20), emp: c(r, 21), comp: c(r, 22), block: c(r, 23), room: c(r, 24) });
+      const recs = site ? parseSite(raw) : parseOld(raw);
+      if (!recs.length) return toast('В файле не найдено ни прибытий, ни отправлений');
+      load();
+      // распределение по городкам: свой — если человек живёт/закреплён здесь или нигде; иначе — городок, где он живёт/закреплён
+      const others = {}, mine = [];
+      let otherDB = [];
+      if (window.sbCamp && sbCamp.ok()) {
+        toast('Проверяю другие городки…');
+        otherDB = await Promise.all(CAMP_LIST.filter((c) => c.id !== CAMP.id).map(async (c) => {
+          try {
+            const [people, assign] = await Promise.all(['people', 'assign'].map((t) => sbCamp.fetch(c.prefix, t).then((R) => R.map((x) => x.data))));
+            return { c, db: { people, assign } };
+          } catch (e) { return { c, db: null }; }
+        }));
       }
-      mut(() => {
-        if (DB.enc.some((e) => e.date === S.date)) {
-          if (!confirm('На ' + S.date + ' уже есть записи. Заменить их данными из файла?')) return;
-          DB.enc = DB.enc.filter((e) => e.date !== S.date);
-        }
-        out.forEach((e) => DB.enc.push({ ...e, id: newId(), date: S.date, out: '', done: false }));
-        log('Импорт Enclosement', `${S.date}: ${ni} прибытий, ${no} отправлений`);
-        toast(`Импорт: ${ni} прибытий, ${no} отправлений на ${S.date}`);
+      recs.forEach((r) => {
+        const k = whereIn(DB, r);
+        if (k) { const [b, n] = k.split('|'); return mine.push({ ...r, block: b, room: n }); }
+        const o = otherDB.find((x) => x.db && whereIn(x.db, r));
+        if (o) { const [b, n] = whereIn(o.db, r).split('|'); (others[o.c.id] = others[o.c.id] || { c: o.c, L: [] }).L.push({ ...r, block: b, room: n, from: CAMP.id }); }
+        else mine.push(r);
       });
-    } catch (err) { alert('Ошибка импорта: ' + err.message); }
+      let res;
+      mut(() => { res = mergeEnc(DB.enc, mine); log('Импорт Enclosement', `${f.name}: +${res.add}, обновлено ${res.upd}`); });
+      const sent = [];
+      for (const id in others) sent.push(await sendToCamp(others[id].c, others[id].L));
+      const dates = [...new Set(recs.map((r) => r.date))].sort();
+      if (dates.length && !dates.includes(S.date)) { S.date = dates[0]; render(); }
+      uiDialog({
+        title: 'Импорт завершён', ok: 'Готово', cancel: '',
+        body: `<p>Даты в файле: <b>${dates.map(fmtD).join(', ')}</b></p>
+          <div class="bkw" style="background:var(--gr-s,#e9f8f1);border-color:#bfe8d4"><div class="bkw-h" style="color:#1e7a50">${ico('check', 'sm')}${CAMP.title}</div>
+          <div class="bkw-i">Новых записей: <b>${res.add}</b>${res.upd ? ` · уже в списке: <b>${res.upd}</b>` : ''}</div></div>
+          ${sent.map((x) => `<div class="bkw"><div class="bkw-h">${ico('right', 'sm')}Отправлено в ${esc(x.c.title)}</div><div class="bkw-i">${x.err ? `<span style="color:var(--rd)">Не удалось: ${esc(x.err)}</span>` : `новых: <b>${x.add}</b>${x.upd ? `, уже в списке: <b>${x.upd}</b>` : ''} — живут или закреплены там`}</div></div>`).join('')}
+          ${window.sbCamp && sbCamp.ok() ? '' : '<div class="mu">Нет связи с базой — другие городки не проверялись, все записи остались здесь.</div>'}`,
+      });
+    } catch (err) { console.error(err); alert('Ошибка импорта: ' + err.message); }
   };
-  r.readAsArrayBuffer(f);
+  rd.readAsArrayBuffer(f);
+}
+// записать прибытия/отправления в Enclosement другого городка (слиянием, без перезаписи)
+async function sendToCamp(c, recs) {
+  try {
+    const rows = (await sbCamp.fetch(c.prefix, 'enc')).map((x) => x.data);
+    if (recs.some((r) => !r.block)) {                          // комната в том городке: где живёт / закреплён
+      const [people, assign] = await Promise.all(['people', 'assign'].map((t) => sbCamp.fetch(c.prefix, t).then((R) => R.map((x) => x.data))));
+      recs = recs.map((r) => { if (r.block) return r; const k = whereIn({ people, assign }, r); return k ? { ...r, block: k.split('|')[0], room: k.split('|')[1] } : r; });
+    }
+    const before = new Map(rows.map((e) => [e.id, JSON.stringify(e)]));
+    const r = mergeEnc(rows, recs);
+    const ch = rows.filter((e) => before.get(e.id) !== JSON.stringify(e)).map((e) => ({ id: String(e.id), data: e }));
+    if (ch.length) await sbCamp.upsert(c.prefix, 'enc', ch);
+    log('Enclosement → ' + c.title, `новых ${r.add}, обновлено ${r.upd}`);
+    return { c, ...r };
+  } catch (e) { return { c, add: 0, upd: 0, err: e.message || String(e) }; }
+}
+// перевести запись в другой городок (ВГ)
+function moveCamp(id) {
+  const e = DB.enc.find((x) => x.id == id);
+  if (!e) return;
+  if (!(window.sbCamp && sbCamp.ok())) return toast('Нет связи с базой — перевод невозможен');
+  const L = CAMP_LIST.filter((c) => c.id !== CAMP.id);
+  pkShow(`<div class="pkb" style="max-width:440px"><div class="mh"><div><h2>Перевести в другой ВГ</h2><div class="mu">${esc(full(e))} · ${e.type === 'in' ? 'прибытие' : 'отправление'} ${fmtD(e.date)}</div></div>
+    <button class="b g ic x" onclick="closePicker()">${ico('x')}</button></div>
+    <div class="mu" style="margin-bottom:12px">Запись уйдёт в Enclosement выбранного городка и исчезнет отсюда.</div>
+    <div class="row">${L.map((c) => `<button class="b p" onclick="moveCampGo(${id},'${c.id}')">${ico('right', 'sm')}${esc(c.title)}</button>`).join('')}</div></div>`);
+}
+async function moveCampGo(id, cid) {
+  closePicker();
+  load();
+  const e = DB.enc.find((x) => x.id == id), c = CAMP_LIST.find((x) => x.id === cid);
+  if (!e || !c) return;
+  const { id: _i, n: _n, done: _d, block: _b, room: _r, pid: _p, snap: _s, ...rest } = e;
+  const r = await sendToCamp(c, [{ ...rest, from: CAMP.id }]);
+  if (r.err) return uiDialog({ title: 'Не удалось перевести', body: `<p>${esc(r.err)}</p><div class="mu">Возможно, нет прав на запись в ${esc(c.title)} — выполните SQL из supabase/enc_cross_camp.sql.</div>`, ok: 'Понятно', cancel: '' });
+  mut(() => { DB.enc = DB.enc.filter((x) => x.id != id); log('Перевод в ' + c.title, `${full(e)} (${e.type === 'in' ? 'прибытие' : 'отправление'} ${e.date})`); });
+  toast('Переведён в ' + c.title);
+}
+// полная очистка дня: убрать все записи выбранной даты
+async function clearDay() {
+  const L = DB.enc.filter((e) => e.date === S.date && !e.del);
+  if (!L.length) return toast('На эту дату записей нет');
+  const dn = L.filter((e) => e.done).length;
+  const go = await uiDialog({
+    title: 'Очистить ' + fmtD(S.date) + '?', ok: 'Очистить', danger: true,
+    body: `<p>Будут удалены все записи на <b>${fmtD(S.date)}</b>: ${L.filter((e) => e.type === 'in').length} прибытий и ${L.filter((e) => e.type === 'out').length} отправлений.</p>
+      ${dn ? `<div class="bkw"><div class="bkw-h">${ico('alert', 'sm')}Отмечено ${dn}</div><div class="bkw-i">Заселения и выселения в «Проживании» при этом не отменяются.</div></div>` : ''}`,
+  });
+  if (!go) return;
+  mut(() => { DB.enc = DB.enc.filter((e) => e.date !== S.date); log('Очистка Enclosement', `${S.date}: удалено ${L.length}`); });
+  toast('Очищено');
 }
 function report() {
-  const rows = DB.enc.filter((e) => e.date === S.date).sort((a, b) => a.type.localeCompare(b.type) || a.n - b.n)
+  const rows = DB.enc.filter((e) => e.date === S.date && !e.del).sort((a, b) => a.type.localeCompare(b.type) || a.n - b.n)
     .map((e) => ({ 'Тип': e.type === 'in' ? 'Прибытие' : 'Отправление', '№': e.n, 'Время': e.time, 'Имя': e.name, 'Фамилия': e.sur, 'Таб. №': e.emp, 'Компания': e.comp, 'Блок': e.block, 'Комната': e.room, 'Отмечен': e.done ? 'да' : 'нет' }));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'Enclosement');
@@ -199,7 +342,7 @@ const P = { blk: '', mode: 'all' };
 function freeBeds(k) {
   const used =
     DB.people.filter((p) => p.key === k).length +
-    DB.enc.filter((e) => e.date === S.date && e.type === 'in' && !e.done && key(e) === k).length +
+    DB.enc.filter((e) => e.date === S.date && !e.del && e.type === 'in' && !e.done && key(e) === k).length +
     DB.book.filter((b) => b.key === k && b.from <= S.date && b.to >= S.date).length;
   return Math.max(0, 2 - used);
 }
