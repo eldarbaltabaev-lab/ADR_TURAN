@@ -281,6 +281,23 @@
   };
   window.sbLogout = async function () { if (sb) await sb.auth.signOut(); location.reload(); };
   window.sbPush = sbPush;
+  // данные другого городка (для Enclosement: кто где живёт / закреплён, и запись прибытий в его список)
+  window.sbCamp = {
+    ok: () => !!sb && ready,
+    fetch: async (prefix, t) => {
+      let all = [], from = 0;
+      for (;;) {
+        const { data, error } = await sb.from(prefix + t).select('id,data').order('id').range(from, from + 999);
+        if (error) throw error;
+        all = all.concat(data);
+        if (data.length < 1000) return all;
+        from += 1000;
+      }
+    },
+    upsert: async (prefix, t, rows) => {
+      for (let i = 0; i < rows.length; i += 400) { const { error } = await sb.from(prefix + t).upsert(rows.slice(i, i + 400)); if (error) throw error; }
+    },
+  };
   // пользователи всех городков (списки «Пользователи и доступ») — для выбора получателя сообщения
   window.sbDirectory = async function () {
     const out = {};

@@ -21,3 +21,9 @@ Supabase → SQL Editor → New query → вставить `supabase/rating_rows
 index.html и enclosement.html с `window.CAMP_ID`; остальной код они загружают отсюда.
 База: тот же проект Supabase, таблицы `permanent_*` и `kerege_*` (`supabase/camps_permanent_kerege.sql`),
 рейтинг (`rates`) общий на все городки.
+
+## Enclosement: лист «Прибытие и отправление»
+
+Импорт листа «Рассылка на SITE»: слева отправление, справа прибытие, все даты из файла. Повторный импорт только
+добавляет новых (удалённые вручную не возвращаются, номера не сдвигаются). Люди, которые живут или закреплены в другом
+ВГ, сразу записываются в Enclosement того городка — для этого выполнить `supabase/enc_cross_camp.sql`.
