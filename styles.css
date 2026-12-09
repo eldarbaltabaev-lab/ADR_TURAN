@@ -380,3 +380,17 @@ body.solo main { margin: 0 auto; padding: 28px 40px 64px }
 .matrix-table tr.k:hover td.sticky-col { background: #f6f8fb }
 .matrix-table tr.sel td, .matrix-table tr.sel td.sticky-col { background: var(--ac-s) }
 .matrix-table tr.sel td.sticky-col { color: var(--ac); box-shadow: inset 3px 0 0 var(--ac) }
+
+/* ───────── Режим «только просмотр», комментарии, сообщения ───────── */
+.ro-tag { display: none; align-items: center; height: 30px; padding: 0 12px; border-radius: 999px; background: var(--yl-s); color: #9a6300; font-size: 12px; font-weight: 500; white-space: nowrap }
+body.ro .ro-tag { display: inline-flex }
+body.ro button.b:not(.ro-ok):not(.x), body.ro label.b:not(.ro-ok), body.ro .edit { display: none !important }
+body.ro .stars.ed { pointer-events: none }
+body.ro #md input, body.ro #md select:not(.ro-ok), body.ro .ctl input, body.ro td input[type=date] { pointer-events: none; background: #f6f7f9 }
+.msgb { position: relative; flex-shrink: 0 }
+.msgb .n { position: absolute; top: -6px; right: -6px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--rd); color: #fff; font-size: 11px; font-weight: 700; display: grid; place-items: center; line-height: 1 }
+.cm-t { white-space: pre-wrap; word-break: break-word; font-size: 14px }
+.lst .it.dn { opacity: .55 }
+.lst .it.new { background: var(--ac-s) }
+.lst .it.mine { background: #fafbfc }
+.lst a { color: var(--ac); text-decoration: none }

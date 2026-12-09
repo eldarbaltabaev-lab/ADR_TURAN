@@ -40,6 +40,7 @@ const UI_NAV = [
   [null, 'Обзор'],
   ['dashboard', 'Дашборд', 'grid'],
   ['board', 'Блоки', 'building'],
+  ['comments', 'Комментарии', 'msg'],
   [null, 'Жильцы'],
   ['employees', 'Сотрудники', 'users'],
   ['rating', 'Рейтинг', 'star'],

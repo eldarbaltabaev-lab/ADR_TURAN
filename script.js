@@ -9,6 +9,7 @@ try {
   Object.assign(DB, JSON.parse(localStorage.getItem('turan3') || '{}'));
 } catch (e) {}
 const save = () => {
+  if (window.sbRole === 'viewer') return roRevert(); // режим просмотра
   try {
     localStorage.setItem('turan3', JSON.stringify(DB));
   } catch (e) {
@@ -292,6 +293,7 @@ const PAGES = {
   book: ['Брони', 'Будущие заезды по дате'],
   search: ['Поиск мест и овертайм', 'Свободные места на дату и продление проживания'],
   depts: ['Департаменты', 'Справочник департаментов'],
+  comments: ['Комментарии', 'Замечания по комнатам от всех пользователей'],
   data: ['Данные', 'Импорт, экспорт, резервные копии и история'],
 };
 function go(p) {
@@ -314,6 +316,7 @@ function go(p) {
   } else $('#tabs').innerHTML = '';
   document.querySelectorAll('#side nav button').forEach((b) => b.classList.toggle('on', b.dataset.p == p));
   if (location.hash.slice(1) !== p) history.replaceState(null, '', '#' + p);
+  msgBadge();
   const n = DB.people.length,
     t = Object.keys(DB.rooms).length * 2,
     l = DB.people.filter((p) => p.out && diff(p.out) <= 2).length;
@@ -327,6 +330,7 @@ function go(p) {
     book: pBook,
     employees: pEmployees,
     rating: pRating,
+    comments: pComments,
     depts: pDepts,
     data: pData,
   })[p]();
@@ -807,7 +811,7 @@ function board() {
 
   let h = `<div class="bar">
     <input list="dl-board" value="${esc(S.dept || '')}" placeholder="Фильтр по департаменту" onchange="S.dept=this.value.trim();board()" style="width:280px"><datalist id="dl-board">${depts().map((d) => `<option value="${esc(d)}">`).join('')}</datalist>
-    ${S.dept ? `<button class="b" onclick="S.dept='';board()">${ico('x', 'sm')}Сбросить</button>` : ''}
+    ${S.dept ? `<button class="b ro-ok" onclick="S.dept='';board()">${ico('x', 'sm')}Сбросить</button>` : ''}
     <label class="mu" style="display:inline-flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" ${S.free ? 'checked' : ''} onchange="S.free=this.checked;board()"> Только со свободными местами</label>
     <span class="sp"></span>
     <span class="mu"><span class="c g">свободна</span> <span class="c y">1 место</span> <span class="c r">занята</span> · занято ${occ} из ${rs.length * 2}</span>
@@ -852,6 +856,7 @@ const MTABS = [
   ['in', 'Заселить'],
   ['book', 'Брони'],
   ['assign', 'Закрепления'],
+  ['cm', 'Комментарии'],
 ];
 function setMT(t) {
   S.mt = t;
@@ -940,13 +945,15 @@ function openRoom(key, tab) {
   // новая комната → всегда начинаем с вкладки «Жильцы»; обновление той же комнаты → остаёмся на своей вкладке
   if (tab) S.mt = tab;
   else if (S.open !== key || !S.mt) S.mt = 'res';
+  if (!canEdit() && (S.mt == 'in' || S.mt == 'book')) S.mt = 'res'; // просмотр: заселение и брони скрыты
   S.open = key;
   const res = DB.people.filter((p) => p.key == key),
     as = DB.assign.filter((a) => a.key == key),
     nb = bk().filter((b) => b.key == key).length;
-  const cnt = { res: `${res.length}/2`, in: '', book: nb || '', assign: as.length || '' };
+  const cnt = { res: `${res.length}/2`, in: '', book: nb || '', assign: as.length || '', cm: cmOpen(key) || '' };
   const body =
-    S.mt == 'in' ? roomTabIn(r, key, res)
+    S.mt == 'cm' ? roomTabCm(r, key)
+    : S.mt == 'in' ? roomTabIn(r, key, res)
     : S.mt == 'book' ? roomTabBook(r, key, res)
     : S.mt == 'assign' ? roomTabAssign(r, key, res, as)
     : roomTabRes(r, key, res);
@@ -956,7 +963,7 @@ function openRoom(key, tab) {
   <div class="row end" style="margin:0">${fld('Департамент комнаты', `<input id="rd" list="dl" value="${esc(r.dept)}" placeholder="Не закреплена">`)}
     <button class="b" onclick="setDept('${key}')">Сохранить</button></div>
   <datalist id="dl">${depts().map((d) => `<option value="${esc(d)}">`).join('')}</datalist>
-  <div class="mtabs">${MTABS.map(([t, n]) => `<button class="${S.mt == t ? 'on' : ''}" onclick="setMT('${t}')">${n}${cnt[t] !== '' ? ` <small>${cnt[t]}</small>` : ''}</button>`).join('')}</div>
+  <div class="mtabs">${MTABS.filter(([t]) => canEdit() || (t != 'in' && t != 'book')).map(([t, n]) => `<button class="${S.mt == t ? 'on' : ''}" onclick="setMT('${t}')">${n}${cnt[t] !== '' ? ` <small>${cnt[t]}</small>` : ''}</button>`).join('')}</div>
   <div class="mbody">${body}</div>`;
   $('#md').innerHTML = h;
   $('#ov').classList.add('on');
@@ -1173,11 +1180,11 @@ function pDepts() {
   Object.values(DB.rooms).forEach((r) => { if (r.dept) R[r.dept] = (R[r.dept] || 0) + 1; });
   DB.people.forEach((p) => { if (p.dept) P[p.dept] = (P[p.dept] || 0) + 1; });
   $('#main').innerHTML =
-    `<div class="bar"><input id="nd" placeholder="Название нового департамента" style="width:320px" onkeydown="if(event.key==='Enter')addDept()">
+    `<div class="bar edit"><input id="nd" placeholder="Название нового департамента" style="width:320px" onkeydown="if(event.key==='Enter')addDept()">
     <button class="b p" onclick="addDept()">${ico('plus', 'sm')}Добавить</button><span class="sp"></span><span class="mu">Всего: <b>${ds.length}</b></span></div>` +
     tw(['Департамент', ['Комнат', 'num'], ['Людей', 'num'], ''],
       ds.map((d, i) => `<tr><td><b>${esc(d)}</b></td><td class="num">${R[d] || 0}</td><td class="num">${P[d] || 0}</td>
-      <td class="act"><button class="b s" onclick="S.dashDept=depts()[${i}];go('dashboard')" title="Показать на дашборде">Комнаты</button><button class="b s ic" title="Переименовать" onclick="renameDept(${i})">${ico('edit', 'sm')}</button><button class="b s d ic" title="Удалить" onclick="delDept(${i})">${ico('x', 'sm')}</button></td></tr>`).join('') || noRows(4, 'Департаментов пока нет'));
+      <td class="act"><button class="b s ro-ok" onclick="S.dashDept=depts()[${i}];go('dashboard')" title="Показать на дашборде">Комнаты</button><button class="b s ic" title="Переименовать" onclick="renameDept(${i})">${ico('edit', 'sm')}</button><button class="b s d ic" title="Удалить" onclick="delDept(${i})">${ico('x', 'sm')}</button></td></tr>`).join('') || noRows(4, 'Департаментов пока нет'));
 }
 function addDept() {
   const v = $('#nd').value.trim();
@@ -1308,7 +1315,7 @@ function pBook() {
 // ───────── ЗАКРЕПЛЕНИЯ ─────────
 function pAssign() {
   S.aq = S.aq || ''; S.ae = S.ae || '';
-  $('#main').innerHTML = `<div class="cards2">
+  $('#main').innerHTML = `<div class="cards2 edit">
   <div class="card"><h4>${ico('link', 'sm')}Закрепить за человеком</h4><div class="mu">Введите табельный номер и нажмите Enter — имя подставится само.</div>
     <div class="grid3">
       ${fld('Таб. №', `<input id="pe" placeholder="Enter — найти" onkeydown="if(event.key==='Enter')fillAsg('p')">`)}
@@ -1418,18 +1425,19 @@ function pOut() {
 // ───────── ДАННЫЕ ─────────
 function pData() {
   $('#main').innerHTML = `<div class="cards2">
-  <div class="card"><h4>${ico('file', 'sm')}Импорт из Excel (ADR)</h4>
+  ${usersCard()}
+  <div class="card edit"><h4>${ico('file', 'sm')}Импорт из Excel (ADR)</h4>
     <div class="mu">Читает листы A1…C4: комнаты, проживающих, «Вахта А / Вахта В», департаменты. Перед заменой скачивается резервная копия.</div>
     ${fileBtn('Выбрать файл .xlsx', '.xlsx', 'importXlsx(this.files[0])', true)}</div>
-  <div class="card"><h4>${ico('file', 'sm')}Импорт JSON (WFM)</h4>
+  <div class="card edit"><h4>${ico('file', 'sm')}Импорт JSON (WFM)</h4>
     <div class="mu">Обновляет даты выезда и компании. JSON берётся из DevTools: Network → Copy response.</div>
     ${fileBtn('Выбрать файл .json', '.json', 'importWfmJson(this.files[0])')}</div>
   <div class="card"><h4>${ico('down', 'sm')}Отчёт в Excel (формат ADR)</h4>
     <div class="mu">Весь лагерь. Чтобы выгрузить один департамент — выберите его на дашборде.</div>
-    <button class="b p" onclick="report()">${ico('down', 'sm')}Скачать отчёт</button></div>
+    <button class="b p ro-ok" onclick="report()">${ico('down', 'sm')}Скачать отчёт</button></div>
   <div class="card"><h4>${ico('db', 'sm')}Резервная копия</h4>
     <div class="mu">Полная копия базы в JSON. Восстановление заменит текущие данные.</div>
-    <div class="row" style="margin-bottom:0"><button class="b" onclick="backup()">${ico('down', 'sm')}Скачать копию</button>
+    <div class="row" style="margin-bottom:0"><button class="b ro-ok" onclick="backup()">${ico('down', 'sm')}Скачать копию</button>
     ${fileBtn('Восстановить из файла', '.json', 'restore(this.files[0])')}</div></div>
   </div>
   <h3>История изменений</h3>
@@ -1464,7 +1472,7 @@ function restore(f) {
 // ───────── ПОИСК МЕСТ / ОВЕРТАЙМ ─────────
 function pSearch() {
   S.qOt = S.qOt || '';
-  $('#main').innerHTML = `<div class="card warn"><h4>${ico('clock', 'sm')}Овертайм — продлить проживание</h4>
+  $('#main').innerHTML = `<div class="card warn edit"><h4>${ico('clock', 'sm')}Овертайм — продлить проживание</h4>
     <div class="mu">Найдите сотрудника по ФИО или табельному номеру.</div>
     <div class="srch" style="margin:0;max-width:420px">${ico('search', 'sm')}<input type="text" placeholder="ФИО или таб. №" value="${esc(S.qOt)}" oninput="S.qOt=this.value;runSearch()"></div>
     <div id="ot-person-result"></div></div>
@@ -1672,6 +1680,144 @@ function importWfmJson(file) {
   };
   
   reader.readAsText(file, 'UTF-8'); 
+}
+
+
+// ───────── ДОСТУП, КОММЕНТАРИИ, СООБЩЕНИЯ ─────────
+// Роль приходит из sync.js (window.sbRole): «viewer» — только просмотр, но комментарии и сообщения доступны.
+const canEdit = () => window.sbRole !== 'viewer';
+const me = () => window.sbEmail || 'local';
+const userName = (e) => (DB.roles || {})[e]?.name || (e === 'local' ? 'Этот компьютер' : e);
+const fdt = (s) => { const d = new Date(s); return isNaN(d) ? '' : d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); };
+// в режиме просмотра данные лагеря не сохраняются: возвращаем как было
+function roRevert() {
+  let old = {};
+  try { old = JSON.parse(localStorage.getItem('turan3') || '{}'); } catch (e) {}
+  const keep = { comments: DB.comments, msgs: DB.msgs };
+  const changed = ['rooms', 'people', 'assign', 'book', 'enc', 'depts', 'companies', 'rating', 'roles'].some((k) => JSON.stringify(DB[k] ?? null) !== JSON.stringify(old[k] ?? null));
+  Object.assign(DB, old, keep);
+  if (changed) { toast('Режим просмотра: изменять данные нельзя'); setTimeout(() => go(S.page)); }
+}
+// сохранить комментарии и сообщения (разрешено всем)
+function saveSoc() {
+  try { localStorage.setItem('turan3', JSON.stringify(DB)); } catch (e) {}
+  if (window.sbPush) sbPush();
+  if (window.sbEmail && window.sbSocial === false) toast('Внимание: в базе нет таблиц комментариев/сообщений — сохранено только на этом компьютере');
+}
+
+// ── комментарии к комнатам ──
+const cms = () => DB.comments || (DB.comments = []);
+const cmOpen = (key) => cms().filter((c) => c.key === key && !c.done).length;
+function cmItem(c, withRoom) {
+  return `<div class="it${c.done ? ' dn' : ''}"><div style="flex:1;min-width:0">
+    <div class="row" style="margin:0 0 4px;gap:8px">${withRoom ? `<a href="#" onclick="openRoom('${c.key}','cm');return false"><b>${kd(c.key)}</b></a>` : ''}<b>${esc(userName(c.by))}</b><span class="mu">${fdt(c.at)}</span>${c.done ? '<span class="c g">решено</span>' : '<span class="c y">открыт</span>'}</div>
+    <div class="cm-t">${esc(c.text)}</div></div>
+    ${canEdit() ? `<button class="b s" onclick="cmDone(${c.id})">${c.done ? 'Открыть снова' : ico('check', 'sm') + 'Решено'}</button>` : ''}
+    ${c.by === me() || canEdit() ? `<button class="b s g ic ro-ok" title="Удалить" onclick="cmDel(${c.id})">${ico('x', 'sm')}</button>` : ''}</div>`;
+}
+function roomTabCm(r, key) {
+  const L = cms().filter((c) => c.key === key).sort((a, b) => b.at.localeCompare(a.at));
+  return (L.length ? `<div class="lst">${L.map((c) => cmItem(c)).join('')}</div>` : '<div class="mu" style="margin-bottom:14px">Комментариев нет</div>') +
+    `<div class="sec-t" style="margin:18px 0 10px">Новый комментарий</div>
+    <textarea id="cm-t" rows="3" style="width:100%" placeholder="Например: не работает кондиционер, нужна уборка…"></textarea>
+    <div class="mf" style="margin-top:12px"><button class="b p ro-ok" onclick="cmAdd('${key}')">${ico('send', 'sm')}Добавить комментарий</button></div>`;
+}
+function cmAdd(key) {
+  const text = $('#cm-t').value.trim();
+  if (!text) return toast('Напишите комментарий');
+  cms().push({ id: newId(), key, text, by: me(), at: new Date().toISOString(), done: false });
+  saveSoc(); go(S.page); openRoom(key, 'cm'); toast('Комментарий добавлен');
+}
+function cmDone(id) {
+  const c = cms().find((x) => x.id == id);
+  if (!c) return;
+  c.done = !c.done; c.doneBy = me();
+  saveSoc(); go(S.page); if (S.open) openRoom(S.open);
+}
+function cmDel(id) {
+  if (!confirm('Удалить комментарий?')) return;
+  DB.comments = cms().filter((x) => x.id != id);
+  saveSoc(); go(S.page); if (S.open) openRoom(S.open);
+}
+function pComments() {
+  S.cmf = S.cmf || 'open';
+  const L = cms().filter((c) => S.cmf === 'all' || (S.cmf === 'open') === !c.done).sort((a, b) => b.at.localeCompare(a.at));
+  $('#main').innerHTML = `<div class="bar">${[['open', 'Открытые'], ['done', 'Решённые'], ['all', 'Все']].map(([v, t]) => `<button class="pill ${S.cmf === v ? 'on' : ''}" onclick="S.cmf='${v}';pComments()">${t} <span class="mu">${v === 'all' ? cms().length : cms().filter((c) => (v === 'open') === !c.done).length}</span></button>`).join('')}</div>
+    <div class="hint">Комментарий к комнате можно оставить в её карточке — вкладка «Комментарии». На карточке комнаты появится значок с числом открытых.</div>
+    ${L.length ? `<div class="lst" style="background:var(--sf)">${L.map((c) => cmItem(c, true)).join('')}</div>` : '<div class="card empty">Комментариев нет</div>'}`;
+}
+
+// ── сообщения между аккаунтами ──
+const msgs = () => DB.msgs || (DB.msgs = []);
+const myMsgs = () => msgs().filter((m) => m.to === 'all' || m.to === me() || m.from === me());
+const unread = () => myMsgs().filter((m) => m.from !== me() && !(m.read || []).includes(me())).length;
+function msgBadge() {
+  const b = $('#msg-btn');
+  if (!b) return;
+  const n = unread();
+  b.innerHTML = ico('mail') + (n ? `<span class="n">${n}</span>` : '');
+  b.title = n ? `Новых сообщений: ${n}` : 'Сообщения';
+  if (n > (S.lastUnread ?? n)) toast('Новое сообщение');
+  S.lastUnread = n;
+}
+function openMsgs() {
+  S.open = null;
+  const users = Object.keys(DB.roles || {}).filter((e) => e !== me());
+  const L = myMsgs().sort((a, b) => b.at.localeCompare(a.at)).slice(0, 100);
+  const isNew = (m) => m.from !== me() && !(m.read || []).includes(me());
+  $('#md').innerHTML = `<div class="mh"><div><h2>Сообщения</h2><div class="mu">Вы: ${esc(userName(me()))}</div></div>
+    <button class="b g ic x" onclick="closeM()">${ico('x')}</button></div>
+    <div class="row end" style="margin:0">${fld('Кому', `<select id="ms-to" class="ro-ok"><option value="all">Всем</option>${users.map((e) => `<option value="${esc(e)}">${esc(userName(e))}</option>`).join('')}</select>`)}</div>
+    <textarea id="ms-t" rows="3" style="width:100%;margin-top:10px" placeholder="Текст сообщения"></textarea>
+    <div class="mf" style="margin-top:12px"><button class="b p ro-ok" onclick="sendMsg()">${ico('send', 'sm')}Отправить</button></div>
+    <div class="sec-t" style="margin:20px 0 10px">Переписка</div>
+    ${L.length ? `<div class="lst">${L.map((m) => `<div class="it msg${isNew(m) ? ' new' : ''}${m.from === me() ? ' mine' : ''}"><div style="flex:1;min-width:0">
+      <div class="row" style="margin:0 0 4px;gap:8px"><b>${m.from === me() ? 'Вы' : esc(userName(m.from))}</b><span class="mu">→ ${m.to === 'all' ? 'всем' : m.to === me() ? 'вам' : esc(userName(m.to))} · ${fdt(m.at)}</span>${isNew(m) ? '<span class="c a">новое</span>' : ''}</div>
+      <div class="cm-t">${esc(m.text)}</div></div></div>`).join('')}</div>` : '<div class="mu">Сообщений пока нет</div>'}`;
+  $('#ov').classList.add('on');
+  // отмечаем прочитанными
+  let ch = false;
+  myMsgs().forEach((m) => { if (isNew(m)) { (m.read ||= []).push(me()); ch = true; } });
+  if (ch) { saveSoc(); S.lastUnread = 0; msgBadge(); }
+}
+function sendMsg() {
+  const text = $('#ms-t').value.trim();
+  if (!text) return toast('Напишите сообщение');
+  msgs().push({ id: newId(), from: me(), to: $('#ms-to').value, text, at: new Date().toISOString(), read: [me()] });
+  saveSoc(); openMsgs(); toast('Отправлено');
+}
+
+// ── пользователи и роли (Данные → Пользователи) ──
+const ROLE_T = { editor: 'Полный доступ', viewer: 'Только просмотр' };
+function usersCard() {
+  const R = DB.roles || {}, L = Object.entries(R).sort((a, b) => a[0].localeCompare(b[0]));
+  return `<div class="card edit"><h4>${ico('shield', 'sm')}Пользователи и доступ</h4>
+    <div class="mu">Вы вошли как <b>${esc(me())}</b>. Пока список пуст — у всех полный доступ. Когда он заполнен, аккаунты, которых в нём нет, могут только смотреть.
+    «Только просмотр» — видит всё, оставляет комментарии к комнатам и пишет сообщения, но ничего не меняет.</div>
+    ${L.length ? `<div class="lst" style="margin-top:12px">${L.map(([e, u]) => `<div class="it"><div style="flex:1;min-width:180px"><b>${esc(u.name || e)}</b><div class="mu">${esc(e)}${e === me() ? ' · это вы' : ''}</div></div>
+      <select onchange="usrSet(decodeURIComponent('${qa(e)}'),this.value)" style="width:180px">${Object.entries(ROLE_T).map(([v, t]) => `<option value="${v}" ${u.role === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
+      <button class="b s d ic" title="Убрать" onclick="usrDel(decodeURIComponent('${qa(e)}'))">${ico('x', 'sm')}</button></div>`).join('')}</div>` : ''}
+    <div class="grid3" style="margin-top:12px">${fld('Почта аккаунта', '<input id="u-e" type="email" placeholder="admin@example.com">')}${fld('Имя', '<input id="u-n" placeholder="Например, Админ">')}${fld('Доступ', `<select id="u-r">${Object.entries(ROLE_T).map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select>`)}</div>
+    <div class="mf"><button class="b p" onclick="usrAdd()">${ico('plus', 'sm')}Добавить</button></div></div>`;
+}
+function usrAdd() {
+  const e = $('#u-e').value.trim().toLowerCase(), n = $('#u-n').value.trim(), r = $('#u-r').value;
+  if (!/^\S+@\S+\.\S+$/.test(e)) return toast('Укажите почту аккаунта');
+  const R = (DB.roles = { ...(DB.roles || {}) });
+  // первым в список всегда попадает текущий пользователь с полным доступом — чтобы не потерять права
+  if (window.sbEmail && !R[window.sbEmail] && e !== window.sbEmail) R[window.sbEmail] = { role: 'editor', name: '' };
+  R[e] = { role: r, name: n };
+  log('Доступ', `${e}: ${ROLE_T[r]}`); save(); pData(); toast('Добавлен: ' + e);
+}
+function usrSet(e, r) {
+  if (e === me() && r === 'viewer' && !confirm('Вы снимаете полный доступ с себя. Продолжить?')) return pData();
+  DB.roles = { ...(DB.roles || {}), [e]: { ...(DB.roles || {})[e], role: r } };
+  log('Доступ', `${e}: ${ROLE_T[r]}`); save(); pData();
+}
+function usrDel(e) {
+  if (!confirm('Убрать ' + e + ' из списка?')) return;
+  const R = { ...(DB.roles || {}) }; delete R[e]; DB.roles = R;
+  log('Доступ', `${e}: убран`); save(); pData();
 }
 
 // Не забудь про эти две строчки в самом конце файла!

@@ -8,7 +8,7 @@ function load() {
   try { Object.assign(DB, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) {}
   DB.enc = DB.enc || []; DB.book = DB.book || [];
 }
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch (e) { alert('⚠ Не удалось сохранить данные (память браузера переполнена). Скачайте резервную копию в «Проживание → Данные».'); } if (window.sbPush) sbPush(); };
+const save = () => { if (window.sbRole === 'viewer') { load(); toast('Режим просмотра: изменять данные нельзя'); return; } try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch (e) { alert('⚠ Не удалось сохранить данные (память браузера переполнена). Скачайте резервную копию в «Проживание → Данные».'); } if (window.sbPush) sbPush(); };
 const mut = (fn) => { load(); fn(); save(); render(); }; // всегда берём свежие данные перед изменением
 const iso = (d) => new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 const today = () => iso(new Date());
@@ -53,10 +53,10 @@ function render() {
   const isToday = S.date === today();
   $('#main').innerHTML = `
   <div class="bar enc-bar">
-    <div class="datesw"><button class="b g ic" title="Предыдущий день" onclick="setDate(-1)">${ico('left')}</button>
+    <div class="datesw"><button class="b g ic ro-ok" title="Предыдущий день" onclick="setDate(-1)">${ico('left')}</button>
       <label class="dlbl"><b>${fmtD(S.date)}</b><span>${isToday ? 'сегодня' : WD[new Date(S.date + 'T00:00:00').getDay()]}</span><input type="date" value="${S.date}" onchange="S.date=this.value;render()"></label>
-      <button class="b g ic" title="Следующий день" onclick="setDate(1)">${ico('right')}</button></div>
-    ${isToday ? '' : `<button class="b g" onclick="S.date=today();render()">Сегодня</button>`}
+      <button class="b g ic ro-ok" title="Следующий день" onclick="setDate(1)">${ico('right')}</button></div>
+    ${isToday ? '' : `<button class="b g ro-ok" onclick="S.date=today();render()">Сегодня</button>`}
     <span class="sp"></span>
     <label class="b p">${ico('up', 'sm')}Импорт файла за день<input type="file" class="hid" accept=".xlsx" onchange="importXlsx(this.files[0]);this.value=''"></label>
     <button class="b" onclick="openTravel()">${ico('cal', 'sm')}Travel-календарь</button>
@@ -70,7 +70,7 @@ function render() {
     : `<div class="card empty">${ico('inbox')}<div class="big" style="color:var(--tx)">На ${fmtD(S.date)} записей нет</div>
        <div style="margin:6px 0 18px">Загрузите файл прибытий и отправлений — записи разложатся по таблицам.</div>
        <label class="b p">${ico('up', 'sm')}Импорт файла за день<input type="file" class="hid" accept=".xlsx" onchange="importXlsx(this.files[0]);this.value=''"></label></div>`}
-  <div class="enc-foot"><button class="b g s" onclick="report()">${ico('down', 'sm')}Отчёт за день</button><button class="b g s" onclick="editCompanies()">Справочник компаний</button></div>`;
+  <div class="enc-foot"><button class="b g s ro-ok" onclick="report()">${ico('down', 'sm')}Отчёт за день</button><button class="b g s" onclick="editCompanies()">Справочник компаний</button></div>`;
 }
 // окно «Добавить вручную» — отдельный слой, чтобы поверх него можно было открыть выбор комнаты
 function openAdd() {
