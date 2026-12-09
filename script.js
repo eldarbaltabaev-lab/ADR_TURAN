@@ -225,7 +225,12 @@ function importXlsx(f) {
               // пометка вместо жильца («изоляция», «ремонт»): одно слово с маленькой буквы, без фамилии и таб. №
               if (c(2) && !c(3) && /^[а-яёa-z][а-яёa-z\s.-]*$/.test(c(2))) { if (!cur.dept) cur.dept = c(2); continue; }
               if (c(2) || c(3)) {
-                const [sur, ot] = ovr(c(3)), name = c(2);
+                // пометки после фамилии: «over» — овертайм, «А8/1» — переедет в A8, комнату 1, когда она освободится
+                let [sur, ot] = ovr(c(3)), mv = '';
+                const mm = /\s+([A-CА-С]\d+(?:\.\d+)?)\s*[\/-]\s*(\d{1,3})$/i.exec(sur);
+                if (mm) { mv = mm[1].toUpperCase().replace(/А/g, 'A').replace(/В/g, 'B').replace(/С/g, 'C') + '|' + +mm[2]; sur = sur.slice(0, mm.index).trim(); }
+                if (!ot) [sur, ot] = ovr(sur);
+                const name = c(2);
                 const key = cur.key,
                   o2 = old[key + '|' + (name + ' ' + sur).trim().toLowerCase()];
                 const kd = CAMP.dateCol != null ? fwd(xd(r[CAMP.dateCol + o])) : '';
@@ -242,6 +247,7 @@ function importXlsx(f) {
                   in: o2?.in || '',
                   out: kd || o2?.out || '',
                   ...(ot ? { ot: true } : {}),
+                  ...(mv ? { mv } : {}),
                 });
               }
               CAMP.assign.forEach(([x, s]) => {
@@ -401,7 +407,10 @@ const dupIcon = (p) => {
   return k ? `<span class="dup" title="Этот человек также числится в комнате ${k.map(kd).join(', ')} — нажмите, чтобы открыть" onclick="event.stopPropagation();openRoom('${k[0]}')">${ico('copy', 'sm')}${k.length > 1 ? k.length : ''}</span>` : '';
 };
 // овертайм («over» в шаблоне ADR)
-const otTag = (p) => (p.ot ? ' <span class="c y" title="Овертайм">ОТ</span>' : '');
+const otTag = (p) => (p.ot ? ' <span class="c y" title="Овертайм">ОТ</span>' : '')
+  + (p.mv ? ` <span class="c a" title="Закреплён в ${esc(p.mv.replace('|', '-'))} — переедет, когда комната освободится">→ ${esc(p.mv.replace('|', '-'))}</span>` : '');
+// кто ждёт переезда в эту комнату
+const mvWait = (key) => DB.people.filter((p) => p.mv === key && p.key !== key);
 function roomCard(r, res, as, withBlock) {
   const n = res.length;
   const beds = Array.from({ length: Math.max(2, n) }, (_, i) => res[i])
@@ -415,7 +424,12 @@ function roomCard(r, res, as, withBlock) {
   const icons = (as ? ico('link', 'sm') : '') + (bk().some((b) => b.key == r.key) ? ico('cal', 'sm') : '') +
     (nc ? `<span class="cmb" title="Комментарии: ${nc}">${ico('msg', 'sm')}${nc}</span>` : '');
   return `<div class="rc ${n == 0 ? '' : n == 1 ? 'h' : 'f'}" onclick="openRoom('${r.key}')">
-    <div class="t"><span>${withBlock ? r.b + '-' : ''}${r.n}${icons}</span><small title="${esc(r.dept)}">${esc(r.dept)}</small></div>${beds}</div>`;
+    <div class="t"><span>${withBlock ? r.b + '-' : ''}${r.n}${icons}</span><small title="${esc(r.dept)}">${esc(r.dept)}</small></div>${beds}${mvLine(r.key)}</div>`;
+}
+// в комнате, куда люди ждут переезда: «Ждут переезда: Глотов (из A8-16)»
+function mvLine(key) {
+  const W = mvWait(key);
+  return W.length ? `<div class="mu" style="font-size:12px;padding:6px 2px 0">${ico('right', 'sm')} Ждут переезда: ${W.map((p) => `${esc(nm(p))} (из ${esc(p.key.replace('|', '-'))})`).join(', ')}</div>` : '';
 }
 
 // ───────── ДАШБОРД ─────────
@@ -537,7 +551,7 @@ const adrOrd = (f) => (f == 1 ? '1ST' : f == 2 ? '2ND' : f == 3 ? '3RD' : f + 'T
 // src — какие комнаты выгружать: по умолчанию весь лагерь, при выборе департамента — только его комнаты
 function adrPlan(src = DB) {
   // овертайм возвращается в шаблон как « over» после фамилии
-  src = { ...src, people: src.people.map((p) => (p.ot ? { ...p, sur: p.sur + ' over' } : p)) };
+  src = { ...src, people: src.people.map((p) => (p.ot || p.mv ? { ...p, sur: p.sur + (p.mv ? ' ' + p.mv.replace('|', '/') : '') + (p.ot ? ' over' : '') } : p)) };
   const I = idx(src.people), A = idx(src.assign);
   const blocks = [...new Set(Object.values(src.rooms).map((r) => r.b))].sort((a, b) => a.localeCompare(b, 0, { numeric: true }));
   const order = [...ADR_ORDER.filter((b) => blocks.includes(b)), ...blocks.filter((b) => !ADR_ORDER.includes(b))];
