@@ -64,3 +64,45 @@ function uiNav(p) {
       : `<button data-p="${p}" class="${p === cur ? 'on' : ''}" onclick="uiNav('${p}')">${ico(i)}<span>${t}</span></button>`).join('') +
     '</nav>';
 })();
+
+// ───────── Рейтинг жильцов: общий для «Проживания» и Enclosement ─────────
+// Ключ оценки — табельный номер (без пробелов и ведущих нулей), без него — имя и фамилия.
+const uiNormEmp = (e) => String(e ?? '').trim().replace(/\s+/g, '').replace(/^0+(?=\d)/, '').toLowerCase();
+const uiRk = (p) => {
+  const e = uiNormEmp(p.emp);
+  return e ? 'e:' + e : 'n:' + ((p.name || '') + ' ' + (p.sur || '')).trim().toLowerCase().replace(/\s+/g, ' ');
+};
+const uiEsc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const UI_STAR = 'M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z';
+// звёзды-выбор внутри элемента с id
+function rtStars(id, s) {
+  return `<span class="stars ed lg">${[1, 2, 3, 4, 5].map((i) => `<svg viewBox="0 0 24 24" class="${i <= s ? 'on' : ''}" onclick="rtPick('${id}',${i})"><path d="${UI_STAR}"/></svg>`).join('')}</span>` +
+    (s ? `<span class="rt-n">${s}/5</span>` : '<span class="mu" style="margin-left:6px">нет оценки</span>');
+}
+function rtPick(id, s) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.dataset.s = s;
+  el.innerHTML = rtStars(id, s);
+}
+// поля «Рейтинг» и «Комментарий»; r — текущая оценка человека (если есть)
+function rtField(id, r) {
+  const s = (r && r.s) || 0;
+  return `<div class="grid2" style="margin-top:12px">
+    <div class="fld"><span>Рейтинг (необязательно)</span><div class="row" style="margin:0;min-height:38px"><span id="${id}" data-s="${s}">${rtStars(id, s)}</span><button class="b g s" onclick="rtPick('${id}',0)">Без оценки</button></div></div>
+    <label class="fld"><span>Комментарий к рейтингу</span><input id="${id}-note" value="${uiEsc((r && r.note) || '')}" placeholder="Например: порядок, без замечаний"></label>
+  </div>${r && r.s && r.s <= 2 ? `<div class="card warn tight" style="margin-top:12px">${ico('alert', 'sm')} <b>Низкий рейтинг: ${r.s}/5.</b> ${uiEsc(r.note || '')}</div>` : ''}`;
+}
+function rtRead(id) {
+  const el = document.getElementById(id), n = document.getElementById(id + '-note');
+  return { s: el ? +el.dataset.s || 0 : 0, note: n ? n.value.trim() : '' };
+}
+const rtGet = (db, p) => (db.rating || {})[uiRk(p)] || null;
+// сохранить оценку в базу; true — если оценка выбрана
+function rtSet(db, p, v) {
+  if (!v || !v.s) return false;
+  const R = db.rating || (db.rating = {}), k = uiRk(p), o = R[k] || {}, d = new Date();
+  R[k] = { ...o, s: v.s, note: v.note || o.note || '', name: p.name || '', sur: p.sur || '', emp: p.emp || '', comp: p.comp || '', dept: p.dept || '',
+    upd: new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10) };
+  return true;
+}

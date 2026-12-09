@@ -103,7 +103,7 @@ const fileBtn = (label, accept, handler, primary) => `<label class="b${primary ?
 // Хранится отдельно от проживания (DB.rating), чтобы оценка оставалась после выселения и повторного заезда.
 // Ключ — табельный номер, а если его нет — имя и фамилия.
 const rts = () => DB.rating || (DB.rating = {});
-const rk = (p) => (normEmp(p.emp) ? 'e:' + normEmp(p.emp) : 'n:' + nm(p).toLowerCase().replace(/\s+/g, ' '));
+const rk = uiRk; // общий ключ с Enclosement (ui.js)
 const rOf = (p) => rts()[rk(p)] || null;
 function stars(s, key, big) {
   const ed = key != null;
@@ -828,11 +828,7 @@ function roomTabIn(r, key, res) {
     ${fld('Департамент', `<input id="fd" list="dl" value="${esc(r.dept)}">`)}
     ${fld('Вахта', `<select id="fs">${opts(['A', 'B'], '', 'Не указана')}</select>`)}
   </div>
-  <div id="fe-note"></div>
-  <div class="grid2" style="margin-top:12px">
-    <div class="fld"><span>Рейтинг (необязательно)</span><div class="row" style="margin:0;min-height:38px"><span id="in-stars" data-s="0">${inStars(0)}</span><button class="b g s" onclick="pickIn(0)">Без оценки</button></div></div>
-    ${fld('Комментарий к рейтингу', '<input id="in-note" placeholder="Например: порядок, без замечаний">')}
-  </div>
+  <div id="in-rt-box">${rtField('in-rt')}</div>
   <div class="row end" style="margin-top:14px">${fld('Дата выезда', `<input id="fo" type="date" value="${addDays(today(), 15)}">`, 'sm')}
     ${[15, 16].map((n) => `<button class="b" onclick="$('#fo').value=addDays(today(),${n})">+${n} дн.</button>`).join('')}
     <button class="b p" style="margin-left:auto" onclick="doIn('${key}')">${ico('check', 'sm')}Заселить</button></div>`;
@@ -919,18 +915,14 @@ function lookupEmp(e) {
   const emp = e.target.value.trim();
   if (!emp) return;
   const found = findByEmp(emp);
-  if (!found) { $('#fe-note').innerHTML = ''; return toast('Сотрудник не найден — заполните данные вручную'); }
+  if (!found) { $('#in-rt-box').innerHTML = rtField('in-rt'); return toast('Сотрудник не найден — заполните данные вручную'); }
   $('#fn').value = found.name || '';
   $('#fu').value = found.sur || '';
   if (found.comp) $('#fc').value = found.comp;
   if (found.dept) $('#fd').value = found.dept;
   if (found.shift) $('#fs').value = found.shift;
-  const rt = rOf(found);
-  $('#fe-note').innerHTML = rt && rt.s <= 2
-    ? `<div class="card warn tight" style="margin-top:12px">${ico('alert', 'sm')} <b>Низкий рейтинг: ${rt.s}/5.</b> ${esc(rt.note || '')}</div>` : '';
-  // уже есть оценка — подставляем её, сотрудник может изменить
-  pickIn(rt?.s || 0);
-  $('#in-note').value = rt?.note || '';
+  // уже есть оценка — подставляем её (с предупреждением, если низкая), сотрудник может изменить
+  $('#in-rt-box').innerHTML = rtField('in-rt', rOf(found));
   toast('Сотрудник найден: ' + nm(found));
 }
 
@@ -981,16 +973,6 @@ function fillIn(n, u, s, e) {
   $('#fe').value = decodeURIComponent(e || '');
   $('#fe').focus();
 }
-// выбор звёзд в форме заселения
-function inStars(s) {
-  return `<span class="stars ed lg">${[1, 2, 3, 4, 5].map((i) => `<svg viewBox="0 0 24 24" class="${i <= s ? 'on' : ''}" onclick="pickIn(${i})"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>`).join('')}</span>${s ? `<span class="rt-n">${s}/5</span>` : '<span class="mu" style="margin-left:6px">нет оценки</span>'}`;
-}
-function pickIn(s) {
-  const el = $('#in-stars');
-  if (!el) return;
-  el.dataset.s = s;
-  el.innerHTML = inStars(s);
-}
 function doIn(key) {
   const p = {
     id: newId(),
@@ -1009,12 +991,8 @@ function doIn(key) {
   DB.people.push(p);
   log('Заселение', `${nm(p)} → ${key}, до ${p.out}`);
   // рейтинг, выбранный при заселении
-  const rs = +($('#in-stars')?.dataset.s || 0), rn = ($('#in-note')?.value || '').trim();
-  if (rs) {
-    const R = rts(), k = rk(p);
-    R[k] = { ...(R[k] || {}), s: rs, note: rn || R[k]?.note || '', name: p.name, sur: p.sur, emp: p.emp, comp: p.comp, dept: p.dept, upd: today() };
-    log('Рейтинг', `${nm(p)}: ${rs}/5 (при заселении)`);
-  }
+  const v = rtRead('in-rt');
+  if (rtSet(DB, p, v)) log('Рейтинг', `${nm(p)}: ${v.s}/5 (при заселении)`);
   S.mt = 'res';
   refresh();
   toast('Заселён');
@@ -1222,27 +1200,40 @@ function fillBook() {
   $('#bf').focus();
 }
 
+// заселение по брони: сначала окно подтверждения с выбором рейтинга
 function checkInBook(id) {
   const b = bk().find((x) => x.id == id);
+  if (!b) return;
   if (DB.people.filter((p) => p.key == b.key).length >= 2)
     return toast('Сейчас нет места — сначала выселите соседа');
-  DB.people.push({
-    id: newId(),
-    key: b.key,
-    name: b.name,
-    sur: b.sur,
-    emp: b.emp,
-    comp: b.comp,
-    dept: b.dept,
-    shift: b.shift,
-    in: today(),
-    out: b.to,
-  });
+  S.bkRoom = S.open; // вернуться в карточку комнаты
+  S.open = null;
+  $('#md').innerHTML = `<div class="mh"><div><h2>Заселение по брони</h2><div class="mu">${esc(nm(b))}${b.emp ? ' · таб. № ' + esc(b.emp) : ''} → комната ${kd(b.key)} · до ${fd(b.to)}</div></div>
+    <button class="b g ic x" onclick="checkInBookClose()">${ico('x')}</button></div>
+    ${rtField('bk-rt', rOf(b))}
+    <div class="mf"><button class="b" onclick="checkInBookClose()">Отмена</button><button class="b p" onclick="checkInBookGo(${b.id})">${ico('check', 'sm')}Заселить</button></div>`;
+  $('#ov').classList.add('on');
+}
+function checkInBookClose(done) {
+  const k = S.bkRoom;
+  S.bkRoom = null;
+  closeM();
+  if (k && DB.rooms[k]) openRoom(k, done ? 'res' : undefined);
+}
+function checkInBookGo(id) {
+  const b = bk().find((x) => x.id == id);
+  if (!b) return checkInBookClose();
+  if (DB.people.filter((p) => p.key == b.key).length >= 2) return toast('Сейчас нет места — сначала выселите соседа');
+  const p = { id: newId(), key: b.key, name: b.name, sur: b.sur, emp: b.emp, comp: b.comp, dept: b.dept, shift: b.shift, in: today(), out: b.to };
+  DB.people.push(p);
   DB.book = bk().filter((x) => x.id != id);
   log('Заселение по брони', `${nm(b)} → ${b.key}, до ${b.to}`);
-  S.mt = 'res';
-  refresh();
-  toast('Заселён');
+  const v = rtRead('bk-rt');
+  if (rtSet(DB, p, v)) log('Рейтинг', `${nm(p)}: ${v.s}/5 (при заселении)`);
+  save();
+  go(S.page);
+  checkInBookClose(true);
+  toast('Заселён' + (v.s ? ` · оценка ${v.s}/5` : ''));
 }
 function pBook() {
   const L = [...bk()].sort((a, b) => a.from.localeCompare(b.from));
