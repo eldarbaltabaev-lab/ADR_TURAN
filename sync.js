@@ -221,7 +221,16 @@
     e.value = prev;
     (prev ? document.getElementById('sb-p') : e).focus();
   }
-  let logging = false;
+  let logging = false, booted = false;
+  const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
+  function signedIn(user) {
+    if (booted) return;
+    booted = true;
+    email = String(user?.email || email || '').toLowerCase();
+    computeRole();
+    const o = document.getElementById('sb-login'); if (o) o.remove();
+    boot(false);
+  }
   window.sbLogin = async function () {
     if (logging) return;
     const login = document.getElementById('sb-e').value.trim(), password = document.getElementById('sb-p').value;
@@ -230,14 +239,15 @@
     logging = true;
     if (btn) { btn.disabled = true; btn.textContent = 'Вход…'; }
     try {
-      const { data, error } = await sb.auth.signInWithPassword({ email: login, password });
+      email = login.toLowerCase();
+      const { data, error } = await withTimeout(sb.auth.signInWithPassword({ email: login, password }), 20000);
+      if (booted) return;
       if (error) return showLogin(/invalid/i.test(error.message) ? 'Неверная почта или пароль' : 'Не удалось войти: ' + error.message);
-      email = String(data.user?.email || login).toLowerCase();
-      computeRole();
-      const o = document.getElementById('sb-login'); if (o) o.remove();
-      boot(false);
+      signedIn(data.user);
     } catch (e) {
-      showLogin('Нет связи с сервером. Проверьте интернет и попробуйте ещё раз.');
+      if (booted) return;
+      console.warn('sync: вход', e);
+      showLogin(e && e.message === 'timeout' ? 'Сервер не ответил за 20 секунд. Попробуйте ещё раз.' : 'Нет связи с сервером. Проверьте интернет и попробуйте ещё раз.');
     } finally {
       logging = false;
     }
@@ -250,10 +260,17 @@
 
   async function start() {
     if (!window.supabase) return badge('err', 'не загрузилась библиотека Supabase');
-    sb = window.supabase.createClient(SB_URL, SB_KEY);
-    const { data } = await sb.auth.getSession();
-    if (data.session) { email = String(data.session.user?.email || '').toLowerCase(); computeRole(); boot(false); } else showLogin();
-    sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT' && ready) location.reload(); });
+    // lock: без межвкладочной блокировки — иначе при двух открытых вкладках (Проживание + Enclosement)
+    // вход в supabase-js может зависнуть навсегда
+    sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { lock: async (name, timeout, fn) => fn() } });
+    sb.auth.onAuthStateChange((ev, session) => {
+      if (ev === 'SIGNED_OUT' && ready) location.reload();
+      // запасной путь: вход прошёл, а ответ signInWithPassword потерялся — открываем сайт по событию
+      if (ev === 'SIGNED_IN' && session && document.getElementById('sb-login')) setTimeout(() => signedIn(session.user), 0);
+    });
+    let data = null;
+    try { ({ data } = await withTimeout(sb.auth.getSession(), 10000)); } catch (e) { data = null; }
+    if (data && data.session) signedIn(data.session.user); else showLogin();
   }
   // для тестов
   window.__sbTest = { stab, rowsOf, applyCloud, onRemote, pushTable, setClient: (c) => { sb = c; }, snap: () => SNAP, setReady: (v) => { ready = v; } };
