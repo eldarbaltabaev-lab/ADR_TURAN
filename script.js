@@ -6,12 +6,12 @@ const $ = (s) => document.querySelector(s),
     );
 let DB = { rooms: {}, people: [], assign: [], hist: [], nid: 1, book: [] };
 try {
-  Object.assign(DB, JSON.parse(localStorage.getItem('turan3') || '{}'));
+  Object.assign(DB, JSON.parse(localStorage.getItem(CAMP.ls) || '{}'));
 } catch (e) {}
 const save = () => {
   if (window.sbRole === 'viewer') return roRevert(); // режим просмотра
   try {
-    localStorage.setItem('turan3', JSON.stringify(DB));
+    localStorage.setItem(CAMP.ls, JSON.stringify(DB));
   } catch (e) {
     alert('⚠ Не удалось сохранить данные (память браузера переполнена). Скачайте резервную копию: Данные → Резервная копия.');
   }
@@ -184,57 +184,67 @@ function importXlsx(f) {
       const old = {};
       DB.people.forEach((p) => (old[p.key + '|' + nm(p).toLowerCase()] = p));
       let nid = DB.nid;
-      wb.SheetNames.filter((n) => /^[ABC]\d+$/i.test(n.trim())).forEach(
+      // «over» после фамилии — человек на овертайме: убираем из фамилии, ставим отметку
+      const ovr = (x) => { const m = /\s+over\s*$/i.exec(x); return m ? [x.slice(0, m.index).trim(), true] : [x.trim(), false]; };
+      // дата из Excel (число дней с 1900 г.) или текст «15.12.2026» → 2026-12-15
+      const xd = (v) => {
+        if (typeof v === 'number' && v > 43831) { /* не раньше 2020 г. */ const d = new Date(Math.round((v - 25569) * 864e5)); return d.toISOString().slice(0, 10); }
+        const m = /^(\d{1,2})[./](\d{1,2})[./](\d{4})$/.exec(String(v).trim());
+        return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : '';
+      };
+      wb.SheetNames.filter((n) => CAMP.sheet.test(n.trim())).forEach(
         (sn) => {
           const raw = XLSX.utils.sheet_to_json(wb.Sheets[sn], {
               header: 1,
               defval: '',
             }),
             b = sn.trim().toUpperCase();
-          [0, 15, 30].forEach((o, fi) => {
+          CAMP.offs.forEach((o, fi) => {
             let cur = null,
               k = 0;
             for (let i = 6; i < raw.length; i++) {
               const r = raw[i],
-                rm = String(r[1 + o] || '').trim(),
+                rm = String(r[1 + o] ?? '').trim(),
                 c = (x) => String(r[x + o] ?? '').trim();
-              if (/^\d{3}$/.test(rm)) {
+              if (CAMP.room.test(rm)) {
                 cur = { key: b + '|' + rm, b, n: +rm, f: fi + 1, dept: '' };
                 rooms[cur.key] = cur;
                 k = 0;
               }
               if (!cur || k++ >= 2) continue;
-              if (!cur.dept && c(9)) cur.dept = c(9);
+              const dcol = CAMP.posCol == null ? 9 : CAMP.posCol;
+              if (!cur.dept && CAMP.posCol == null && c(9)) cur.dept = c(9);
+              // пометка вместо жильца («изоляция», «ремонт»): одно слово с маленькой буквы, без фамилии и таб. №
+              if (c(2) && !c(3) && /^[а-яёa-z][а-яёa-z\s.-]*$/.test(c(2))) { if (!cur.dept) cur.dept = c(2); continue; }
               if (c(2) || c(3)) {
+                const [sur, ot] = ovr(c(3)), name = c(2);
                 const key = cur.key,
-                  o2 =
-                    old[key + '|' + (c(2) + ' ' + c(3)).trim().toLowerCase()];
+                  o2 = old[key + '|' + (name + ' ' + sur).trim().toLowerCase()];
+                const kd = CAMP.dateCol != null ? xd(r[CAMP.dateCol + o]) : '';
                 people.push({
                   id: newId(),
                   key,
-                  name: c(2),
-                  sur: c(3),
-                  emp: c(4),
+                  name,
+                  sur,
+                  // таб. № короче 3 цифр («1») — заглушка, а не номер
+                  emp: (CAMP.empCol != null && /^\d{3,}$/.test(c(CAMP.empCol).replace(/\.0$/, '')) ? c(CAMP.empCol).replace(/\.0$/, '') : '') || o2?.emp || '',
                   comp: c(5),
-                  dept: c(9),
+                  dept: c(dcol),
                   shift: o2?.shift || '',
                   in: o2?.in || '',
-                  out: o2?.out || '',
+                  out: kd || o2?.out || '',
+                  ...(ot ? { ot: true } : {}),
                 });
               }
-              [
-                [10, 'A'],
-                [12, 'B'],
-              ].forEach(([x, s]) => {
+              CAMP.assign.forEach(([x, s]) => {
                 if (c(x) || c(x + 1))
-                  assign.push({
-                    id: newId(),
-                    key: cur.key,
-                    shift: s,
-                    name: c(x),
-                    sur: c(x + 1),
-                  });
+                  assign.push({ id: newId(), key: cur.key, shift: s, name: c(x), sur: ovr(c(x + 1))[0] });
               });
+              // Кереге: Booking Plan — «Имя Фамилия» одной ячейкой
+              if (CAMP.planCol != null && c(CAMP.planCol)) {
+                const w = c(CAMP.planCol).split(/\s+/);
+                assign.push({ id: newId(), key: cur.key, shift: 'A', name: w[0], sur: ovr(w.slice(1).join(' '))[0] });
+              }
             }
           });
         }
@@ -382,13 +392,15 @@ const dupIcon = (p) => {
   const k = dupIdx().get(p.id);
   return k ? `<span class="dup" title="Этот человек также числится в комнате ${k.map(kd).join(', ')} — нажмите, чтобы открыть" onclick="event.stopPropagation();openRoom('${k[0]}')">${ico('copy', 'sm')}${k.length > 1 ? k.length : ''}</span>` : '';
 };
+// овертайм («over» в шаблоне ADR)
+const otTag = (p) => (p.ot ? ' <span class="c y" title="Овертайм">ОТ</span>' : '');
 function roomCard(r, res, as, withBlock) {
   const n = res.length;
   const beds = Array.from({ length: Math.max(2, n) }, (_, i) => res[i])
     .map((p) => {
       if (!p) return '<div class="bed fr"><span>Свободно</span></div>';
       const rt = rOf(p);
-      return `<div class="bed"><span>${shB(p.shift)}${esc(nm(p))}${dupIcon(p)}${rt && rt.s <= 2 ? ` <span class="c r" title="Низкий рейтинг">${rt.s}★</span>` : ''}</span>${chip(p)}</div>`;
+      return `<div class="bed"><span>${shB(p.shift)}${esc(nm(p))}${otTag(p)}${dupIcon(p)}${rt && rt.s <= 2 ? ` <span class="c r" title="Низкий рейтинг">${rt.s}★</span>` : ''}</span>${chip(p)}</div>`;
     })
     .join('');
   const nc = typeof cmOpen === 'function' ? cmOpen(r.key) : 0;
@@ -506,7 +518,7 @@ function pDashboard() {
 // (3 этажа рядом, по 2 строки на комнату), «Список ADR», «Проверка закреплений».
 // Дополнительно — лист «Проживание» с датами заезда/выезда (в ADR их нет).
 // Excel-формулы остаются живыми: при правке в файле всё пересчитывается.
-const ADR_ORDER = ['A1','A2','A3','B1','C1','A4','A5','A6','B2','C2','A7','A8','A9','B3','C3','A10','A11','A12','B4','C4'];
+const ADR_ORDER = CAMP.order || [];
 const ADR_LIST = 'Список ADR', ADR_CHECK = 'Проверка закреплений', ADR_SUM = 'Blocks Cumulative Summary';
 const ADR_W = [4.5, 6, 18, 22, 30, 24, 5, 3, 22, 26, 13, 16, 13, 16, 2]; // ширины колонок одного этажа
 const ADR_FILL = { blue: 'BDD6EE', blue2: 'BDD7EE', room: 'FBE4D5', mid: '9CC2E5', pos: '00FF00', wa: 'FFFF00', wb: '00FFFF', flr: 'FFFF00', hdr: 'ED7D31', white: 'FFFFFF', sum: 'D9E1F2' };
@@ -516,6 +528,8 @@ const adrOrd = (f) => (f == 1 ? '1ST' : f == 2 ? '2ND' : f == 3 ? '3RD' : f + 'T
 
 // src — какие комнаты выгружать: по умолчанию весь лагерь, при выборе департамента — только его комнаты
 function adrPlan(src = DB) {
+  // овертайм возвращается в шаблон как « over» после фамилии
+  src = { ...src, people: src.people.map((p) => (p.ot ? { ...p, sur: p.sur + ' over' } : p)) };
   const I = idx(src.people), A = idx(src.assign);
   const blocks = [...new Set(Object.values(src.rooms).map((r) => r.b))].sort((a, b) => a.localeCompare(b, 0, { numeric: true }));
   const order = [...ADR_ORDER.filter((b) => blocks.includes(b)), ...blocks.filter((b) => !ADR_ORDER.includes(b))];
@@ -625,7 +639,7 @@ function adrPlan(src = DB) {
       box(sh, 4, c(4), 4, c(5), b, { b: true, sz: 14 });
       box(sh, 5, c(1), 5, c(8), `${adrOrd(g.f)} FLOOR / ${g.f} ЭТАЖ`, { b: true, fill: ADR_FILL.flr, bd: 'medium' });
       const H = (k, t, s) => put(sh, 6, c(k), t, Object.assign({ b: true, al: 'center', wrap: true, bd: 'medium' }, s));
-      H(1, 'Resident№'); H(2, 'Room         №'); H(3, 'Name'); H(4, 'Surname'); H(5, 'Employee Number'); H(6, 'Company');
+      H(1, 'Resident№'); H(2, 'Room         №'); H(3, 'Name'); H(4, 'Surname'); H(5, CAMP.col5); H(6, 'Company');
       H(7, 'Number for total amount control', { sz: 8 }); H(8, 'Booking Plan', { sz: 8 });
       H(10, isA ? 'POSITION' : 'Department');
       box(sh, 6, c(11), 6, c(12), isA ? 'Вахта А' : 'Закрепления', { b: true, fill: ADR_FILL.hdr, bd: 'medium' });
@@ -644,7 +658,8 @@ function adrPlan(src = DB) {
           put(sh, rr, c(1), F(`IF(${L(9)}${rr}="","",IF(COUNTIFS('${ADR_LIST}'!$A$2:$A$${NL},${L(3)}${rr}&"",'${ADR_LIST}'!$B$2:$B$${NL},${L(4)}${rr}&"",'${ADR_LIST}'!$C$2:$C$${NL},${L(5)}${rr}&"")>1,"❌","✅"))`), { fill: ADR_FILL.blue });
           put(sh, rr, c(3), p ? T(p.name) : null, { fill: bg });
           put(sh, rr, c(4), p ? T(p.sur) : null, { fill: bg });
-          put(sh, rr, c(5), p ? T(p.emp) : null, { fill: bg });
+          // Перманент: в колонке «Ключ» — дата выезда
+          put(sh, rr, c(5), p ? T(CAMP.dateCol != null ? (p.out ? p.out.split('-').reverse().join('.') : '') : p.emp) : null, { fill: bg });
           put(sh, rr, c(6), p ? T(p.comp) : null, { fill: bg });
           put(sh, rr, c(7), F(`COUNTA(${L(3)}${rr})`), { al: 'center', fill: ADR_FILL.blue });
           put(sh, rr, c(9), F(`IF(OR(ISBLANK(${L(3)}${rr}),ISBLANK(${L(4)}${rr})),"",CONCATENATE(${L(3)}${rr}," ",${L(4)}${rr},"",${L(5)}${rr}))`), { fill: ADR_FILL.mid, bd: 'none' });
@@ -768,7 +783,7 @@ async function exportADR(rooms, tag) {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
     const t = tag ? '_' + tag.replace(/[\\/:*?"<>|«»]+/g, ' ').trim().replace(/\s+/g, '_') : '';
-    a.download = today().split('-').reverse().join('_') + '_ADR_TURAN' + t + '.xlsx';
+    a.download = today().split('-').reverse().join('_') + '_ADR_' + CAMP.name + t + '.xlsx';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 3000);
     toast(rooms ? `Экспорт готов: ${Object.keys(src.rooms).length} комн.` : 'Экспорт готов');
@@ -870,7 +885,7 @@ function roomTabRes(r, key, res) {
     .map((p) => {
       const rt = rOf(p);
       return `<div class="res">
-      <div class="hd"><b>${esc(nm(p))}</b>${dupIcon(p)}${p.shift ? `<span class="c a">Вахта ${p.shift}</span>` : ''}${chip(p)}
+      <div class="hd"><b>${esc(nm(p))}</b>${otTag(p)}${dupIcon(p)}${p.shift ? `<span class="c a">Вахта ${p.shift}</span>` : ''}${chip(p)}
         <button class="b g s ic" style="margin-left:auto" onclick="editPerson(${p.id})" title="Редактировать">${ico('edit', 'sm')}</button></div>
       <div class="meta"><span>Таб. № <b>${esc(p.emp) || '—'}</b></span><span>Компания <b>${esc(p.comp) || '—'}</b></span><span>Департамент <b>${esc(p.dept) || '—'}</b></span><span>Заезд <b>${fd(p.in)}</b></span></div>
       <div class="row" style="margin:0 0 12px">${stars(rt?.s, rk(p))}${rt?.s ? `<span class="rt-n">${rt.s}/5</span>` : '<span class="mu">нет оценки</span>'}
@@ -1448,7 +1463,7 @@ function backup() {
   a.href = URL.createObjectURL(
     new Blob([JSON.stringify(DB)], { type: 'application/json' })
   );
-  a.download = 'turan_backup_' + today() + '.json';
+  a.download = CAMP.id + '_backup_' + today() + '.json';
   a.click();
 }
 function restore(f) {
@@ -1542,7 +1557,7 @@ document.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('storage', (e) => {
-  if (e.key === 'turan3') { Object.assign(DB, JSON.parse(e.newValue)); go(S.page); }
+  if (e.key === CAMP.ls) { Object.assign(DB, JSON.parse(e.newValue)); go(S.page); }
 });
 
 // ───────── РЕДАКТИРОВАНИЕ СОТРУДНИКА ─────────
@@ -1692,7 +1707,7 @@ const fdt = (s) => { const d = new Date(s); return isNaN(d) ? '' : d.toLocaleStr
 // в режиме просмотра данные лагеря не сохраняются: возвращаем как было
 function roRevert() {
   let old = {};
-  try { old = JSON.parse(localStorage.getItem('turan3') || '{}'); } catch (e) {}
+  try { old = JSON.parse(localStorage.getItem(CAMP.ls) || '{}'); } catch (e) {}
   const keep = { comments: DB.comments, msgs: DB.msgs };
   const changed = ['rooms', 'people', 'assign', 'book', 'enc', 'depts', 'companies', 'rating', 'roles'].some((k) => JSON.stringify(DB[k] ?? null) !== JSON.stringify(old[k] ?? null));
   Object.assign(DB, old, keep);
@@ -1700,7 +1715,7 @@ function roRevert() {
 }
 // сохранить комментарии и сообщения (разрешено всем)
 function saveSoc() {
-  try { localStorage.setItem('turan3', JSON.stringify(DB)); } catch (e) {}
+  try { localStorage.setItem(CAMP.ls, JSON.stringify(DB)); } catch (e) {}
   if (window.sbPush) sbPush();
   if (window.sbEmail && window.sbSocial === false) toast('Внимание: в базе нет таблиц комментариев/сообщений — сохранено только на этом компьютере');
 }

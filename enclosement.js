@@ -1,7 +1,7 @@
 // Enclosement: прибытия / отправления. Данные общие с «Проживанием» (localStorage 'turan3').
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const KEY = 'turan3';
+const KEY = CAMP.ls;
 let DB;
 function load() {
   DB = { rooms: {}, people: [], assign: [], hist: [], nid: 1, book: [], enc: [] };
