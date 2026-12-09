@@ -47,10 +47,27 @@ const UI_NAV = [
   ['enc', 'Enclosement', 'bus'],
 ];
 
-// на странице «Проживание» есть go(); на Enclosement переходим по ссылке
+// Enclosement — отдельный инструмент (импорт прибытий/отправлений), открывается в новой вкладке.
+// Из Enclosement пункты «Проживания» открываются в исходной вкладке, если она ещё открыта.
 function uiNav(p) {
-  if (p === 'enc') { location.href = 'enclosement.html'; return; }
-  if (document.body.dataset.page === 'enc' || typeof go !== 'function') { location.href = 'index.html#' + p; return; }
+  const onEnc = document.body.dataset.page === 'enc';
+  if (p === 'enc') {
+    if (onEnc) return;
+    const w = window.open('enclosement.html', 'turan-enclosement');
+    if (w) w.focus(); else location.href = 'enclosement.html';
+    return;
+  }
+  if (onEnc || typeof go !== 'function') {
+    try {
+      if (window.opener && !window.opener.closed && /index\.html|\/$/.test(window.opener.location.pathname)) {
+        window.opener.location.hash = p;
+        window.opener.focus();
+        return;
+      }
+    } catch (e) {}
+    location.href = 'index.html#' + p;
+    return;
+  }
   go(p);
 }
 
@@ -61,7 +78,7 @@ function uiNav(p) {
   el.innerHTML = `<div class="logo"><div class="mk">T</div><div class="tx">TURAN <span>CAMP</span></div></div><nav>` +
     UI_NAV.map(([p, t, i]) => p === null
       ? `<div class="ng">${t}</div>`
-      : `<button data-p="${p}" class="${p === cur ? 'on' : ''}" onclick="uiNav('${p}')">${ico(i)}<span>${t}</span></button>`).join('') +
+      : `<button data-p="${p}" class="${p === cur ? 'on' : ''}" onclick="uiNav('${p}')"${p === 'enc' && !cur ? ' title="Откроется в новой вкладке"' : ''}>${ico(i)}<span>${t}</span>${p === 'enc' && !cur ? ico('extlink', 'sm ext') : ''}</button>`).join('') +
     '</nav>';
 })();
 
