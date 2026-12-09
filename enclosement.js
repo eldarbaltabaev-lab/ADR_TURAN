@@ -61,7 +61,7 @@ function render() {
       <button class="b g ic ro-ok" title="Следующий день" onclick="setDate(1)">${ico('right')}</button></div>
     ${isToday ? '' : `<button class="b g ro-ok" onclick="S.date=today();render()">Сегодня</button>`}
     <span class="sp"></span>
-    <label class="b p">${ico('up', 'sm')}Импорт файла<input type="file" class="hid" accept=".xlsx" onchange="importXlsx(this.files[0]);this.value=''"></label>
+    <label class="b p">${ico('up', 'sm')}Импорт файла за день<input type="file" class="hid" accept=".xlsx" onchange="importXlsx(this.files[0]);this.value=''"></label>
     <button class="b" onclick="openTravel()">${ico('cal', 'sm')}Travel-календарь</button>
     <button class="b" onclick="openAdd()">${ico('plus', 'sm')}Добавить вручную</button>
     ${all.length ? `<button class="b d" onclick="clearDay()">${ico('x', 'sm')}Очистить день</button>` : ''}
@@ -73,7 +73,7 @@ function render() {
   ${all.length ? `<div class="cols">${tbl('in', 'Прибытие', 'bus')}${tbl('out', 'Отправление', 'out')}</div>`
     : `<div class="card empty">${ico('inbox')}<div class="big" style="color:var(--tx)">На ${fmtD(S.date)} записей нет</div>
        <div style="margin:6px 0 18px">Загрузите файл прибытий и отправлений — записи разложатся по таблицам.</div>
-       <label class="b p">${ico('up', 'sm')}Импорт файла<input type="file" class="hid" accept=".xlsx" onchange="importXlsx(this.files[0]);this.value=''"></label></div>`}
+       <label class="b p">${ico('up', 'sm')}Импорт файла за день<input type="file" class="hid" accept=".xlsx" onchange="importXlsx(this.files[0]);this.value=''"></label></div>`}
   <div class="enc-foot"><button class="b g s ro-ok" onclick="report()">${ico('down', 'sm')}Отчёт за день</button><button class="b g s" onclick="editCompanies()">Справочник компаний</button></div>`;
 }
 // окно «Добавить вручную» — отдельный слой, чтобы поверх него можно было открыть выбор комнаты
@@ -162,47 +162,6 @@ function undo(id) {
 
 // ───────── ИМПОРТ EXCEL / ОТЧЁТ ─────────
 const tm = (v) => typeof v === 'number' ? String(Math.floor(Math.round(v * 1440) % 1440 / 60)).padStart(2, '0') + ':' + String(Math.round(v * 1440) % 60).padStart(2, '0') : String(v || '').trim();
-// ───────── ИМПОРТ: лист «Прибытие и отправление» (рассылка на SITE) ─────────
-// Слева — отправление, справа — прибытие. Строка человека: № · ФИО · таб. № (KAZ Minerals) или компания · поезд · маршрут · время.
-// Над группами отправления — автобус: строка «Вахтовый городок» (Kerege / Permanent / Turan) и строка «Время выезда».
-const KAZ = 'KAZ MINERALS AKTOGAY';
-const xDate = (v) => {
-  if (typeof v === 'number' && v > 40000) return new Date(Math.round((v - 25569) * 864e5)).toISOString().slice(0, 10);
-  const m = /^(\d{1,2})[./](\d{1,2})[./](\d{4})/.exec(String(v).trim());
-  return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : '';
-};
-function parseSite(raw) {
-  const out = [], str = (v) => { const s = String(v ?? '').trim(); return s.startsWith('#') ? '' : s; };
-  [[0, 'out'], [8, 'in']].forEach(([o, type]) => {
-    let date = '', camps = null, bus = {};
-    raw.forEach((r) => {
-      const h = str(r[o + 1]);
-      if (/Дата\/Date|Күн\//i.test(h)) { date = xDate(r[o + 2]); return; }
-      if (/Вахтовый городок|Camp$/i.test(h)) { camps = [2, 3, 4].map((k) => str(r[o + k]).toLowerCase()); return; }
-      if (/Время выезда|Departure time/i.test(h)) { bus = {}; (camps || []).forEach((c, k) => { if (c) bus[c] = tm(r[o + 2 + k]); }); return; }
-      if (/Транспорт\/Car/i.test(h)) { bus = {}; camps = null; return; }
-      if (typeof r[o] !== 'number' || !h || /без пассажира/i.test(h) || !date) return;
-      const w = h.split(/\s+/), id = r[o + 2], isEmp = typeof id === 'number' || /^\d{3,}$/.test(str(id));
-      out.push({
-        type, date, time: tm(r[o + 5]), sur: w[0], name: w[1] || '', mid: w.slice(2).join(' '),
-        emp: isEmp ? String(id).replace(/\.0$/, '') : '', comp: isEmp ? KAZ : str(id),
-        train: str(r[o + 3]), route: str(r[o + 4]), ...(Object.keys(bus).length ? { bus: { ...bus } } : {}),
-      });
-    });
-  });
-  return out;
-}
-// старый формат (лист «Прибытия и Отправления» на один день)
-function parseOld(raw) {
-  const out = [], c = (r, i) => { const s = String(r[i] ?? '').trim(); return s.startsWith('#') ? '' : s; };
-  const nmc = (r, i) => { const s = c(r, i); return /^\d+$/.test(s) ? '' : s; };
-  for (let i = 4; i < raw.length; i++) {
-    const r = raw[i];
-    if (nmc(r, 3) || nmc(r, 4)) out.push({ type: 'in', date: S.date, time: tm(r[1]), name: nmc(r, 3), sur: nmc(r, 4), emp: c(r, 5), comp: c(r, 6), block: c(r, 7), room: c(r, 8) });
-    if (nmc(r, 19) || nmc(r, 20)) out.push({ type: 'out', date: S.date, time: tm(r[17]), name: nmc(r, 19), sur: nmc(r, 20), emp: c(r, 21), comp: c(r, 22), block: c(r, 23), room: c(r, 24) });
-  }
-  return out;
-}
 // один и тот же человек в один день и в одну сторону: по таб. №, иначе по фамилии и имени
 const idk = (e) => e.type + '|' + e.date + '|' + (e.emp ? 'e' + e.emp : 'n' + [nrm(e.sur), nrm(e.name)].sort().join('-'));
 // где человек: живёт или закреплён (в данных любого городка)
@@ -236,23 +195,40 @@ function mergeEnc(list, recs) {
   });
   return { add, upd };
 }
+// «Импорт файла» — наша таблица Enclosement (как было): заменяет записи выбранного дня данными из файла
 function importXlsx(f) {
   if (!f) return;
-  const rd = new FileReader();
-  rd.onload = async (ev) => {
+  const r = new FileReader();
+  r.onload = (ev) => {
     try {
       const wb = XLSX.read(ev.target.result, { type: 'array' });
-      const site = wb.SheetNames.find((n) => /рассылка|site/i.test(n));
-      const ws = wb.Sheets[site || 'Прибытия и Отправления'] || wb.Sheets[wb.SheetNames[0]];
+      const ws = wb.Sheets['Прибытия и Отправления'] || wb.Sheets[wb.SheetNames[0]];
       const raw = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
-      const recs = site ? parseSite(raw) : parseOld(raw);
-      if (!recs.length) return toast('В файле не найдено ни прибытий, ни отправлений');
-      await importRecs(recs, f.name);
-    } catch (err) { console.error(err); alert('Ошибка импорта: ' + err.message); }
+      const out = [];
+      // значения-ошибки Excel (#N/A) считаем пустыми
+      const c = (r, i) => { const s = String(r[i] ?? '').trim(); return s.startsWith('#') ? '' : s; };
+      // в имени и фамилии не бывает чисто цифр (так иногда приходит код ошибки)
+      const nmc = (r, i) => { const s = c(r, i); return /^\d+$/.test(s) ? '' : s; };
+      let ni = 0, no = 0;
+      for (let i = 4; i < raw.length; i++) {
+        const r = raw[i];
+        if (nmc(r, 3) || nmc(r, 4)) out.push({ type: 'in', n: ++ni, time: tm(r[1]), name: nmc(r, 3), sur: nmc(r, 4), emp: c(r, 5), comp: c(r, 6), block: c(r, 7), room: c(r, 8) });
+        if (nmc(r, 19) || nmc(r, 20)) out.push({ type: 'out', n: ++no, time: tm(r[17]), name: nmc(r, 19), sur: nmc(r, 20), emp: c(r, 21), comp: c(r, 22), block: c(r, 23), room: c(r, 24) });
+      }
+      mut(() => {
+        if (DB.enc.some((e) => e.date === S.date)) {
+          if (!confirm('На ' + S.date + ' уже есть записи. Заменить их данными из файла?')) return;
+          DB.enc = DB.enc.filter((e) => e.date !== S.date);
+        }
+        out.forEach((e) => DB.enc.push({ ...e, id: newId(), date: S.date, out: '', done: false }));
+        log('Импорт Enclosement', `${S.date}: ${ni} прибытий, ${no} отправлений`);
+        toast(`Импорт: ${ni} прибытий, ${no} отправлений на ${S.date}`);
+      });
+    } catch (err) { alert('Ошибка импорта: ' + err.message); }
   };
-  rd.readAsArrayBuffer(f);
+  r.readAsArrayBuffer(f);
 }
-// общий импорт (файл рассылки и Travel-календарь): раскладка по городкам, слияние без перезаписи, итоговое окно
+// импорт Travel-календаря: раскладка по городкам, слияние без перезаписи, итоговое окно
 async function importRecs(recs, fname) {
       load();
       // распределение по городкам: свой — если человек живёт/закреплён здесь или нигде; иначе — городок, где он живёт/закреплён
