@@ -208,20 +208,39 @@
       o.style.cssText = 'position:fixed;inset:0;z-index:9999;background:var(--bg,#0d1117);display:flex;align-items:center;justify-content:center';
       document.body.appendChild(o);
     }
-    o.innerHTML = `<div class="card" style="width:320px;padding:22px"><div class="big" style="margin-bottom:12px">TURAN CAMP — вход</div>
-      <input id="sb-e" type="email" placeholder="Почта" style="width:100%;margin-bottom:8px" autocomplete="username">
-      <input id="sb-p" type="password" placeholder="Пароль" style="width:100%;margin-bottom:10px" autocomplete="current-password" onkeydown="if(event.key==='Enter')sbLogin()">
-      <button class="b p" style="width:100%" onclick="sbLogin()">Войти</button>
-      <div class="mu" style="margin-top:10px;color:var(--rd,#f75f5f)">${msg || ''}</div></div>`;
+    const prev = document.getElementById('sb-e')?.value || '';
+    // <form>: Enter в любом поле — вход
+    o.innerHTML = `<form class="card" style="width:340px;padding:26px" onsubmit="event.preventDefault();sbLogin()">
+      <div class="big" style="margin-bottom:16px">TURAN CAMP — вход</div>
+      <input id="sb-e" type="email" placeholder="Почта" style="width:100%;margin-bottom:10px" autocomplete="username" required>
+      <input id="sb-p" type="password" placeholder="Пароль" style="width:100%;margin-bottom:14px" autocomplete="current-password" required>
+      <button id="sb-go" type="submit" class="b p" style="width:100%">Войти</button>
+      <div class="mu" style="margin-top:6px;text-align:center">или нажмите Enter</div>
+      <div class="mu" style="margin-top:10px;color:var(--rd,#f75f5f)">${msg || ''}</div></form>`;
+    const e = document.getElementById('sb-e');
+    e.value = prev;
+    (prev ? document.getElementById('sb-p') : e).focus();
   }
+  let logging = false;
   window.sbLogin = async function () {
-    const email = document.getElementById('sb-e').value.trim(), password = document.getElementById('sb-p').value;
-    const { error } = await sb.auth.signInWithPassword({ email, password });
-    if (error) return showLogin('Неверная почта или пароль');
-    email = String((await sb.auth.getUser()).data.user?.email || '').toLowerCase();
-    computeRole();
-    const o = document.getElementById('sb-login'); if (o) o.remove();
-    boot(false);
+    if (logging) return;
+    const login = document.getElementById('sb-e').value.trim(), password = document.getElementById('sb-p').value;
+    if (!login || !password) return showLogin('Введите почту и пароль');
+    const btn = document.getElementById('sb-go');
+    logging = true;
+    if (btn) { btn.disabled = true; btn.textContent = 'Вход…'; }
+    try {
+      const { data, error } = await sb.auth.signInWithPassword({ email: login, password });
+      if (error) return showLogin(/invalid/i.test(error.message) ? 'Неверная почта или пароль' : 'Не удалось войти: ' + error.message);
+      email = String(data.user?.email || login).toLowerCase();
+      computeRole();
+      const o = document.getElementById('sb-login'); if (o) o.remove();
+      boot(false);
+    } catch (e) {
+      showLogin('Нет связи с сервером. Проверьте интернет и попробуйте ещё раз.');
+    } finally {
+      logging = false;
+    }
   };
   window.sbLogout = async function () { if (sb) await sb.auth.signOut(); location.reload(); };
   window.sbPush = sbPush;
