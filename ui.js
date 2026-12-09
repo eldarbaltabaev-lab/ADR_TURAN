@@ -60,7 +60,7 @@ function uiNav(p) {
   const onEnc = document.body.dataset.page === 'enc';
   if (p === 'enc') {
     if (onEnc) return;
-    const w = window.open('enclosement.html', 'turan-enclosement');
+    const w = window.open('enclosement.html', CAMP.id + '-enclosement');
     if (w) w.focus(); else location.href = 'enclosement.html';
     return;
   }
@@ -79,13 +79,13 @@ function uiNav(p) {
 }
 
 // имя вкладки «Проживания»: ссылка из Enclosement (target="turan-main") откроет именно её, а не новую
-if (document.body.dataset.page !== 'enc') window.name = 'turan-main';
+if (document.body.dataset.page !== 'enc') window.name = CAMP.id + '-main';
 
 (function renderSide() {
   const el = document.getElementById('side');
   if (!el) return;
   const cur = document.body.dataset.page === 'enc' ? 'enc' : '';
-  el.innerHTML = `<div class="logo"><div class="mk">T</div><div class="tx">TURAN <span>CAMP</span></div></div><nav>` +
+  el.innerHTML = `<div class="logo"><div class="mk">${CAMP.mk}</div><div class="tx">${CAMP.name} <span>CAMP</span></div></div><nav>` +
     UI_NAV.map(([p, t, i]) => p === null
       ? `<div class="ng">${t}</div>`
       : `<button data-p="${p}" class="${p === cur ? 'on' : ''}" onclick="uiNav('${p}')"${p === 'enc' && !cur ? ' title="Откроется в новой вкладке"' : ''}>${ico(i)}<span>${t}</span>${p === 'enc' && !cur ? ico('extlink', 'sm ext') : ''}</button>`).join('') +

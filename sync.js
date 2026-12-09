@@ -4,7 +4,9 @@
 (function () {
   const SB_URL = 'https://icvivxzjqegkmyblohxm.supabase.co';
   const SB_KEY = 'sb_publishable_TNIXU5f0j7TTGeeYAjbopQ_55Rt2mq_';
-  const LS = 'turan3', LS_SYNC = 'turan3_sync', LS_DIRTY = 'turan3_dirty';
+  const LS = CAMP.ls, LS_SYNC = LS + '_sync', LS_DIRTY = LS + '_dirty';
+  // таблица в базе: у каждого городка свои (permanent_rooms …); рейтинг (rates) — общий на все городки
+  const T = (t) => (t === 'rates' ? t : CAMP.prefix + t);
   const TABLES = ['rooms', 'people', 'assign', 'book', 'enc', 'kv', 'comments', 'msgs', 'rates'];
   const KV = ['depts', 'companies', 'hist', 'rating', 'roles'];
   // comments и msgs — новые таблицы (supabase/roles_comments_messages.sql). Пока их нет в базе — сайт работает без них.
@@ -99,8 +101,8 @@
     if (!up.length && !del.length) return;
     SNAP[t] = cur;
     try {
-      for (let i = 0; i < up.length; i += 400) { const { error } = await sb.from(t).upsert(up.slice(i, i + 400)); if (error) throw error; }
-      for (let i = 0; i < del.length; i += 200) { const { error } = await sb.from(t).delete().in('id', del.slice(i, i + 200)); if (error) throw error; }
+      for (let i = 0; i < up.length; i += 400) { const { error } = await sb.from(T(t)).upsert(up.slice(i, i + 400)); if (error) throw error; }
+      for (let i = 0; i < del.length; i += 200) { const { error } = await sb.from(T(t)).delete().in('id', del.slice(i, i + 200)); if (error) throw error; }
     } catch (e) { SNAP[t] = prev; throw e; }
   }
   async function doPush() {
@@ -140,7 +142,7 @@
   async function fetchAll(t) {
     let all = [], from = 0;
     for (;;) {
-      const { data, error } = await sb.from(t).select('id,data').order('id').range(from, from + 999);
+      const { data, error } = await sb.from(T(t)).select('id,data').order('id').range(from, from + 999);
       if (error) throw error;
       all = all.concat(data);
       if (data.length < 1000) return all;
@@ -204,7 +206,7 @@
       try {
         const rows = raw.rates;
         for (let i = 0; i < rows.length; i += 400) { const { error } = await sb.from('rates').upsert(rows.slice(i, i + 400)); if (error) throw error; }
-        await sb.from('kv').delete().eq('id', 'rating');
+        await sb.from(T('kv')).delete().eq('id', 'rating');
         console.info('sync: рейтинг перенесён в таблицу rates —', rows.length);
       } catch (e) { console.warn('sync: перенос рейтинга не удался, повторим при следующем входе', e); }
     }
@@ -216,8 +218,8 @@
   function subscribe() {
     if (subscribed) return;
     subscribed = true;
-    const ch = sb.channel('turan-sync');
-    TABLES.filter((t) => avail[t]).forEach((t) => ch.on('postgres_changes', { event: '*', schema: 'public', table: t }, (p) => onRemote(t, p)));
+    const ch = sb.channel(CAMP.id + '-sync');
+    TABLES.filter((t) => avail[t]).forEach((t) => ch.on('postgres_changes', { event: '*', schema: 'public', table: T(t) }, (p) => onRemote(t, p)));
     ch.subscribe((status) => {
       if (status === 'SUBSCRIBED') { if (wasSubscribed) boot(true); wasSubscribed = true; }   // после обрыва связи — догружаем пропущенное
       else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') badge('err', status);
@@ -235,7 +237,7 @@
     const prev = document.getElementById('sb-e')?.value || '';
     // <form>: Enter в любом поле — вход
     o.innerHTML = `<form class="card" style="width:340px;padding:26px" onsubmit="event.preventDefault();sbLogin()">
-      <div class="big" style="margin-bottom:16px">TURAN CAMP — вход</div>
+      <div class="big" style="margin-bottom:16px">${CAMP.name} CAMP — вход</div>
       <input id="sb-e" type="email" placeholder="Почта" style="width:100%;margin-bottom:10px" autocomplete="username" required>
       <input id="sb-p" type="password" placeholder="Пароль" style="width:100%;margin-bottom:14px" autocomplete="current-password" required>
       <button id="sb-go" type="submit" class="b p" style="width:100%">Войти</button>
