@@ -17,6 +17,7 @@
       name: 'PERMANENT', title: 'Permanent Camp', mk: 'P',
       ls: 'permanent3', prefix: 'permanent_',
       sheet: /^[ABC]\d+(\.\d+)?$/i, offs: [0, 15], room: /^\d{1,3}$/,
+      floors: false,         // этажей нет: комнаты блока делятся на 2 ровных ряда по номерам
       empCol: null, dateCol: 4, col5: 'Ключ',     // в шаблоне Перманента вместо таб. № — колонка «Ключ» (дата)
       assign: [[10, 'A'], [12, 'B']],
       order: null,
@@ -25,6 +26,7 @@
       name: 'KEREGE', title: 'Kerege Camp', mk: 'K',
       ls: 'kerege3', prefix: 'kerege_',
       sheet: /^\d[A-Z]$/i, offs: [0], room: /^\d{1,3}$/,
+      floors: false,
       empCol: 4, col5: 'Employee Number',
       posCol: 8,              // должность
       planCol: 9,             // Booking Plan: «Имя Фамилия» одной ячейкой

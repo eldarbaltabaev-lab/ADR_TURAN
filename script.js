@@ -295,7 +295,7 @@ function importXlsx(f) {
 // ───────── НАВИГАЦИЯ ─────────
 const PAGES = {
   dashboard: ['Дашборд', 'Загрузка лагеря по компаниям и блокам'],
-  board: ['Блоки', 'Комнаты по этажам — нажмите на комнату, чтобы заселить, выселить или продлить'],
+  board: ['Блоки', 'Комнаты блока — нажмите на комнату, чтобы заселить, выселить или продлить'],
   employees: ['Сотрудники', 'Все проживающие с фильтрами'],
   rating: ['Рейтинг жильцов', 'Оценки от 1 до 5 и комментарии — сохраняются и после выезда'],
   assign: ['Закрепления', 'Комнаты, закреплённые за департаментами и людьми'],
@@ -800,6 +800,16 @@ function exportDashboard() {
 function report() { return exportADR(); }
 
 // ───────── БЛОКИ ─────────
+// Колонки блока. Туран — по этажам. Где этажей нет — комнаты по номерам, поровну в 2 ряда (25 комнат + №0 → 13 и 13).
+function boardCols(rs) {
+  if (CAMP.floors !== false) {
+    const fls = [...new Set(rs.map((r) => r.f))].sort((a, b) => a - b);
+    return fls.map((f) => ({ title: f + ' этаж', rooms: rs.filter((r) => r.f == f) }));
+  }
+  const all = rs.slice().sort((a, b) => a.n - b.n), h = Math.ceil(all.length / 2);
+  const t = (L) => (L.length ? `Комнаты ${L[0].n}–${L[L.length - 1].n}` : 'Комнаты');
+  return [all.slice(0, h), all.slice(h)].filter((L) => L.length).map((L) => ({ title: t(L), rooms: L }));
+}
 function board() {
   const M = $('#main'),
     q = S.q.trim().toLowerCase();
@@ -832,18 +842,17 @@ function board() {
     <span class="mu"><span class="c g">свободна</span> <span class="c y">1 место</span> <span class="c r">занята</span> · занято ${occ} из ${rs.length * 2}</span>
   </div>`;
 
-  // колонки только для тех этажей, которые есть в блоке
-  const fls = [...new Set(rs.map((r) => r.f))].sort((a, b) => a - b);
+  // колонки: этажи (Туран) или две ровные половины по номерам комнат (Перманент, Кереге)
+  const cols = boardCols(rs);
   const dm = S.dept ? deptMatcher(S.dept) : null;
-  h += `<div class="floors-row" style="--cols:${fls.length || 1}">`;
-  fls.forEach((f) => {
-    const L = rs.filter(
+  h += `<div class="floors-row" style="--cols:${cols.length || 1}">`;
+  cols.forEach((col) => {
+    const L = col.rooms.filter(
       (r) =>
-        r.f == f &&
         (!dm || (r.dept ? dm(r.dept) : (I[r.key] || []).some((p) => dm(p.dept)))) &&
         (!S.free || (I[r.key] || []).length < 2)
     );
-    h += `<div class="floor-column"><h3>${f} этаж <span class="cnt">${L.length}</span></h3><div class="fl">`;
+    h += `<div class="floor-column"><h3>${col.title} <span class="cnt">${L.length}</span></h3><div class="fl">`;
     h += L.map((r) => roomCard(r, I[r.key] || [], (A[r.key] || []).length)).join('');
     if (!L.length) h += `<div class="mu" style="padding:10px 2px">Нет комнат</div>`;
     h += `</div></div>`;
@@ -973,7 +982,7 @@ function openRoom(key, tab) {
     : S.mt == 'assign' ? roomTabAssign(r, key, res, as)
     : roomTabRes(r, key, res);
   const st = res.length >= 2 ? '<span class="c r">занята</span>' : res.length ? '<span class="c y">1 место свободно</span>' : '<span class="c g">свободна</span>';
-  const h = `<div class="mh"><div><h2>Блок ${r.b} · комната ${r.n}</h2><div class="mu">${r.f} этаж · ${st}</div></div>
+  const h = `<div class="mh"><div><h2>Блок ${r.b} · комната ${r.n}</h2><div class="mu">${CAMP.floors === false ? '' : r.f + ' этаж · '}${st}</div></div>
     <button class="b g ic x" onclick="closeM()" title="Закрыть (Esc)">${ico('x')}</button></div>
   <div class="row end" style="margin:0">${fld('Департамент комнаты', `<input id="rd" list="dl" value="${esc(r.dept)}" placeholder="Не закреплена">`)}
     <button class="b" onclick="setDept('${key}')">Сохранить</button></div>
