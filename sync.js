@@ -5,8 +5,26 @@
   const SB_URL = 'https://icvivxzjqegkmyblohxm.supabase.co';
   const SB_KEY = 'sb_publishable_TNIXU5f0j7TTGeeYAjbopQ_55Rt2mq_';
   const LS = 'turan3', LS_SYNC = 'turan3_sync', LS_DIRTY = 'turan3_dirty';
-  const TABLES = ['rooms', 'people', 'assign', 'book', 'enc', 'kv'];
-  const KV = ['depts', 'companies', 'hist', 'rating'];
+  const TABLES = ['rooms', 'people', 'assign', 'book', 'enc', 'kv', 'comments', 'msgs'];
+  const KV = ['depts', 'companies', 'hist', 'rating', 'roles'];
+  // comments и msgs — новые таблицы (supabase/roles_comments_messages.sql). Пока их нет в базе — сайт работает без них.
+  // Их могут менять все, включая аккаунт «только просмотр».
+  const SOCIAL = new Set(['comments', 'msgs']);
+  const avail = {}; TABLES.forEach((t) => (avail[t] = true));
+  let email = '';
+
+  // ───────── роль: «editor» — всё, «viewer» — только просмотр, комментарии и сообщения ─────────
+  // Список в DB.roles (kv 'roles'): { почта: { role, name } }. Пока список пуст — у всех полный доступ.
+  // Как только он заполнен, аккаунты, которых в нём нет, получают только просмотр.
+  function computeRole() {
+    const R = DB.roles || {}, me = R[email];
+    const role = !Object.keys(R).length ? 'editor' : me ? me.role || 'editor' : 'viewer';
+    window.sbEmail = email;
+    window.sbRole = role;
+    window.sbSocial = avail.comments && avail.msgs;
+    document.body.classList.toggle('ro', role === 'viewer');
+  }
+  window.sbCanEdit = () => window.sbRole !== 'viewer';
 
   // уникальный номер записи (у разных компьютеров не совпадёт)
   let lastId = 0;
@@ -68,6 +86,7 @@
     badge('pending');
   }
   async function pushTable(t) {
+    if (!avail[t] || (window.sbRole === 'viewer' && !SOCIAL.has(t))) return;   // просмотр: данные лагеря не отправляем
     const cur = rowsOf(t), prev = SNAP[t] || new Map(), up = [], del = [];
     cur.forEach((j, id) => { if (prev.get(id) !== j) up.push({ id, data: JSON.parse(j) }); });
     if (t !== 'kv') prev.forEach((j, id) => { if (!cur.has(id)) del.push(id); });
@@ -96,6 +115,7 @@
     const S_ = SNAP[t] || (SNAP[t] = new Map());
     if (p.eventType === 'DELETE') { if (!S_.has(id)) return; S_.delete(id); dbRemove(t, id); }
     else { const j = stab(p.new.data); if (S_.get(id) === j) return; S_.set(id, j); dbPut(t, id, p.new.data); }
+    if (t === 'kv' && id === 'roles') computeRole();
     persist(); notify();
   }
   // перерисовать экран, но не мешать, пока человек печатает в поле
@@ -146,7 +166,12 @@
   async function boot(silent) {
     badge('load');
     const raw = {};
-    try { for (const t of TABLES) raw[t] = await fetchAll(t); } catch (e) { badge('err', e.message || String(e)); return; }
+    try {
+      for (const t of TABLES) {
+        try { raw[t] = await fetchAll(t); avail[t] = true; }
+        catch (e) { if (!SOCIAL.has(t)) throw e; raw[t] = []; avail[t] = false; console.warn('sync: таблицы ' + t + ' нет в базе — комментарии/сообщения выключены'); }
+      }
+    } catch (e) { badge('err', e.message || String(e)); return; }
     const cloudEmpty = TABLES.every((t) => !raw[t].length);
     const localHas = (DB.people && DB.people.length) || Object.keys(DB.rooms || {}).length;
     const synced = lsGet(LS_SYNC) === '1', dirty = lsGet(LS_DIRTY) === '1';
@@ -159,6 +184,7 @@
       downloadLocalBackup(); applyCloud(raw, 'replace');
     } else if (synced && dirty) { applyCloud(raw, 'merge'); push = true; }
     else applyCloud(raw, 'replace');
+    computeRole();
     ready = true; lsSet(LS_SYNC, '1'); persist(); notify();
     subscribe();
     if (push) sbPush(); else badge('ok');
@@ -167,7 +193,7 @@
     if (subscribed) return;
     subscribed = true;
     const ch = sb.channel('turan-sync');
-    TABLES.forEach((t) => ch.on('postgres_changes', { event: '*', schema: 'public', table: t }, (p) => onRemote(t, p)));
+    TABLES.filter((t) => avail[t]).forEach((t) => ch.on('postgres_changes', { event: '*', schema: 'public', table: t }, (p) => onRemote(t, p)));
     ch.subscribe((status) => {
       if (status === 'SUBSCRIBED') { if (wasSubscribed) boot(true); wasSubscribed = true; }   // после обрыва связи — догружаем пропущенное
       else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') badge('err', status);
@@ -192,6 +218,8 @@
     const email = document.getElementById('sb-e').value.trim(), password = document.getElementById('sb-p').value;
     const { error } = await sb.auth.signInWithPassword({ email, password });
     if (error) return showLogin('Неверная почта или пароль');
+    email = String((await sb.auth.getUser()).data.user?.email || '').toLowerCase();
+    computeRole();
     const o = document.getElementById('sb-login'); if (o) o.remove();
     boot(false);
   };
@@ -205,7 +233,7 @@
     if (!window.supabase) return badge('err', 'не загрузилась библиотека Supabase');
     sb = window.supabase.createClient(SB_URL, SB_KEY);
     const { data } = await sb.auth.getSession();
-    if (data.session) boot(false); else showLogin();
+    if (data.session) { email = String(data.session.user?.email || '').toLowerCase(); computeRole(); boot(false); } else showLogin();
     sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT' && ready) location.reload(); });
   }
   // для тестов

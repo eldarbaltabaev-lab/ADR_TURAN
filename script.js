@@ -9,6 +9,7 @@ try {
   Object.assign(DB, JSON.parse(localStorage.getItem('turan3') || '{}'));
 } catch (e) {}
 const save = () => {
+  if (window.sbRole === 'viewer') return roRevert(); // режим просмотра
   try {
     localStorage.setItem('turan3', JSON.stringify(DB));
   } catch (e) {
@@ -26,6 +27,9 @@ const S = {
   open: null,
   mt: 'res',
   dashDept: '',
+  dashComp: '',
+  dashBlk: '',
+  dashEmpty: false,
 };
 const iso = (d) =>
     new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10),
@@ -289,21 +293,30 @@ const PAGES = {
   book: ['Брони', 'Будущие заезды по дате'],
   search: ['Поиск мест и овертайм', 'Свободные места на дату и продление проживания'],
   depts: ['Департаменты', 'Справочник департаментов'],
+  comments: ['Комментарии', 'Замечания по комнатам от всех пользователей'],
   data: ['Данные', 'Импорт, экспорт, резервные копии и история'],
 };
 function go(p) {
   if (!PAGES[p]) p = 'dashboard';
+  DUP = null;
   S.page = p;
   if (!S.blk) S.blk = BL()[0] || '';
   const searching = p == 'board' && S.q.trim();
   $('#ptitle').textContent = searching ? 'Результаты поиска' : p == 'board' && S.blk ? 'Блок ' + S.blk : PAGES[p][0];
   $('#psub').textContent = searching ? 'По запросу «' + S.q.trim() + '»' : PAGES[p][1];
   $('#tabs').classList.toggle('on', p == 'board' && !searching);
-  $('#tabs').innerHTML = BL()
-    .map((b) => `<button class="${b == S.blk ? 'on' : ''}" onclick="S.blk='${b}';S.q='';$('#q').value='';go('board')">${b}</button>`)
-    .join('');
+  if (p == 'board' && !searching) {
+    const cnt = {};
+    DB.people.forEach((x) => { const b = DB.rooms[x.key]?.b; if (b) cnt[b] = (cnt[b] || 0) + 1; });
+    const tot = {};
+    Object.values(DB.rooms).forEach((r) => (tot[r.b] = (tot[r.b] || 0) + 2));
+    $('#tabs').innerHTML = BL()
+      .map((b) => `<button class="${b == S.blk ? 'on' : ''}" onclick="S.blk='${b}';S.q='';$('#q').value='';go('board')"><b>${b}</b><small>${Math.max(0, tot[b] - (cnt[b] || 0))} своб.</small></button>`)
+      .join('');
+  } else $('#tabs').innerHTML = '';
   document.querySelectorAll('#side nav button').forEach((b) => b.classList.toggle('on', b.dataset.p == p));
   if (location.hash.slice(1) !== p) history.replaceState(null, '', '#' + p);
+  msgBadge();
   const n = DB.people.length,
     t = Object.keys(DB.rooms).length * 2,
     l = DB.people.filter((p) => p.out && diff(p.out) <= 2).length;
@@ -317,6 +330,7 @@ function go(p) {
     book: pBook,
     employees: pEmployees,
     rating: pRating,
+    comments: pComments,
     depts: pDepts,
     data: pData,
   })[p]();
@@ -344,80 +358,128 @@ function deptRooms(q) {
   return Object.values(DB.rooms).filter((r) => (r.dept ? m(r.dept) : (I[r.key] || []).some((p) => m(p.dept))));
 }
 const roomSort = (a, b) => a.b.localeCompare(b.b, 0, { numeric: true }) || a.n - b.n;
+// Один и тот же человек числится в нескольких комнатах: совпадает таб. № или имя (если таб. № у кого-то не указан)
+let DUP = null; // сбрасывается при каждой перерисовке (go)
+function dupIdx() {
+  if (DUP) return DUP;
+  const nk = (p) => nm(p).toLowerCase().replace(/\s+/g, ' ');
+  const byE = {}, byN = {};
+  DB.people.forEach((p) => {
+    const e = normEmp(p.emp), n = nk(p);
+    if (e) (byE[e] ??= []).push(p);
+    if (n) (byN[n] ??= []).push(p);
+  });
+  DUP = new Map();
+  DB.people.forEach((p) => {
+    const e = normEmp(p.emp), same = new Set(e ? byE[e] : []);
+    (byN[nk(p)] || []).forEach((o) => { const oe = normEmp(o.emp); if (!e || !oe || oe === e) same.add(o); });
+    const keys = [...new Set([...same].filter((o) => o.key !== p.key).map((o) => o.key))];
+    if (keys.length) DUP.set(p.id, keys);
+  });
+  return DUP;
+}
+const dupIcon = (p) => {
+  const k = dupIdx().get(p.id);
+  return k ? `<span class="dup" title="Этот человек также числится в комнате ${k.map(kd).join(', ')} — нажмите, чтобы открыть" onclick="event.stopPropagation();openRoom('${k[0]}')">${ico('copy', 'sm')}${k.length > 1 ? k.length : ''}</span>` : '';
+};
 function roomCard(r, res, as, withBlock) {
   const n = res.length;
   const beds = Array.from({ length: Math.max(2, n) }, (_, i) => res[i])
     .map((p) => {
       if (!p) return '<div class="bed fr"><span>Свободно</span></div>';
       const rt = rOf(p);
-      return `<div class="bed"><span>${shB(p.shift)}${esc(nm(p))}${rt && rt.s <= 2 ? ` <span class="c r" title="Низкий рейтинг">${rt.s}★</span>` : ''}</span>${chip(p)}</div>`;
+      return `<div class="bed"><span>${shB(p.shift)}${esc(nm(p))}${dupIcon(p)}${rt && rt.s <= 2 ? ` <span class="c r" title="Низкий рейтинг">${rt.s}★</span>` : ''}</span>${chip(p)}</div>`;
     })
     .join('');
-  const icons = (as ? ico('link', 'sm') : '') + (bk().some((b) => b.key == r.key) ? ico('cal', 'sm') : '');
+  const nc = typeof cmOpen === 'function' ? cmOpen(r.key) : 0;
+  const icons = (as ? ico('link', 'sm') : '') + (bk().some((b) => b.key == r.key) ? ico('cal', 'sm') : '') +
+    (nc ? `<span class="cmb" title="Комментарии: ${nc}">${ico('msg', 'sm')}${nc}</span>` : '');
   return `<div class="rc ${n == 0 ? '' : n == 1 ? 'h' : 'f'}" onclick="openRoom('${r.key}')">
     <div class="t"><span>${withBlock ? r.b + '-' : ''}${r.n}${icons}</span><small title="${esc(r.dept)}">${esc(r.dept)}</small></div>${beds}</div>`;
 }
 
+// ───────── ДАШБОРД ─────────
+// Фильтры: департамент, компания (нажатие на строку сводки), блок, «только пустые».
+// Ровно эти комнаты уходят в экспорт.
+const compOfP = (p) => String(p.comp || '').trim() || 'Без компании';
+function dashScope() {
+  const q = S.dashDept.trim(), I = idx(DB.people);
+  let rooms = q ? deptRooms(q) : Object.values(DB.rooms);
+  if (S.dashBlk) rooms = rooms.filter((r) => r.b === S.dashBlk);
+  if (S.dashComp) rooms = rooms.filter((r) => (I[r.key] || []).some((p) => compOfP(p) === S.dashComp));
+  if (S.dashEmpty) rooms = rooms.filter((r) => !(I[r.key] || []).length);
+  return rooms.sort(roomSort);
+}
+function dashSet(k, v) { S[k] = v; pDashboard(); }
 function pDashboard() {
+  if (!Object.keys(DB.rooms).length) return ($('#main').innerHTML = empty);
   const deptsList = depts();
   const q = S.dashDept.trim(), m = deptMatcher(q);
   const blocks = BL();
+  if (S.dashBlk && !blocks.includes(S.dashBlk)) S.dashBlk = '';
   const I = idx(DB.people);
-  const rooms = q ? deptRooms(q) : Object.values(DB.rooms);
-  const people = q ? DB.people.filter((p) => m(p.dept)) : DB.people;
+  const rooms = dashScope();
+  const filtered = !!(q || S.dashBlk || S.dashComp || S.dashEmpty);
+  // сводка: люди по департаменту и блоку (компанию не фильтруем — чтобы можно было выбрать другую строку)
+  const people = DB.people.filter((p) => (!q || m(p.dept)) && (!S.dashBlk || DB.rooms[p.key]?.b === S.dashBlk));
+  const scopePeople = rooms.flatMap((r) => (I[r.key] || []).filter((p) => !S.dashComp || compOfP(p) === S.dashComp));
 
-  if (!Object.keys(DB.rooms).length) return ($('#main').innerHTML = empty);
-
-  // KPI по выбранной области
   const places = rooms.length * 2,
     occ = rooms.reduce((s, r) => s + Math.min(2, (I[r.key] || []).length), 0),
     freeRooms = rooms.filter((r) => !(I[r.key] || []).length).length,
-    soon = people.filter((p) => p.out && diff(p.out) <= 2).length,
+    soon = scopePeople.filter((p) => p.out && diff(p.out) <= 2).length,
     load = places ? Math.round((occ / places) * 100) : 0;
 
   const matrix = {};
   people.forEach((p) => {
-    const comp = p.comp || 'Без компании';
+    const comp = compOfP(p);
     if (!matrix[comp]) matrix[comp] = { total: 0 };
     const b = DB.rooms[p.key]?.b || '?';
     matrix[comp][b] = (matrix[comp][b] || 0) + 1;
     matrix[comp].total++;
   });
+  if (S.dashComp && !matrix[S.dashComp]) matrix[S.dashComp] = { total: 0 };
 
+  const what = [q && `департамент «${esc(q)}»`, S.dashComp && `компания «${esc(S.dashComp)}»`, S.dashBlk && `блок ${S.dashBlk}`, S.dashEmpty && 'только пустые'].filter(Boolean).join(' · ');
   let h = `<div class="card"><div class="row end" style="margin:0">
-     ${fld('Департамент', `<input type="text" id="dash-dept" list="dl-dash" placeholder="Все департаменты — начните вводить название" oninput="S.dashFocus=1;S.dashDept=this.value;clearTimeout(window.dt);window.dt=setTimeout(pDashboard,300)" value="${esc(S.dashDept)}">`)}
+     ${fld('Департамент', `<input type="text" id="dash-dept" list="dl-dash" placeholder="Все департаменты" oninput="S.dashFocus=1;S.dashDept=this.value;clearTimeout(window.dt);window.dt=setTimeout(pDashboard,300)" value="${esc(S.dashDept)}">`)}
      <datalist id="dl-dash">${deptsList.map((d) => `<option value="${esc(d)}">`).join('')}</datalist>
-     ${q ? `<button class="b" onclick="S.dashDept='';pDashboard()">${ico('x', 'sm')}Сбросить</button>` : ''}
-     <button class="b p" onclick="exportDashboard()" ${q && !rooms.length ? 'disabled' : ''}>${ico('down', 'sm')}Экспорт в Excel (ADR)</button>
+     ${fld('Компания', `<select onchange="dashSet('dashComp',this.value)">${opts(Object.keys(matrix).sort((a, b) => a.localeCompare(b, 'ru')), S.dashComp, 'Все компании')}</select>`)}
+     ${fld('Блок', `<select onchange="dashSet('dashBlk',this.value)">${opts(blocks, S.dashBlk, 'Все блоки')}</select>`, 'sm')}
+     <label class="chk" title="Выгрузить только комнаты, где никто не живёт"><input type="checkbox" ${S.dashEmpty ? 'checked' : ''} onchange="dashSet('dashEmpty',this.checked)"> Только пустые комнаты</label>
    </div>
-   <div class="mu" style="margin-top:10px">${q
-     ? `В файл попадут только комнаты департамента «${esc(q)}»: <b>${rooms.length}</b> ${rooms.length ? '' : '— ничего не найдено'}`
-     : `В файл попадут все комнаты лагеря: <b>${rooms.length}</b>. Выберите департамент, чтобы выгрузить только его комнаты.`}</div></div>`;
+   <div class="row" style="margin:14px 0 0">
+     <span class="mu">${filtered ? `Выбрано: ${what}. В файл попадут <b>${rooms.length}</b> комн.` : `В файл попадут все комнаты лагеря: <b>${rooms.length}</b>.`}</span>
+     <span class="sp" style="flex:1"></span>
+     ${filtered ? `<button class="b ro-ok" onclick="S.dashDept='';S.dashComp='';S.dashBlk='';S.dashEmpty=false;pDashboard()">${ico('x', 'sm')}Сбросить фильтры</button>` : ''}
+     <button class="b p ro-ok" onclick="exportDashboard()" ${!rooms.length ? 'disabled' : ''}>${ico('down', 'sm')}Экспорт в Excel (ADR)</button>
+   </div></div>`;
 
   h += `<div class="kpis">
     <div class="kpi a"><div class="l">Загрузка</div><div class="v">${load}%</div><div class="meter ${load >= 95 ? 'f' : load >= 80 ? 'h' : ''}"><i style="width:${load}%"></i></div></div>
     <div class="kpi"><div class="l">Занято мест</div><div class="v">${occ}</div><div class="s">из ${places}</div></div>
     <div class="kpi g"><div class="l">Свободно мест</div><div class="v">${Math.max(0, places - occ)}</div><div class="s">пустых комнат: ${freeRooms}</div></div>
-    <div class="kpi"><div class="l">Комнат</div><div class="v">${rooms.length}</div><div class="s">${q ? 'в департаменте' : 'в ' + blocks.length + ' блоках'}</div></div>
+    <div class="kpi"><div class="l">Комнат</div><div class="v">${rooms.length}</div><div class="s">${filtered ? 'по фильтру' : 'в ' + blocks.length + ' блоках'}</div></div>
     <div class="kpi ${soon ? 'r' : ''}"><div class="l">Выезд в ближайшие 2 дня</div><div class="v">${soon}</div><div class="s"><a href="#" onclick="go('out');return false" style="color:inherit">все выезды →</a></div></div>
   </div>`;
 
   const comps = Object.keys(matrix).sort((a, b) => a.localeCompare(b, 'ru'));
+  const shownB = S.dashBlk ? [S.dashBlk] : blocks;
   const colTot = {};
-  comps.forEach((c) => blocks.forEach((b) => (colTot[b] = (colTot[b] || 0) + (matrix[c][b] || 0))));
-  h += `<h3>Проживающие по компаниям и блокам <span class="cnt">${people.length}</span></h3>` +
-    `<div class="tw"><table class="matrix-table"><thead><tr><th class="sticky-col">Компания</th>${blocks.map((b) => `<th>${b}</th>`).join('')}<th class="tot">Всего</th></tr></thead><tbody>` +
+  comps.forEach((c) => shownB.forEach((b) => (colTot[b] = (colTot[b] || 0) + (matrix[c][b] || 0))));
+  h += `<h3>Проживающие по компаниям и блокам <span class="cnt">${people.length}</span><span class="mu" style="text-transform:none;letter-spacing:0;font-weight:400">· нажмите на компанию или блок, чтобы показать их комнаты</span></h3>` +
+    `<div class="tw"><table class="matrix-table"><thead><tr><th class="sticky-col">Компания</th>${shownB.map((b) => `<th class="clk${S.dashBlk === b ? ' sel' : ''}" onclick="dashSet('dashBlk',S.dashBlk==='${b}'?'':'${b}')" title="Показать блок ${b}">${b}</th>`).join('')}<th class="tot">Всего</th></tr></thead><tbody>` +
     (comps.length
-      ? comps.map((c) => `<tr><td class="sticky-col">${esc(c)}</td>${blocks.map((b) => { const v = matrix[c][b] || 0; return `<td class="${v ? '' : 'cell-zero'}">${v || '—'}</td>`; }).join('')}<td class="tot">${matrix[c].total}</td></tr>`).join('') +
-        `<tr><td class="sticky-col"><b>Итого</b></td>${blocks.map((b) => `<td><b>${colTot[b] || '—'}</b></td>`).join('')}<td class="tot">${people.length}</td></tr>`
-      : noRows(blocks.length + 2, 'Нет данных')) +
+      ? comps.map((c) => `<tr class="k${S.dashComp === c ? ' sel' : ''}" onclick="dashSet('dashComp',S.dashComp===decodeURIComponent('${qa(c)}')?'':decodeURIComponent('${qa(c)}'))" title="Показать комнаты компании"><td class="sticky-col">${esc(c)}</td>${shownB.map((b) => { const v = matrix[c][b] || 0; return `<td class="${v ? '' : 'cell-zero'}">${v || '—'}</td>`; }).join('')}<td class="tot">${matrix[c].total}</td></tr>`).join('') +
+        `<tr><td class="sticky-col"><b>Итого</b></td>${shownB.map((b) => `<td><b>${colTot[b] || '—'}</b></td>`).join('')}<td class="tot">${people.length}</td></tr>`
+      : noRows(shownB.length + 2, 'Нет данных')) +
     '</tbody></table></div>';
 
-  if (q) {
+  if (filtered) {
     const A = idx(DB.assign);
-    h += `<h3>Комнаты департамента <span class="cnt">${rooms.length}</span></h3>`;
+    h += `<h3>Комнаты по фильтру <span class="cnt">${rooms.length}</span></h3>`;
     h += rooms.length
-      ? `<div class="rgrid">${rooms.sort(roomSort).map((r) => roomCard(r, I[r.key] || [], (A[r.key] || []).length, true)).join('')}</div>`
+      ? `<div class="rgrid">${rooms.map((r) => roomCard(r, I[r.key] || [], (A[r.key] || []).length, true)).join('')}</div>`
       : '<div class="card empty">Ничего не найдено</div>';
   } else {
     h += `<h3>Блоки</h3><div class="tiles">`;
@@ -689,35 +751,37 @@ async function adrWrite(sheets) {
   return wb.xlsx.writeBuffer();
 }
 
-// scope — департамент; пусто → весь лагерь
-async function exportADR(scope) {
+// rooms — какие комнаты выгружать (по умолчанию весь лагерь), tag — подпись в имени файла
+async function exportADR(rooms, tag) {
   if (typeof ExcelJS === 'undefined') return alert('Библиотека ExcelJS не загрузилась (нужен интернет). Обновите страницу и попробуйте снова.');
   if (!Object.keys(DB.rooms).length) return toast('Нет данных для экспорта');
-  scope = String(scope || '').trim();
   let src = DB;
-  if (scope) {
-    const rs = deptRooms(scope);
-    if (!rs.length) return toast('У департамента «' + scope + '» нет комнат');
-    const keys = new Set(rs.map((r) => r.key)), rooms = {};
-    rs.forEach((r) => (rooms[r.key] = r));
-    src = { rooms, people: DB.people.filter((p) => keys.has(p.key)), assign: DB.assign.filter((a) => keys.has(a.key)) };
+  if (rooms) {
+    if (!rooms.length) return toast('Нет комнат для экспорта');
+    const keys = new Set(rooms.map((r) => r.key)), rm = {};
+    rooms.forEach((r) => (rm[r.key] = r));
+    src = { rooms: rm, people: DB.people.filter((p) => keys.has(p.key)), assign: DB.assign.filter((a) => keys.has(a.key)) };
   }
   try {
     toast('Готовлю Excel…');
     const buf = await adrWrite(adrPlan(src));
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
-    const tag = scope ? '_' + scope.replace(/[\\/:*?"<>|]+/g, ' ').trim().replace(/\s+/g, '_') : '';
-    a.download = today().split('-').reverse().join('_') + '_ADR_TURAN' + tag + '.xlsx';
+    const t = tag ? '_' + tag.replace(/[\\/:*?"<>|«»]+/g, ' ').trim().replace(/\s+/g, '_') : '';
+    a.download = today().split('-').reverse().join('_') + '_ADR_TURAN' + t + '.xlsx';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 3000);
-    toast(scope ? `Экспорт готов: ${Object.keys(src.rooms).length} комнат департамента` : 'Экспорт готов');
+    toast(rooms ? `Экспорт готов: ${Object.keys(src.rooms).length} комн.` : 'Экспорт готов');
   } catch (err) {
     console.error(err);
     alert('Ошибка экспорта: ' + err.message);
   }
 }
-function exportDashboard() { return exportADR(S.dashDept); }
+function exportDashboard() {
+  const f = !!(S.dashDept.trim() || S.dashBlk || S.dashComp || S.dashEmpty);
+  if (!f) return exportADR();
+  return exportADR(dashScope(), [S.dashDept.trim(), S.dashComp, S.dashBlk, S.dashEmpty ? 'empty' : ''].filter(Boolean).join(' '));
+}
 function report() { return exportADR(); }
 
 // ───────── БЛОКИ ─────────
@@ -747,7 +811,7 @@ function board() {
 
   let h = `<div class="bar">
     <input list="dl-board" value="${esc(S.dept || '')}" placeholder="Фильтр по департаменту" onchange="S.dept=this.value.trim();board()" style="width:280px"><datalist id="dl-board">${depts().map((d) => `<option value="${esc(d)}">`).join('')}</datalist>
-    ${S.dept ? `<button class="b" onclick="S.dept='';board()">${ico('x', 'sm')}Сбросить</button>` : ''}
+    ${S.dept ? `<button class="b ro-ok" onclick="S.dept='';board()">${ico('x', 'sm')}Сбросить</button>` : ''}
     <label class="mu" style="display:inline-flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" ${S.free ? 'checked' : ''} onchange="S.free=this.checked;board()"> Только со свободными местами</label>
     <span class="sp"></span>
     <span class="mu"><span class="c g">свободна</span> <span class="c y">1 место</span> <span class="c r">занята</span> · занято ${occ} из ${rs.length * 2}</span>
@@ -779,7 +843,7 @@ function peopleTable(L, limit = 500) {
     ['ФИО', 'Таб. №', 'Компания', 'Департамент', 'Комната', 'Вахта', 'Рейтинг', 'До выезда'],
     L.slice(0, limit).map((p) => {
       const r = rOf(p);
-      return `<tr class="k" onclick="openRoom('${p.key}')"><td><b>${esc(nm(p))}</b></td><td>${esc(p.emp) || '<span class="mu">—</span>'}</td><td>${esc(p.comp)}</td><td>${esc(p.dept)}</td><td>${kd(p.key)}</td><td>${shB(p.shift)}</td><td>${stars(r?.s, rk(p))}</td><td>${chip(p)}</td></tr>`;
+      return `<tr class="k" onclick="openRoom('${p.key}')"><td><b>${esc(nm(p))}</b>${dupIcon(p)}</td><td>${esc(p.emp) || '<span class="mu">—</span>'}</td><td>${esc(p.comp)}</td><td>${esc(p.dept)}</td><td>${kd(p.key)}</td><td>${shB(p.shift)}</td><td>${stars(r?.s, rk(p))}</td><td>${chip(p)}</td></tr>`;
     }).join('') || noRows(8),
     L.length > limit ? `Показаны первые ${limit} из ${L.length} — уточните фильтр` : ''
   );
@@ -792,6 +856,7 @@ const MTABS = [
   ['in', 'Заселить'],
   ['book', 'Брони'],
   ['assign', 'Закрепления'],
+  ['cm', 'Комментарии'],
 ];
 function setMT(t) {
   S.mt = t;
@@ -805,7 +870,7 @@ function roomTabRes(r, key, res) {
     .map((p) => {
       const rt = rOf(p);
       return `<div class="res">
-      <div class="hd"><b>${esc(nm(p))}</b>${p.shift ? `<span class="c a">Вахта ${p.shift}</span>` : ''}${chip(p)}
+      <div class="hd"><b>${esc(nm(p))}</b>${dupIcon(p)}${p.shift ? `<span class="c a">Вахта ${p.shift}</span>` : ''}${chip(p)}
         <button class="b g s ic" style="margin-left:auto" onclick="editPerson(${p.id})" title="Редактировать">${ico('edit', 'sm')}</button></div>
       <div class="meta"><span>Таб. № <b>${esc(p.emp) || '—'}</b></span><span>Компания <b>${esc(p.comp) || '—'}</b></span><span>Департамент <b>${esc(p.dept) || '—'}</b></span><span>Заезд <b>${fd(p.in)}</b></span></div>
       <div class="row" style="margin:0 0 12px">${stars(rt?.s, rk(p))}${rt?.s ? `<span class="rt-n">${rt.s}/5</span>` : '<span class="mu">нет оценки</span>'}
@@ -880,13 +945,15 @@ function openRoom(key, tab) {
   // новая комната → всегда начинаем с вкладки «Жильцы»; обновление той же комнаты → остаёмся на своей вкладке
   if (tab) S.mt = tab;
   else if (S.open !== key || !S.mt) S.mt = 'res';
+  if (!canEdit() && (S.mt == 'in' || S.mt == 'book')) S.mt = 'res'; // просмотр: заселение и брони скрыты
   S.open = key;
   const res = DB.people.filter((p) => p.key == key),
     as = DB.assign.filter((a) => a.key == key),
     nb = bk().filter((b) => b.key == key).length;
-  const cnt = { res: `${res.length}/2`, in: '', book: nb || '', assign: as.length || '' };
+  const cnt = { res: `${res.length}/2`, in: '', book: nb || '', assign: as.length || '', cm: cmOpen(key) || '' };
   const body =
-    S.mt == 'in' ? roomTabIn(r, key, res)
+    S.mt == 'cm' ? roomTabCm(r, key)
+    : S.mt == 'in' ? roomTabIn(r, key, res)
     : S.mt == 'book' ? roomTabBook(r, key, res)
     : S.mt == 'assign' ? roomTabAssign(r, key, res, as)
     : roomTabRes(r, key, res);
@@ -896,7 +963,7 @@ function openRoom(key, tab) {
   <div class="row end" style="margin:0">${fld('Департамент комнаты', `<input id="rd" list="dl" value="${esc(r.dept)}" placeholder="Не закреплена">`)}
     <button class="b" onclick="setDept('${key}')">Сохранить</button></div>
   <datalist id="dl">${depts().map((d) => `<option value="${esc(d)}">`).join('')}</datalist>
-  <div class="mtabs">${MTABS.map(([t, n]) => `<button class="${S.mt == t ? 'on' : ''}" onclick="setMT('${t}')">${n}${cnt[t] !== '' ? ` <small>${cnt[t]}</small>` : ''}</button>`).join('')}</div>
+  <div class="mtabs">${MTABS.filter(([t]) => canEdit() || (t != 'in' && t != 'book')).map(([t, n]) => `<button class="${S.mt == t ? 'on' : ''}" onclick="setMT('${t}')">${n}${cnt[t] !== '' ? ` <small>${cnt[t]}</small>` : ''}</button>`).join('')}</div>
   <div class="mbody">${body}</div>`;
   $('#md').innerHTML = h;
   $('#ov').classList.add('on');
@@ -1113,11 +1180,11 @@ function pDepts() {
   Object.values(DB.rooms).forEach((r) => { if (r.dept) R[r.dept] = (R[r.dept] || 0) + 1; });
   DB.people.forEach((p) => { if (p.dept) P[p.dept] = (P[p.dept] || 0) + 1; });
   $('#main').innerHTML =
-    `<div class="bar"><input id="nd" placeholder="Название нового департамента" style="width:320px" onkeydown="if(event.key==='Enter')addDept()">
+    `<div class="bar edit"><input id="nd" placeholder="Название нового департамента" style="width:320px" onkeydown="if(event.key==='Enter')addDept()">
     <button class="b p" onclick="addDept()">${ico('plus', 'sm')}Добавить</button><span class="sp"></span><span class="mu">Всего: <b>${ds.length}</b></span></div>` +
     tw(['Департамент', ['Комнат', 'num'], ['Людей', 'num'], ''],
       ds.map((d, i) => `<tr><td><b>${esc(d)}</b></td><td class="num">${R[d] || 0}</td><td class="num">${P[d] || 0}</td>
-      <td class="act"><button class="b s" onclick="S.dashDept=depts()[${i}];go('dashboard')" title="Показать на дашборде">Комнаты</button><button class="b s ic" title="Переименовать" onclick="renameDept(${i})">${ico('edit', 'sm')}</button><button class="b s d ic" title="Удалить" onclick="delDept(${i})">${ico('x', 'sm')}</button></td></tr>`).join('') || noRows(4, 'Департаментов пока нет'));
+      <td class="act"><button class="b s ro-ok" onclick="S.dashDept=depts()[${i}];go('dashboard')" title="Показать на дашборде">Комнаты</button><button class="b s ic" title="Переименовать" onclick="renameDept(${i})">${ico('edit', 'sm')}</button><button class="b s d ic" title="Удалить" onclick="delDept(${i})">${ico('x', 'sm')}</button></td></tr>`).join('') || noRows(4, 'Департаментов пока нет'));
 }
 function addDept() {
   const v = $('#nd').value.trim();
@@ -1248,7 +1315,7 @@ function pBook() {
 // ───────── ЗАКРЕПЛЕНИЯ ─────────
 function pAssign() {
   S.aq = S.aq || ''; S.ae = S.ae || '';
-  $('#main').innerHTML = `<div class="cards2">
+  $('#main').innerHTML = `<div class="cards2 edit">
   <div class="card"><h4>${ico('link', 'sm')}Закрепить за человеком</h4><div class="mu">Введите табельный номер и нажмите Enter — имя подставится само.</div>
     <div class="grid3">
       ${fld('Таб. №', `<input id="pe" placeholder="Enter — найти" onkeydown="if(event.key==='Enter')fillAsg('p')">`)}
@@ -1358,18 +1425,19 @@ function pOut() {
 // ───────── ДАННЫЕ ─────────
 function pData() {
   $('#main').innerHTML = `<div class="cards2">
-  <div class="card"><h4>${ico('file', 'sm')}Импорт из Excel (ADR)</h4>
+  ${usersCard()}
+  <div class="card edit"><h4>${ico('file', 'sm')}Импорт из Excel (ADR)</h4>
     <div class="mu">Читает листы A1…C4: комнаты, проживающих, «Вахта А / Вахта В», департаменты. Перед заменой скачивается резервная копия.</div>
     ${fileBtn('Выбрать файл .xlsx', '.xlsx', 'importXlsx(this.files[0])', true)}</div>
-  <div class="card"><h4>${ico('file', 'sm')}Импорт JSON (WFM)</h4>
+  <div class="card edit"><h4>${ico('file', 'sm')}Импорт JSON (WFM)</h4>
     <div class="mu">Обновляет даты выезда и компании. JSON берётся из DevTools: Network → Copy response.</div>
     ${fileBtn('Выбрать файл .json', '.json', 'importWfmJson(this.files[0])')}</div>
   <div class="card"><h4>${ico('down', 'sm')}Отчёт в Excel (формат ADR)</h4>
     <div class="mu">Весь лагерь. Чтобы выгрузить один департамент — выберите его на дашборде.</div>
-    <button class="b p" onclick="report()">${ico('down', 'sm')}Скачать отчёт</button></div>
+    <button class="b p ro-ok" onclick="report()">${ico('down', 'sm')}Скачать отчёт</button></div>
   <div class="card"><h4>${ico('db', 'sm')}Резервная копия</h4>
     <div class="mu">Полная копия базы в JSON. Восстановление заменит текущие данные.</div>
-    <div class="row" style="margin-bottom:0"><button class="b" onclick="backup()">${ico('down', 'sm')}Скачать копию</button>
+    <div class="row" style="margin-bottom:0"><button class="b ro-ok" onclick="backup()">${ico('down', 'sm')}Скачать копию</button>
     ${fileBtn('Восстановить из файла', '.json', 'restore(this.files[0])')}</div></div>
   </div>
   <h3>История изменений</h3>
@@ -1404,7 +1472,7 @@ function restore(f) {
 // ───────── ПОИСК МЕСТ / ОВЕРТАЙМ ─────────
 function pSearch() {
   S.qOt = S.qOt || '';
-  $('#main').innerHTML = `<div class="card warn"><h4>${ico('clock', 'sm')}Овертайм — продлить проживание</h4>
+  $('#main').innerHTML = `<div class="card warn edit"><h4>${ico('clock', 'sm')}Овертайм — продлить проживание</h4>
     <div class="mu">Найдите сотрудника по ФИО или табельному номеру.</div>
     <div class="srch" style="margin:0;max-width:420px">${ico('search', 'sm')}<input type="text" placeholder="ФИО или таб. №" value="${esc(S.qOt)}" oninput="S.qOt=this.value;runSearch()"></div>
     <div id="ot-person-result"></div></div>
@@ -1612,6 +1680,144 @@ function importWfmJson(file) {
   };
   
   reader.readAsText(file, 'UTF-8'); 
+}
+
+
+// ───────── ДОСТУП, КОММЕНТАРИИ, СООБЩЕНИЯ ─────────
+// Роль приходит из sync.js (window.sbRole): «viewer» — только просмотр, но комментарии и сообщения доступны.
+const canEdit = () => window.sbRole !== 'viewer';
+const me = () => window.sbEmail || 'local';
+const userName = (e) => (DB.roles || {})[e]?.name || (e === 'local' ? 'Этот компьютер' : e);
+const fdt = (s) => { const d = new Date(s); return isNaN(d) ? '' : d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); };
+// в режиме просмотра данные лагеря не сохраняются: возвращаем как было
+function roRevert() {
+  let old = {};
+  try { old = JSON.parse(localStorage.getItem('turan3') || '{}'); } catch (e) {}
+  const keep = { comments: DB.comments, msgs: DB.msgs };
+  const changed = ['rooms', 'people', 'assign', 'book', 'enc', 'depts', 'companies', 'rating', 'roles'].some((k) => JSON.stringify(DB[k] ?? null) !== JSON.stringify(old[k] ?? null));
+  Object.assign(DB, old, keep);
+  if (changed) { toast('Режим просмотра: изменять данные нельзя'); setTimeout(() => go(S.page)); }
+}
+// сохранить комментарии и сообщения (разрешено всем)
+function saveSoc() {
+  try { localStorage.setItem('turan3', JSON.stringify(DB)); } catch (e) {}
+  if (window.sbPush) sbPush();
+  if (window.sbEmail && window.sbSocial === false) toast('Внимание: в базе нет таблиц комментариев/сообщений — сохранено только на этом компьютере');
+}
+
+// ── комментарии к комнатам ──
+const cms = () => DB.comments || (DB.comments = []);
+const cmOpen = (key) => cms().filter((c) => c.key === key && !c.done).length;
+function cmItem(c, withRoom) {
+  return `<div class="it${c.done ? ' dn' : ''}"><div style="flex:1;min-width:0">
+    <div class="row" style="margin:0 0 4px;gap:8px">${withRoom ? `<a href="#" onclick="openRoom('${c.key}','cm');return false"><b>${kd(c.key)}</b></a>` : ''}<b>${esc(userName(c.by))}</b><span class="mu">${fdt(c.at)}</span>${c.done ? '<span class="c g">решено</span>' : '<span class="c y">открыт</span>'}</div>
+    <div class="cm-t">${esc(c.text)}</div></div>
+    ${canEdit() ? `<button class="b s" onclick="cmDone(${c.id})">${c.done ? 'Открыть снова' : ico('check', 'sm') + 'Решено'}</button>` : ''}
+    ${c.by === me() || canEdit() ? `<button class="b s g ic ro-ok" title="Удалить" onclick="cmDel(${c.id})">${ico('x', 'sm')}</button>` : ''}</div>`;
+}
+function roomTabCm(r, key) {
+  const L = cms().filter((c) => c.key === key).sort((a, b) => b.at.localeCompare(a.at));
+  return (L.length ? `<div class="lst">${L.map((c) => cmItem(c)).join('')}</div>` : '<div class="mu" style="margin-bottom:14px">Комментариев нет</div>') +
+    `<div class="sec-t" style="margin:18px 0 10px">Новый комментарий</div>
+    <textarea id="cm-t" rows="3" style="width:100%" placeholder="Например: не работает кондиционер, нужна уборка…"></textarea>
+    <div class="mf" style="margin-top:12px"><button class="b p ro-ok" onclick="cmAdd('${key}')">${ico('send', 'sm')}Добавить комментарий</button></div>`;
+}
+function cmAdd(key) {
+  const text = $('#cm-t').value.trim();
+  if (!text) return toast('Напишите комментарий');
+  cms().push({ id: newId(), key, text, by: me(), at: new Date().toISOString(), done: false });
+  saveSoc(); go(S.page); openRoom(key, 'cm'); toast('Комментарий добавлен');
+}
+function cmDone(id) {
+  const c = cms().find((x) => x.id == id);
+  if (!c) return;
+  c.done = !c.done; c.doneBy = me();
+  saveSoc(); go(S.page); if (S.open) openRoom(S.open);
+}
+function cmDel(id) {
+  if (!confirm('Удалить комментарий?')) return;
+  DB.comments = cms().filter((x) => x.id != id);
+  saveSoc(); go(S.page); if (S.open) openRoom(S.open);
+}
+function pComments() {
+  S.cmf = S.cmf || 'open';
+  const L = cms().filter((c) => S.cmf === 'all' || (S.cmf === 'open') === !c.done).sort((a, b) => b.at.localeCompare(a.at));
+  $('#main').innerHTML = `<div class="bar">${[['open', 'Открытые'], ['done', 'Решённые'], ['all', 'Все']].map(([v, t]) => `<button class="pill ${S.cmf === v ? 'on' : ''}" onclick="S.cmf='${v}';pComments()">${t} <span class="mu">${v === 'all' ? cms().length : cms().filter((c) => (v === 'open') === !c.done).length}</span></button>`).join('')}</div>
+    <div class="hint">Комментарий к комнате можно оставить в её карточке — вкладка «Комментарии». На карточке комнаты появится значок с числом открытых.</div>
+    ${L.length ? `<div class="lst" style="background:var(--sf)">${L.map((c) => cmItem(c, true)).join('')}</div>` : '<div class="card empty">Комментариев нет</div>'}`;
+}
+
+// ── сообщения между аккаунтами ──
+const msgs = () => DB.msgs || (DB.msgs = []);
+const myMsgs = () => msgs().filter((m) => m.to === 'all' || m.to === me() || m.from === me());
+const unread = () => myMsgs().filter((m) => m.from !== me() && !(m.read || []).includes(me())).length;
+function msgBadge() {
+  const b = $('#msg-btn');
+  if (!b) return;
+  const n = unread();
+  b.innerHTML = ico('mail') + (n ? `<span class="n">${n}</span>` : '');
+  b.title = n ? `Новых сообщений: ${n}` : 'Сообщения';
+  if (n > (S.lastUnread ?? n)) toast('Новое сообщение');
+  S.lastUnread = n;
+}
+function openMsgs() {
+  S.open = null;
+  const users = Object.keys(DB.roles || {}).filter((e) => e !== me());
+  const L = myMsgs().sort((a, b) => b.at.localeCompare(a.at)).slice(0, 100);
+  const isNew = (m) => m.from !== me() && !(m.read || []).includes(me());
+  $('#md').innerHTML = `<div class="mh"><div><h2>Сообщения</h2><div class="mu">Вы: ${esc(userName(me()))}</div></div>
+    <button class="b g ic x" onclick="closeM()">${ico('x')}</button></div>
+    <div class="row end" style="margin:0">${fld('Кому', `<select id="ms-to" class="ro-ok"><option value="all">Всем</option>${users.map((e) => `<option value="${esc(e)}">${esc(userName(e))}</option>`).join('')}</select>`)}</div>
+    <textarea id="ms-t" rows="3" style="width:100%;margin-top:10px" placeholder="Текст сообщения"></textarea>
+    <div class="mf" style="margin-top:12px"><button class="b p ro-ok" onclick="sendMsg()">${ico('send', 'sm')}Отправить</button></div>
+    <div class="sec-t" style="margin:20px 0 10px">Переписка</div>
+    ${L.length ? `<div class="lst">${L.map((m) => `<div class="it msg${isNew(m) ? ' new' : ''}${m.from === me() ? ' mine' : ''}"><div style="flex:1;min-width:0">
+      <div class="row" style="margin:0 0 4px;gap:8px"><b>${m.from === me() ? 'Вы' : esc(userName(m.from))}</b><span class="mu">→ ${m.to === 'all' ? 'всем' : m.to === me() ? 'вам' : esc(userName(m.to))} · ${fdt(m.at)}</span>${isNew(m) ? '<span class="c a">новое</span>' : ''}</div>
+      <div class="cm-t">${esc(m.text)}</div></div></div>`).join('')}</div>` : '<div class="mu">Сообщений пока нет</div>'}`;
+  $('#ov').classList.add('on');
+  // отмечаем прочитанными
+  let ch = false;
+  myMsgs().forEach((m) => { if (isNew(m)) { (m.read ||= []).push(me()); ch = true; } });
+  if (ch) { saveSoc(); S.lastUnread = 0; msgBadge(); }
+}
+function sendMsg() {
+  const text = $('#ms-t').value.trim();
+  if (!text) return toast('Напишите сообщение');
+  msgs().push({ id: newId(), from: me(), to: $('#ms-to').value, text, at: new Date().toISOString(), read: [me()] });
+  saveSoc(); openMsgs(); toast('Отправлено');
+}
+
+// ── пользователи и роли (Данные → Пользователи) ──
+const ROLE_T = { editor: 'Полный доступ', viewer: 'Только просмотр' };
+function usersCard() {
+  const R = DB.roles || {}, L = Object.entries(R).sort((a, b) => a[0].localeCompare(b[0]));
+  return `<div class="card edit"><h4>${ico('shield', 'sm')}Пользователи и доступ</h4>
+    <div class="mu">Вы вошли как <b>${esc(me())}</b>. Пока список пуст — у всех полный доступ. Когда он заполнен, аккаунты, которых в нём нет, могут только смотреть.
+    «Только просмотр» — видит всё, оставляет комментарии к комнатам и пишет сообщения, но ничего не меняет.</div>
+    ${L.length ? `<div class="lst" style="margin-top:12px">${L.map(([e, u]) => `<div class="it"><div style="flex:1;min-width:180px"><b>${esc(u.name || e)}</b><div class="mu">${esc(e)}${e === me() ? ' · это вы' : ''}</div></div>
+      <select onchange="usrSet(decodeURIComponent('${qa(e)}'),this.value)" style="width:180px">${Object.entries(ROLE_T).map(([v, t]) => `<option value="${v}" ${u.role === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
+      <button class="b s d ic" title="Убрать" onclick="usrDel(decodeURIComponent('${qa(e)}'))">${ico('x', 'sm')}</button></div>`).join('')}</div>` : ''}
+    <div class="grid3" style="margin-top:12px">${fld('Почта аккаунта', '<input id="u-e" type="email" placeholder="admin@example.com">')}${fld('Имя', '<input id="u-n" placeholder="Например, Админ">')}${fld('Доступ', `<select id="u-r">${Object.entries(ROLE_T).map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select>`)}</div>
+    <div class="mf"><button class="b p" onclick="usrAdd()">${ico('plus', 'sm')}Добавить</button></div></div>`;
+}
+function usrAdd() {
+  const e = $('#u-e').value.trim().toLowerCase(), n = $('#u-n').value.trim(), r = $('#u-r').value;
+  if (!/^\S+@\S+\.\S+$/.test(e)) return toast('Укажите почту аккаунта');
+  const R = (DB.roles = { ...(DB.roles || {}) });
+  // первым в список всегда попадает текущий пользователь с полным доступом — чтобы не потерять права
+  if (window.sbEmail && !R[window.sbEmail] && e !== window.sbEmail) R[window.sbEmail] = { role: 'editor', name: '' };
+  R[e] = { role: r, name: n };
+  log('Доступ', `${e}: ${ROLE_T[r]}`); save(); pData(); toast('Добавлен: ' + e);
+}
+function usrSet(e, r) {
+  if (e === me() && r === 'viewer' && !confirm('Вы снимаете полный доступ с себя. Продолжить?')) return pData();
+  DB.roles = { ...(DB.roles || {}), [e]: { ...(DB.roles || {})[e], role: r } };
+  log('Доступ', `${e}: ${ROLE_T[r]}`); save(); pData();
+}
+function usrDel(e) {
+  if (!confirm('Убрать ' + e + ' из списка?')) return;
+  const R = { ...(DB.roles || {}) }; delete R[e]; DB.roles = R;
+  log('Доступ', `${e}: убран`); save(); pData();
 }
 
 // Не забудь про эти две строчки в самом конце файла!
