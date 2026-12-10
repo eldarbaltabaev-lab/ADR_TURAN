@@ -2018,7 +2018,7 @@ function pData() {
     <div class="mu">Все закреплённые сотрудники с таб. № и компанией (лист = компания). ${(DB.staff || []).length ? `Сейчас: <b>${DB.staff.length}</b>.` : 'Не загружен.'} Нужен для страницы «Сотрудники» и подстановки по таб. №.</div>
     ${fileBtn('Выбрать файл .xlsx', '.xlsx', 'importStaff(this.files[0])', true)}</div>
   <div class="card edit"><h4>${ico('file', 'sm')}Импорт JSON (WFM)</h4>
-    <div class="mu">Обновляет даты выезда и компании. JSON берётся из DevTools: Network → Copy response.</div>
+    <div class="mu">Ставит даты выезда всем найденным проживающим (по таб. № и ФИО). Подходит и общий файл на все 3 городка — берутся строки этого городка. JSON берётся из DevTools: Network → Copy response.</div>
     ${fileBtn('Выбрать файл .json', '.json', 'importWfmJson(this.files[0])')}</div>
   <div class="card"><h4>${ico('down', 'sm')}Отчёт в Excel (формат ADR)</h4>
     <div class="mu">Весь лагерь. Чтобы выгрузить один департамент — выберите его на дашборде.</div>
@@ -2221,33 +2221,38 @@ function savePerson(id) {
 // ───────── ИМПОРТ WFM (JSON): даты выезда всем проживающим ─────────
 // Каждого проживающего ищем в WFM: 1) по таб. № (свой или из справочника сотрудников);
 // 2) по ФИО — кириллица = латиница, порядок слов любой («Maira, Uteuova» = «Uteuova Maira»),
-//    небольшие опечатки и лишнее слово (отчество, второе имя) прощаются.
+//    лишнее слово (отчество, второе имя) не мешает, опечатки — см. ниже.
+// Общий файл на все городки (поле camp): сначала строки своего городка, строки других — только запасной вариант.
 // Одна строка WFM достаётся только одному человеку; при равных вариантах с разными датами — не угадываем, а показываем.
+const WFM_CAMP = { turan: 5, permanent: 2, kerege: 4 };              // код городка в WFM
 const wfmEmp = (e) => { const s = normEmp(e); return /^0*$/.test(s) ? '' : s; };   // «000000» — табельного нет
 const wfmWords = (s) => String(s || '').split(/[\s,.;:()\-\/'"«»]+/).map(uiNrm).filter((w) => w.length > 1);
 const wfmDate = (d) => { const m = /^(\d{1,2})[./](\d{1,2})[./](\d{4})/.exec(String(d || '').trim()); return m ? m[3] + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0') : /^\d{4}-\d\d-\d\d/.test(d) ? String(d).slice(0, 10) : ''; };
+// похоже на человека (а не заметку «Нужен полный ремонт.» или компанию в поле имени)
+const wfmIsPerson = (p) => !!(String(p.name || '').trim() && String(p.sur || '').trim()) && wfmWords(p.name + ' ' + p.sur).length >= 2 && !/^(too|тоо|ао|ao|llc|ип)\b|[.!?]$/i.test((p.name + ' ' + p.sur).trim());
 // слово ↔ слово: 2 — одинаковые, 1 — опечатка (1 буква у слов от 5 букв, 2 — от 8), 0 — разные
 function wfmWordEq(a, b) {
   if (a === b) return 2;
   const n = Math.min(a.length, b.length), lim = n >= 8 ? 2 : n >= 5 ? 1 : 0;
   return lim && uiLev(a, b, lim) <= lim ? 1 : 0;
 }
-// ФИО ↔ ФИО: каждое слово более короткого ФИО (минимум 2 слова) нашлось в другом. 0 — не тот человек.
+// ФИО ↔ ФИО: каждое слово более короткого ФИО (минимум 2 слова) нашлось в другом. sc 0 — не тот человек; ex — точных слов.
 function wfmNameScore(A, B) {
   const [S, L] = A.length <= B.length ? [A, B] : [B, A];
-  if (S.length < 2) return 0;
+  if (S.length < 2) return { sc: 0, ex: 0 };
   const used = new Set();
-  let sc = 0;
+  let sc = 0, ex = 0;
   for (const w of S) {
     let best = 0, bj = -1;
     L.forEach((x, j) => { if (!used.has(j)) { const e = wfmWordEq(w, x); if (e > best) { best = e; bj = j; } } });
-    if (!best) return 0;
-    used.add(bj); sc += best;
+    if (!best) return { sc: 0, ex: 0 };
+    used.add(bj); sc += best; if (best === 2) ex++;
   }
-  return sc * 10 - (L.length - S.length);                         // точные слова лучше, лишние слова — чуть хуже
+  return { sc: sc * 10 - (L.length - S.length), ex, n: S.length };   // точные слова лучше, лишние слова — чуть хуже
 }
+// how: emp — по таб. №; name — ФИО совпало; typo — опечатка в одном слове при точном другом; fuzzy — только похоже
 function wfmMatch(rows, people) {
-  const R = rows.map((r, i) => ({ i, r, e: wfmEmp(r.emp), W: wfmWords(r.fio), out: wfmDate(r.out) }));
+  const R = rows.map((r, i) => ({ i, r, e: wfmEmp(r.emp), W: wfmWords(r.fio), out: wfmDate(r.out), start: wfmDate(r.start) }));
   const byE = new Map(), byP = new Map();
   R.forEach((x) => {
     if (x.e) { if (!byE.has(x.e)) byE.set(x.e, []); byE.get(x.e).push(x); }
@@ -2263,21 +2268,21 @@ function wfmMatch(rows, people) {
   // 2. по ФИО: все пары «человек — строка», лучшие совпадения забирают строку первыми
   const pairs = [];
   people.forEach((p) => {
-    if (hit.has(p.id)) return;
+    if (hit.has(p.id) || !wfmIsPerson(p)) return;
     const W = wfmWords(p.name + ' ' + p.sur), pe = wfmEmp(p.emp) || wfmEmp(staffFor(p)?.e), seen = new Set(), C = [];   // таб. № из ADR или справочника
     new Set(W.map((w) => w.slice(0, 2))).forEach((k) => (byP.get(k) || []).forEach((x) => {
       if (seen.has(x.i) || used.has(x.i)) return;
       seen.add(x.i);
       if (pe && x.e && pe !== x.e) return;                       // у обоих есть таб. №, и он разный — другой человек
-      const sc = wfmNameScore(W, x.W);
-      if (sc > 0) C.push({ p, x, sc, exact: W.length === x.W.length && sc === 20 * W.length });
+      const m = wfmNameScore(W, x.W);
+      if (m.sc > 0) C.push({ p, x, sc: m.sc, how: m.ex === m.n ? 'name' : m.ex >= 1 && m.n - m.ex === 1 ? 'typo' : 'fuzzy' });
     }));
     C.sort((a, b) => b.sc - a.sc);
     if (C[1] && C[1].sc === C[0].sc && C[1].x.out !== C[0].x.out) { amb.push({ p, L: C.filter((c) => c.sc === C[0].sc).map((c) => c.x) }); return; }
     if (C[0]) pairs.push(C[0], ...C.slice(1, 4));
   });
   pairs.sort((a, b) => b.sc - a.sc);
-  pairs.forEach((c) => { if (hit.has(c.p.id) || used.has(c.x.i)) return; used.add(c.x.i); hit.set(c.p.id, { x: c.x, how: c.exact ? 'name' : 'fuzzy' }); });
+  pairs.forEach((c) => { if (hit.has(c.p.id) || used.has(c.x.i)) return; used.add(c.x.i); hit.set(c.p.id, { x: c.x, how: c.how }); });
   return { hit, amb: amb.filter((a) => !hit.has(a.p.id)), rows: R, used };
 }
 function importWfmJson(file) {
@@ -2289,41 +2294,51 @@ function importWfmJson(file) {
       if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
       const json = JSON.parse(text), rows = Array.isArray(json) ? json : json.data || [];
       if (!rows.length) return toast('В файле WFM нет записей');
-      const { hit, amb, rows: R, used } = wfmMatch(rows, DB.people);
-      let chg = 0, same = 0, noDate = 0;
-      const fz = [];
-      // применить строку WFM к проживающему: дата выезда; табельный и компания — только если их не было
+      // общий файл на все городки: свои строки — основные, чужие — запасные
+      const code = WFM_CAMP[CAMP.id], multi = code && rows.some((r) => r.camp != null);
+      const own = multi ? rows.filter((r) => r.camp == code) : rows, rest = multi ? rows.filter((r) => r.camp != code) : [];
+      const campOf = (c) => CAMP_LIST.find((x) => WFM_CAMP[x.id] == c)?.title || 'городок ' + c;
+      const persons = DB.people.filter(wfmIsPerson), junk = DB.people.length - persons.length;
+      const A = wfmMatch(own, persons);
+      const left = persons.filter((p) => !A.hit.has(p.id));
+      const B = rest.length ? wfmMatch(rest, left) : { hit: new Map(), amb: [] };
+      let chg = 0, same = 0, noDate = 0, inSet = 0;
+      // применить строку WFM к проживающему: дата выезда; дата заезда, табельный и компания — только если их не было
       const apply = (p, x) => {
         if (!x.out) { noDate++; return; }
         if (p.out !== x.out) { p.out = x.out; chg++; } else same++;
+        if (!p.in && x.start) { p.in = x.start; inSet++; }
         if (!p.emp && x.e) p.emp = String(x.r.emp).trim();
         if (!p.comp && x.r.comp) p.comp = x.e ? 'KAL' : String(x.r.comp).trim();
       };
-      hit.forEach(({ x, how }, id) => {
-        const p = DB.people.find((y) => y.id === id);
-        if (how === 'fuzzy') fz.push({ p, x });                        // похожие — только после подтверждения
-        else apply(p, x);
-      });
-      const nHit = hit.size - fz.length, miss = DB.people.filter((p) => !hit.has(p.id) || fz.some((f) => f.p === p));
-      const cnt = (h) => [...hit.values()].filter((v) => v.how === h).length;
-      log('Импорт WFM', `${file.name}: найдено ${nHit} из ${DB.people.length}, даты изменены ${chg}`);
+      const P = (id) => DB.people.find((y) => y.id === id);
+      const ask = [], typo = [], away = [];                            // ask — на подтверждение
+      A.hit.forEach(({ x, how }, id) => { const p = P(id); if (how === 'fuzzy') ask.push({ p, x }); else { apply(p, x); if (how === 'typo') typo.push({ p, x }); } });
+      B.hit.forEach(({ x, how }, id) => { const p = P(id); if (how === 'emp') { apply(p, x); away.push({ p, x }); } else ask.push({ p, x, away: true }); });
+      const found = new Set([...A.hit.keys(), ...B.hit.keys()].filter((id) => !ask.some((a) => a.p.id === id)));
+      const miss = persons.filter((p) => !found.has(p.id) && !ask.some((a) => a.p === p));
+      const amb = [...A.amb, ...B.amb].filter((a) => !found.has(a.p.id));
+      const cnt = (h) => [...A.hit.values()].filter((v) => v.how === h).length;
+      log('Импорт WFM', `${file.name}: найдено ${found.size} из ${persons.length}, даты изменены ${chg}`);
       save(); go(S.page);
       const who = (p) => `<b>${esc(nm(p))}</b> <span class="mu">${kd(p.key)}${p.emp ? ' · таб. № ' + esc(p.emp) : ''}${p.comp ? ' · ' + esc(p.comp) : ''}</span>`;
-      const wf = (x) => `${esc(x.r.fio)}${x.e ? ' · ' + esc(x.r.emp) : ''} · <b>${uiFdy(x.out)}</b>`;
-      const box = (t, L, st = '') => L.length ? `<div class="bkw"${st}><div class="bkw-h">${t}</div><div class="bkw-i" style="max-height:220px;overflow:auto">${L.join('<br>')}</div></div>` : '';
+      const wf = (x) => `${esc(x.r.fio)}${x.e ? ' · ' + esc(x.r.emp) : ''}${multi && x.r.camp != code ? ' · <span class="c a">' + esc(campOf(x.r.camp)) + '</span>' : ''} · <b>${uiFdy(x.out)}</b>`;
+      const box = (t, L) => L.length ? `<div class="bkw"><div class="bkw-h">${t}</div><div class="bkw-i" style="max-height:220px;overflow:auto">${L.join('<br>')}</div></div>` : '';
       const SEL = (window.WFM_SEL = new Set());
       const ok = await uiDialog({
-        title: 'WFM: даты выезда', ok: fz.length ? 'Применить отмеченные' : 'Готово', cancel: fz.length ? 'Закрыть' : '',
-        body: `<p>Проживающих найдено: <b>${nHit}</b> из <b>${DB.people.length}</b> (по таб. № — ${cnt('emp')}, по ФИО — ${cnt('name')}).</p>
-          <p>Дата выезда изменена: <b>${chg}</b> · уже была верной: ${same}${noDate ? ` · в WFM без даты: ${noDate}` : ''}</p>
-          <p class="mu">Строк в WFM: ${R.length}, из них не проживают здесь: ${R.length - used.size} (живут в других ВГ или уже выехали).</p>
-          ${box(`Похожие ФИО (опечатка или другой человек) — отметьте, кому поставить дату: ${fz.length}`, fz.map((f, i) => `<label style="display:flex;gap:8px;align-items:baseline;cursor:pointer"><input type="checkbox" onchange="WFM_SEL[this.checked?'add':'delete'](${i})"><span>${who(f.p)} ↔ ${wf(f.x)}</span></label>`))}
-          ${box(`${ico('alert', 'sm')}Не найдены в WFM — ${miss.length - fz.length}`, miss.filter((p) => !fz.some((f) => f.p === p)).sort((a, b) => a.key.localeCompare(b.key)).map(who))}
-          ${box('Несколько подходящих строк с разными датами — дата не тронута, проверьте вручную', amb.map((a) => who(a.p) + '<br>&nbsp;&nbsp;↔ ' + a.L.map(wf).join(' / ')))}`,
+        title: 'WFM: даты выезда', ok: ask.length ? 'Применить отмеченные' : 'Готово', cancel: ask.length ? 'Закрыть' : '',
+        body: `<p>Проживающих найдено: <b>${found.size}</b> из <b>${persons.length}</b> (по таб. № — ${cnt('emp')}, по ФИО — ${cnt('name') + cnt('typo')}${away.length ? `, в WFM другого городка — ${away.length}` : ''}).</p>
+          <p>Дата выезда изменена: <b>${chg}</b> · уже была верной: ${same}${inSet ? ` · дата заезда заполнена: ${inSet}` : ''}${noDate ? ` · в WFM без даты: ${noDate}` : ''}</p>
+          <p class="mu">${multi ? `Файл на все городки: строк ${esc(CAMP.title)} — ${own.length}, других городков — ${rest.length}.` : `Строк в WFM: ${rows.length}, из них не проживают здесь: ${rows.length - A.used.size}.`}${junk ? ` Записей без ФИО в ADR (заметки, компании) пропущено: ${junk}.` : ''}</p>
+          ${box(`Похожие ФИО — отметьте, кому поставить дату: ${ask.length}`, ask.map((f, i) => `<label style="display:flex;gap:8px;align-items:baseline;cursor:pointer"><input type="checkbox" onchange="WFM_SEL[this.checked?'add':'delete'](${i})"><span>${who(f.p)} ↔ ${wf(f.x)}</span></label>`))}
+          ${box(`${ico('alert', 'sm')}Не найдены в WFM — ${miss.length}`, miss.sort((a, b) => a.key.localeCompare(b.key)).map(who))}
+          ${box('Несколько подходящих строк с разными датами — дата не тронута, проверьте вручную', amb.map((a) => who(a.p) + '<br>&nbsp;&nbsp;↔ ' + a.L.map(wf).join(' / ')))}
+          ${box('Опечатка в имени или фамилии — дата поставлена, проверьте', typo.map((f) => who(f.p) + ' ↔ ' + wf(f.x)))}
+          ${box('В WFM числятся в другом городке (совпал таб. №) — дата поставлена', away.map((f) => who(f.p) + ' ↔ ' + wf(f.x)))}`,
       });
       if (ok && SEL.size) {
-        chg = same = noDate = 0;
-        fz.forEach((f, i) => SEL.has(i) && apply(f.p, f.x));
+        chg = same = noDate = inSet = 0;
+        ask.forEach((f, i) => SEL.has(i) && apply(f.p, f.x));
         log('Импорт WFM', `подтверждено похожих: ${SEL.size}, даты изменены ${chg}`);
         save(); go(S.page);
         toast(`Применено: ${SEL.size}`);
