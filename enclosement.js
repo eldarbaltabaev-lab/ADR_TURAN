@@ -18,13 +18,17 @@ const log = (a, d) => { DB.hist.unshift({ t: new Date().toLocaleString('ru-RU'),
 const full = (x) => (x.name + ' ' + x.sur).trim();
 const same = (a, b) => full(a).toLowerCase() === full(b).toLowerCase();
 const key = (e) => String(e.block || '').trim().toUpperCase() + '|' + String(e.room || '').trim();
-const S = { date: today(), q: '', tf: today(), tt: shiftDay(today(), 14) };
+const S = { date: '', q: '', tf: '', tt: '' };
 // Туран — главный городок: записи, ушедшие в другие ВГ, остаются в его списке (с пометкой «в Перманенте» и т.п.)
 const KEEP_VG = CAMP.id === 'turan';
 const vgOf = (e) => (e.vg && e.vg !== CAMP.id ? e.vg : '');
 const vgT = (id) => (CAMP_LIST.find((c) => c.id === id) || {}).title || id;
 load();
-window.addEventListener('storage', (e) => { if (e.key === KEY) { load(); render(); } });
+S.date = S.tf = S.tt = today();                    // рабочий день берётся из данных городка (DB.repDay)
+let encT = S.date;
+// рабочий день сменился (закрыли отчёт) — кто смотрел текущий день, переходит на новый
+function encDayCheck() { const t = today(); if (t !== encT) { if (S.date === encT) S.date = t; encT = t; } }
+window.addEventListener('storage', (e) => { if (e.key === KEY) { load(); encDayCheck(); render(); } });
 
 // ───────── ОТРИСОВКА ─────────
 function roomChip(e) {
@@ -41,7 +45,7 @@ function row(e) {
   const bt = !isIn && e.bus && e.bus[CAMP.id];
   const fio = [e.sur, e.name, e.mid].filter(Boolean).join(' ');
   return `<tr class="${e.done ? 'dn' : ''}"><td class="mu">${e.n}</td><td style="white-space:nowrap">${bt ? `<b>${esc(bt)}</b><div class="sub">поезд ${esc(e.time) || '—'}</div>` : esc(e.time) || '—'}</td>
-  <td><b>${esc(e.mid ? fio : full(e))}</b>${e.from && e.from !== CAMP.id ? ` <span class="c" title="Пришла из другого ВГ">из ${esc((CAMP_LIST.find((c) => c.id === e.from) || {}).title || e.from)}</span>` : ''}<div class="sub">${[esc(e.emp), esc(e.comp), e.out ? 'выезд ' + e.out.split('-').reverse().slice(0, 2).join('.') : ''].filter(Boolean).join(' · ')}</div></td>
+  <td><b>${esc(e.mid ? fio : full(e))}</b>${e.fd ? ` <span class="c" title="Дата в Travel-календаре — загружено на ${fmtD(e.date)}">в файле ${fmtD(e.fd).slice(0, 5)}</span>` : ''}${e.from && e.from !== CAMP.id ? ` <span class="c" title="Пришла из другого ВГ">из ${esc((CAMP_LIST.find((c) => c.id === e.from) || {}).title || e.from)}</span>` : ''}<div class="sub">${[esc(e.emp), esc(e.comp), e.out ? 'выезд ' + e.out.split('-').reverse().slice(0, 2).join('.') : ''].filter(Boolean).join(' · ')}</div></td>
   <td>${roomCell(e)}${st ? `<div style="margin-top:4px">${st}</div>` : ''}</td>
   <td class="act"><div class="ea">${e.done ? `<button class="b s ic" title="Отменить отметку" onclick="undo(${e.id})">${ico('undo', 'sm')}</button>` : `<button class="b s p ea-m" onclick="${isIn ? 'arrive' : 'depart'}(${e.id})">${isIn ? 'Приехал' : 'Уехал'}</button>`}
   ${e.done ? '' : `<button class="b s g ic" title="Перевести в другой ВГ" onclick="moveCamp(${e.id})">${ico('extlink', 'sm')}</button>`}<button class="b s g ic" title="Редактировать" onclick="editEnc(${e.id})">${ico('edit', 'sm')}</button><button class="b s g ic" title="Удалить" onclick="del(${e.id})">${ico('x', 'sm')}</button></div></td></tr>`;
@@ -116,8 +120,10 @@ function openAdd() {
 function closeAdd() { const m = document.getElementById('am'); if (m) m.style.display = 'none'; }
 function addEvM() { const n = DB.enc.length; addEv(); if (DB.enc.length > n) { closeAdd(); toast('Запись добавлена'); } }
 function openTravel() {
-  pkShow(`<div class="pkb" style="max-width:520px"><div class="mh"><div><h2>Travel-календарь</h2><div class="mu">Прибытия и отправления из календаря за период</div></div>
+  S.tf = S.tt = S.date;                              // по умолчанию — всё на открытый день
+  pkShow(`<div class="pkb" style="max-width:520px"><div class="mh"><div><h2>Travel-календарь</h2><div class="mu">Записи ложатся на даты, указанные здесь, а не в файле</div></div>
     <button class="b g ic x" onclick="closePicker()">${ico('x')}</button></div>
+    <div class="hint" style="margin:0 0 12px">Укажите один день (с 09.12 по 09.12) — все прибытия и отправления из файла (например, за 9-е и 10-е) загрузятся на этот день. Даты файла за пределами периода переносятся на ближайший его край.</div>
     <div class="grid2"><label class="fld"><span>С</span><input type="date" value="${S.tf}" onchange="S.tf=this.value"></label><label class="fld"><span>По</span><input type="date" value="${S.tt}" onchange="S.tt=this.value"></label></div>
     <div class="mf"><button class="b" onclick="closePicker()">Отмена</button>
       <label class="b p">${ico('up', 'sm')}Выбрать файл .xlsx<input type="file" class="hid" accept=".xlsx" onchange="closePicker();importTravel(this.files[0]);this.value=''"></label></div></div>`);
@@ -400,7 +406,8 @@ async function clearDay() {
   mut(() => { DB.enc = DB.enc.filter((e) => e.date !== S.date); log('Очистка Enclosement', `${S.date}: удалено ${L.length}`); });
   toast('Очищено');
 }
-function report() {
+function report() { return uiEncReport(DB, S.date); }
+function reportPlain() {
   const rows = DB.enc.filter((e) => e.date === S.date && !e.del).sort((a, b) => a.type.localeCompare(b.type) || a.n - b.n)
     .map((e) => ({ 'Тип': e.type === 'in' ? 'Прибытие' : 'Отправление', '№': e.n, 'Время': e.time, 'Имя': e.name, 'Фамилия': e.sur, 'Таб. №': e.emp, 'Компания': e.comp, 'Блок': e.block, 'Комната': e.room, 'ВГ': vgOf(e) ? vgT(e.vg) + (e.vgRoom ? ' ' + e.vgRoom : '') : CAMP.title, 'Отмечен': e.done ? 'да' : 'нет' }));
   const wb = XLSX.utils.book_new();
@@ -647,5 +654,7 @@ function saveEnc(id) {
 }
 
 // обновление экрана, когда из облака пришли чужие изменения (sync.js)
-window.onSbData = () => { load(); render(); };
+// рабочий день сменили («Закрыть отчёт» на другом компьютере) — кто смотрел текущий день, переходит на новый
+// (данные в памяти синхронизация уже обновила — с диска не перечитываем: запись на диск идёт чуть позже)
+window.onSbData = () => { DB.enc = DB.enc || []; DB.book = DB.book || []; encDayCheck(); render(); };
 render();

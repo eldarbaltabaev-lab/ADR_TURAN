@@ -9,7 +9,7 @@
   const SHARED = new Set(['rates', 'msgs']);
   const T = (t) => (SHARED.has(t) ? t : CAMP.prefix + t);
   const TABLES = ['rooms', 'people', 'assign', 'book', 'enc', 'kv', 'comments', 'msgs', 'rates'];
-  const KV = ['depts', 'companies', 'hist', 'rating', 'roles', 'prof', 'staff'];
+  const KV = ['depts', 'companies', 'hist', 'rating', 'roles', 'prof', 'staff', 'repDay'];
   // comments и msgs — новые таблицы (supabase/roles_comments_messages.sql). Пока их нет в базе — сайт работает без них.
   // Их могут менять все, включая аккаунт «только просмотр».
   const SOCIAL = new Set(['comments', 'msgs']);
