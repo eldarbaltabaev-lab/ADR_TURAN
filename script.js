@@ -46,10 +46,8 @@ const diff = (s) =>
     (new Date(s + 'T00:00:00') - new Date(today() + 'T00:00:00')) / 864e5
   );
 const fd = (s) => (s ? s.split('-').reverse().slice(0, 2).join('.') : '—');
-const log = (a, d) => {
-  DB.hist.unshift({ t: new Date().toLocaleString('ru-RU'), a, d });
-  DB.hist = DB.hist.slice(0, 100);
-};
+// история изменений: кто, когда, что (ui.js → uiLog)
+const log = (a, d, soc) => uiLog(a, d, soc);
 const toast = (m) => {
   const t = $('#toast');
   t.textContent = m;
@@ -168,7 +166,9 @@ function rateSave(k) {
 }
 function rateDel(k) {
   const key = decodeURIComponent(k);
+  const o = rts()[key];
   delete rts()[key];
+  log('Рейтинг', `${o ? nm(o) : key}: оценка сброшена`);
   save(); toast('Оценка сброшена'); go(S.page); rateClose();
 }
 // перерисовать текущую страницу и открытую карточку комнаты
@@ -361,12 +361,7 @@ function importXlsx(f) {
       DB.people = people;
       DB.assign = assign;
       DB.nid = nid;
-      log(
-        'Импорт',
-        `${Object.keys(rooms).length} комнат, ${people.length} проживающих, ${
-          assign.length
-        } закреплений`
-      );
+      log('Импорт ADR', `${f.name}: ${Object.keys(rooms).length} комнат, ${people.length} проживающих, ${assign.length} закреплений` + (oP || oR ? ` (было: ${oR} комнат, ${oP} проживающих)` : ''));
       save();
       S.blk = BL()[0] || '';
       toast('Импорт завершён');
@@ -1271,7 +1266,9 @@ function setDept(k) {
   toast('Департамент комнаты сохранён');
 }
 function setOut(id, v) {
-  DB.people.find((p) => p.id == id).out = v;
+  const p = DB.people.find((x) => x.id == id);
+  log('Дата выезда', `${nm(p)} (${kd(p.key)}): ${fd(p.out)} → ${fd(v)}`);
+  p.out = v;
   refresh();
 }
 function ext(id, n) {
@@ -1289,7 +1286,7 @@ function checkout(id) {
   const p = DB.people.find((p) => p.id == id);
   if (!confirm('Выселить ' + nm(p) + '?')) return;
   uiGone(DB, p);                                   // в архив выселенных — для отчёта за прошедший день
-  log('Выселение', `${nm(p)} из ${p.key}`);
+  log('Выселение', `${nm(p)} из ${kd(p.key)}`);
   refresh();
 }
 // смена и ротация в форме заселения: прошлые значения человека уже выбраны, дата выезда — по ротации
@@ -2096,8 +2093,66 @@ function pData() {
     <div class="row" style="margin-bottom:0"><button class="b ro-ok" onclick="backup()">${ico('down', 'sm')}Скачать копию</button>
     ${fileBtn('Восстановить из файла', '.json', 'restore(this.files[0])')}</div></div>
   </div>
-  <h3>История изменений</h3>
-  <div class="tw hist">${DB.hist.slice(0, 50).map((h) => `<div>${h.t} · <b>${esc(h.a)}</b> · ${esc(h.d)}</div>`).join('') || '<div>Пусто</div>'}</div>`;
+  ${histCard()}`;
+  histDraw();
+}
+// ───────── ИСТОРИЯ ИЗМЕНЕНИЙ ─────────
+// Всё, что меняется на сайте: кто (имя из «Пользователи и доступ»), когда, что. Записи с этого компьютера и
+// из облака; старше последних 2000 — кнопкой «Показать ещё» (догружаются из облака).
+const HS = { q: '', u: '', from: '', to: '', n: 100, more: [], off: 0, end: false, busy: false };
+function histAll() {
+  const m = new Map();
+  [...uiHistNow(DB), ...HS.more].forEach((h) => { if (h && h.id && !m.has(h.id) && !uiHistHidden(h)) m.set(h.id, h); });
+  return [...m.values()].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+}
+const histT = (at) => { const d = new Date(at); return !at || isNaN(d) ? '—' : d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }); };
+const histDay = (at) => { const d = new Date(at); return isNaN(d) ? '' : iso(d); };
+function histList() {
+  const q = HS.q.trim().toLowerCase();
+  return histAll().filter((h) => (!HS.u || (h.u || '') === HS.u) && (!HS.from || histDay(h.at) >= HS.from) && (!HS.to || histDay(h.at) <= HS.to) &&
+    (!q || [h.a, h.d, userName(h.u || ''), h.u].join(' ').toLowerCase().includes(q)));
+}
+function histCard() {
+  const U = [...new Set([...Object.keys(DB.roles || {}), ...histAll().map((h) => h.u || '')])].sort((a, b) => userName(a).localeCompare(userName(b)));
+  return `<h3>История изменений</h3>
+  <div class="hint">Всё, что меняется на сайте: заселение, выселение, переселение, брони, закрепления, Enclosement, импорт файлов, справочники, доступ, комментарии. «Кто» — имя аккаунта из списка «Пользователи и доступ».</div>
+  <div class="row hist-f">${fld('Поиск', `<input id="h-q" placeholder="ФИО, комната, действие…" value="${esc(HS.q)}" oninput="HS.q=this.value;HS.n=100;histDraw()">`)}
+    ${fld('Кто', `<select onchange="HS.u=this.value;HS.n=100;histDraw()"><option value="">Все</option>${U.map((e) => `<option value="${esc(e)}" ${HS.u === e ? 'selected' : ''}>${esc(e ? userName(e) : 'Без автора (раньше)')}</option>`).join('')}</select>`)}
+    ${fld('С', `<input type="date" value="${HS.from}" onchange="HS.from=this.value;HS.n=100;histDraw()">`, 'sm')}
+    ${fld('По', `<input type="date" value="${HS.to}" onchange="HS.to=this.value;HS.n=100;histDraw()">`, 'sm')}
+    <button class="b" style="align-self:flex-end" onclick="histXlsx()">${ico('down', 'sm')}Скачать в Excel</button></div>
+  ${(() => { const n = uiHistNow(DB).length, c = DB.histCut; return `<div class="mu" style="margin:-4px 0 10px">Событий сейчас: <b>${n}</b> из ${HIST_LIM} — на ${HIST_LIM} сайт предложит скачать архив в Excel и начать историю заново.${c && c.at ? ` Прошлый архив: ${histT(c.when || c.at)}${c.by ? ', ' + esc(userName(c.by)) : ''} (${c.n} событий).` : ''}${n && canEdit() ? ` <a href="#" onclick="uiHistArchive();return false">Скачать архив и начать заново сейчас</a>` : ''}</div>`; })()}
+  <div id="hist-l"></div>`;
+}
+function histWho(u) {
+  if (!u) return '<span class="mu">—</span>';
+  const n = userName(u);
+  return n !== u ? `<b>${esc(n)}</b><div class="mu">${esc(u)}</div>` : `<b>${esc(u)}</b>`;
+}
+function histDraw() {
+  const el = $('#hist-l');
+  if (!el) return;
+  const L = histList(), shown = L.slice(0, HS.n), cloud = window.sbHistCloud && sbHistCloud();
+  const more = L.length > HS.n ? `<button class="b" onclick="HS.n+=200;histDraw()">Показать ещё (${L.length - HS.n})</button>`
+    : cloud && !HS.end ? `<button class="b" ${HS.busy ? 'disabled' : ''} onclick="histOlder()">${HS.busy ? 'Загрузка…' : 'Показать более ранние'}</button>` : '';
+  el.innerHTML = shown.length ? tw(['Когда', 'Кто', 'Действие', 'Подробности'], shown.map((h) => `<tr><td class="nw">${histT(h.at)}</td><td>${histWho(h.u)}</td><td><b>${esc(h.a)}</b></td><td class="hist-d">${esc(h.d)}</td></tr>`).join(''),
+    `<span class="mu">Показано ${shown.length} из ${L.length}</span> ${more}`) : `<div class="mu" style="margin:10px 0">${HS.q || HS.u || HS.from || HS.to ? 'Ничего не найдено' : 'Пусто'}</div>${more}`;
+}
+async function histOlder() {
+  if (HS.busy) return;
+  HS.busy = true; histDraw();
+  try {
+    if (!HS.off) HS.off = Math.max(0, uiHistFix(DB).length - 100);
+    const R = await sbHistMore(HS.off, 500);
+    if (!R || R.length < 500 || R.some(uiHistHidden)) HS.end = true;   // дошли до архивных — раньше не грузим
+    HS.off += 500; HS.more = HS.more.concat(R || []); HS.n += 500;
+  } catch (e) { toast('Не удалось загрузить историю: ' + (e.message || e)); }
+  HS.busy = false; histDraw();
+}
+function histXlsx() {
+  const L = histList();
+  if (!L.length) return toast('Нет записей');
+  uiHistXlsx(L, 'История изменений', `History_${CAMP.name || CAMP.id}_${today()}.xlsx`);
 }
 // ───────── ДУБЛИ ─────────
 // одинаковые записи: проживающий — та же комната и ФИО; закрепление — комната, ФИО и вахта;
@@ -2147,10 +2202,13 @@ function restore(f) {
   const r = new FileReader();
   r.onload = (e) => {
     try {
+      const H = DB.hist;                           // история продолжается: события из копии добавляются, восстановление тоже записывается
       DB = Object.assign(
         { rooms: {}, people: [], assign: [], hist: [], nid: 1, book: [] },
         JSON.parse(e.target.result)
       );
+      const BH = DB.hist; DB.hist = H; uiHistMerge(DB, BH);   // события из копии добавляются к текущим
+      log('Восстановление из резервной копии', `${f.name}: ${Object.keys(DB.rooms || {}).length} комнат, ${(DB.people || []).length} проживающих`);
       save();
       go('board');
       toast('Восстановлено');
@@ -2460,16 +2518,20 @@ function cmAdd(key) {
   const text = $('#cm-t').value.trim();
   if (!text) return toast('Напишите комментарий');
   cms().push({ id: newId(), key, text, by: me(), at: new Date().toISOString(), done: false });
+  log('Комментарий', `${kd(key)}: ${text}`, true);
   saveSoc(); go(S.page); openRoom(key, 'cm'); toast('Комментарий добавлен');
 }
 function cmDone(id) {
   const c = cms().find((x) => x.id == id);
   if (!c) return;
   c.done = !c.done; c.doneBy = me();
+  log(c.done ? 'Комментарий решён' : 'Комментарий открыт снова', `${kd(c.key)}: ${c.text}`, true);
   saveSoc(); go(S.page); if (S.open) openRoom(S.open);
 }
 function cmDel(id) {
   if (!confirm('Удалить комментарий?')) return;
+  const c = cms().find((x) => x.id == id);
+  if (c) log('Комментарий удалён', `${kd(c.key)}: ${c.text}`, true);
   DB.comments = cms().filter((x) => x.id != id);
   saveSoc(); go(S.page); if (S.open) openRoom(S.open);
 }

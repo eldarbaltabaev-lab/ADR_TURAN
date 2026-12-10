@@ -13,14 +13,18 @@
   // таблица в базе: у каждого городка свои (permanent_rooms …); рейтинг (rates) и сообщения (msgs) — общие на все городки
   const SHARED = new Set(['rates', 'msgs']);
   const T = (t) => (SHARED.has(t) ? t : CAMP.prefix + t);
-  const TABLES = ['rooms', 'people', 'assign', 'book', 'enc', 'kv', 'comments', 'msgs', 'rates'];
-  const KV = ['depts', 'companies', 'hist', 'rating', 'roles', 'prof', 'staff', 'repDay'];
+  const TABLES = ['rooms', 'people', 'assign', 'book', 'enc', 'kv', 'comments', 'msgs', 'rates', 'hist'];
+  const KV = ['depts', 'companies', 'hist', 'histCut', 'rating', 'roles', 'prof', 'staff', 'repDay'];
   // comments и msgs — новые таблицы (supabase/roles_comments_messages.sql). Пока их нет в базе — сайт работает без них.
   // Их могут менять все, включая аккаунт «только просмотр».
-  const SOCIAL = new Set(['comments', 'msgs']);
+  // hist — история изменений, каждое событие отдельной строкой (supabase/history_rows.sql). Пока таблицы нет — история
+  // лежит в kv одной записью, как раньше. В неё пишут все (комментарии «только просмотра» тоже попадают в историю).
+  const SOCIAL = new Set(['comments', 'msgs', 'hist']);
+  // записи только добавляются: удалённое на компьютере (старше последних HIST_KEEP) в облаке остаётся
+  const NODEL = new Set(['kv', 'hist']);
   // rates — рейтинг, каждая оценка отдельной строкой (supabase/rating_rows.sql). Пока таблицы нет — рейтинг лежит в kv, как раньше.
-  const OPTIONAL = new Set(['comments', 'msgs', 'rates']);
-  const kvKeys = () => (avail.rates ? KV.filter((k) => k !== 'rating') : KV);
+  const OPTIONAL = new Set(['comments', 'msgs', 'rates', 'hist']);
+  const kvKeys = () => KV.filter((k) => !(k === 'rating' && avail.rates) && !(k === 'hist' && avail.hist));
   // таблицы-объекты: строка = ключ объекта в DB
   const OBJ = { rooms: 'rooms', rates: 'rating' };
   const avail = {}; TABLES.forEach((t) => (avail[t] = true));
@@ -111,7 +115,9 @@
     const m = new Map();
     if (t === 'rooms') Object.values(DB.rooms || {}).forEach((r) => m.set(String(r.key), stab(r)));
     else if (t === 'rates') Object.entries(DB.rating || {}).forEach(([k, v]) => m.set(k, stab(v)));
-    else if (t === 'kv') kvKeys().forEach((k) => { if (DB[k] !== undefined) m.set(k, k === 'staff' ? stabStaff() : stab({ v: DB[k] })); });
+    else if (t === 'hist') uiHistFix(DB).forEach((h) => m.set(String(h.id), stab(h)));
+    // история без своей таблицы — одной записью, как раньше: последние 300 событий
+    else if (t === 'kv') kvKeys().forEach((k) => { if (DB[k] !== undefined) m.set(k, k === 'staff' ? stabStaff() : k === 'hist' ? stab({ v: uiHistFix(DB).slice(0, 300) }) : stab({ v: DB[k] })); });
     else (DB[t] || []).forEach((x) => m.set(String(x.id), stab(x)));
     if (t === 'people') (DB.left || []).forEach((x) => m.set(String(x.id), stab(x)));   // выселенные (архив 10 дней) — та же таблица, с отметкой gone
     return m;
@@ -121,7 +127,20 @@
   function stabStaff() { if (stStaff !== DB.staff) { stStaff = DB.staff; stStaffS = stab({ v: DB.staff }); } return stStaffS; }
   function dbPut(t, id, data) {
     if (OBJ[t]) (DB[OBJ[t]] = DB[OBJ[t]] || {})[id] = data;
-    else if (t === 'kv') { if (id === 'rating' && avail.rates) return; DB[id] = data.v; }
+    else if (t === 'kv') {
+      if (id === 'rating' && avail.rates) return;
+      // прежняя история (одна запись kv) при наличии таблицы — переносится в неё по событию
+      // история (своя таблица или одна запись kv): события объединяются, а не заменяют друг друга
+      if (id === 'hist') { uiHistMerge(DB, (data && data.v) || []); return; }
+      DB[id] = data.v;
+    }
+    else if (t === 'hist') {                                        // события не меняются: только вставка по времени
+      const H = Array.isArray(DB.hist) ? DB.hist : (DB.hist = []);
+      if (H.some((x) => String(x.id) === id)) return;
+      let i = 0; while (i < H.length && (H[i].at || '') > (data.at || '')) i++;
+      H.splice(i, 0, data);
+      if (H.length > HIST_KEEP + 200) H.length = HIST_KEEP;
+    }
     else {
       if (t === 'people') {                                         // жилец ↔ архив выселенных
         const [to, other] = data.gone ? ['left', 'people'] : ['people', 'left'];
@@ -148,13 +167,24 @@
     clearTimeout(flushTimer); flushTimer = null; needFlush = false;
     const ch = [];
     // «только просмотр»: данные лагеря не меняются (откатываются), сверяем только комментарии и сообщения
+    // история — последней: правки без своей записи в истории описываются автоматически (uiHistAuto)
+    const auto = [];
     (window.sbRole === 'viewer' ? TABLES.filter((t) => SOCIAL.has(t)) : TABLES).forEach((t) => {
+      if (t === 'hist') {
+        if (auto.length && !window.__histMark && window.uiHistAuto) { try { const e = uiHistAuto(auto); if (e) uiLog(e.a, e.d); } catch (x) { console.warn('история', x); } }
+        window.__histMark = false;
+      }
       const cur = rowsOf(t), prev = LOCAL[t] || new Map();
-      cur.forEach((j, id) => { if (prev.get(id) !== j) { ch.push([t, id, j]); PEER.delete(K(t, id)); } });
-      if (t !== 'kv') prev.forEach((_, id) => { if (!cur.has(id)) { ch.push([t, id, null]); PEER.delete(K(t, id)); } });
+      cur.forEach((j, id) => { if (prev.get(id) !== j) { ch.push([t, id, j]); PEER.delete(K(t, id)); if (!SOCIAL.has(t) && !(t === 'kv' && id === 'hist')) auto.push([t, id, prev.get(id), j]); } });
+      if (!NODEL.has(t)) prev.forEach((j, id) => { if (!cur.has(id)) { ch.push([t, id, null]); PEER.delete(K(t, id)); if (!SOCIAL.has(t)) auto.push([t, id, j, null]); } });
       LOCAL[t] = cur;
     });
-    if (ch.length) { if (!ready) ch.forEach((c) => PRE.set(K(c[0], c[1]), c)); post({ k: 'chg', ch }); }
+    if (ch.length) {
+      if (!ready) ch.forEach((c) => PRE.set(K(c[0], c[1]), c));
+      post({ k: 'chg', ch });
+      // сверку мог вызвать приход чужой правки (а не таймер sbPush) — своё всё равно должно уйти в облако
+      if (pushing) again = true; else if (ready && !pushTimer) schedulePush();
+    }
     return ch.length;
   }
   function schedulePush() {
@@ -174,14 +204,14 @@
     const cur = LOCAL[t] || new Map(), prev = SNAP[t] || (SNAP[t] = new Map()), up = [], del = [];
     // отправляем только своё: изменённое в соседней вкладке отправит она сама
     cur.forEach((j, id) => { if (prev.get(id) !== j && !PEER.has(K(t, id))) up.push([id, j]); });
-    if (t !== 'kv') prev.forEach((j, id) => { if (!cur.has(id) && !PEER.has(K(t, id))) del.push(id); });
+    if (!NODEL.has(t)) prev.forEach((j, id) => { if (!cur.has(id) && !PEER.has(K(t, id))) del.push(id); });
     if (!up.length && !del.length) return;
     // отмечаем как отправленное заранее: эхо своей же отправки из облака — не чужая правка
     const now = Date.now();
     up.forEach(([id, j]) => { const k = K(t, id), was = prev.get(id); INFLIGHT.set(k, was); RECENT.set(k, { anc: was, at: now }); prev.set(id, j); });
     del.forEach((id) => { const k = K(t, id), was = prev.get(id); INFLIGHT.set(k, was); RECENT.set(k, { anc: was, at: now, del: true }); prev.delete(id); });
     try {
-      for (let i = 0; i < up.length; i += 400) { const { error } = await sb.from(T(t)).upsert(up.slice(i, i + 400).map(([id, j]) => ({ id, data: JSON.parse(j) }))); if (error) throw error; }
+      for (let i = 0; i < up.length; i += 400) { const { error } = await sb.from(T(t)).upsert(up.slice(i, i + 400).map(([id, j]) => ({ id, data: JSON.parse(j) })), t === 'hist' ? { onConflict: 'id', ignoreDuplicates: true } : undefined); if (error) throw error; }
       for (let i = 0; i < del.length; i += 200) { const { error } = await sb.from(T(t)).delete().in('id', del.slice(i, i + 200)); if (error) throw error; }
       const at = Date.now();
       up.forEach(([id]) => { const r = RECENT.get(K(t, id)); if (r) r.at = at; });
@@ -218,7 +248,7 @@
       if (!avail[t]) return;
       const L_ = LOCAL[t] || new Map(), S_ = SNAP[t] || new Map();
       L_.forEach((j, id) => { if (S_.get(id) !== j && !PEER.has(K(t, id))) ch.push([t, id, j]); });
-      if (t !== 'kv') S_.forEach((_, id) => { if (!L_.has(id) && !PEER.has(K(t, id))) ch.push([t, id, null]); });
+      if (!NODEL.has(t)) S_.forEach((_, id) => { if (!L_.has(id) && !PEER.has(K(t, id))) ch.push([t, id, null]); });
     });
     return ch;
   }
@@ -321,6 +351,8 @@
       }
     }
     if (t === 'kv' && id === 'roles') computeRole();
+    // история одной записью (таблицы истории нет): пришедшие события объединены со своими — отправить объединённое
+    if (t === 'kv' && id === 'hist' && !avail.hist && ready && window.sbRole !== 'viewer') sbPush();
     notify();
   }
   // перерисовать экран, но не мешать, пока человек печатает в поле
@@ -350,7 +382,15 @@
     }
   }
   let hasTs = true;                                   // есть ли в базе столбец updated_at (supabase/incremental_sync.sql)
+  // история: на компьютер — только последние HIST_KEEP событий (since — и все новее отметки)
+  async function fetchHist(since) {
+    if (since) return fetchRows('hist', 'id,data,updated_at', since);
+    const { data, error } = await sb.from(T('hist')).select('id,data,updated_at').order('updated_at', { ascending: false }).range(0, HIST_KEEP - 1);
+    if (error) throw error;
+    return data || [];
+  }
   async function fetchAll(t) {
+    if (t === 'hist') { const R = await fetchHist(); delete TS[t]; R.forEach((r) => seen(t, r.updated_at)); return R; }
     if (hasTs) {
       try { const R = await fetchRows(t, 'id,data,updated_at'); delete TS[t]; R.forEach((r) => seen(t, r.updated_at)); return R; }
       catch (e) { if (!/updated_at/.test(e.message || '')) throw e; hasTs = false; }
@@ -365,22 +405,25 @@
     const ch = {}, ids = {};
     for (const t of TABLES) {
       if (!TS[t]) {                                   // для таблицы нет отметки (пустая или новая) — берём целиком
-        try { ch[t] = await fetchRows(t, 'id,data,updated_at'); ids[t] = 'all'; avail[t] = true; }
+        try { ch[t] = t === 'hist' ? await fetchHist() : await fetchRows(t, 'id,data,updated_at'); ids[t] = t === 'hist' ? null : 'all'; avail[t] = true; }
         catch (e) { if (!OPTIONAL.has(t)) throw e; avail[t] = false; ch[t] = []; ids[t] = null; }
         continue;
       }
       try {
         ch[t] = await fetchRows(t, 'id,data,updated_at', back(TS[t]));
-        ids[t] = t === 'kv' ? null : new Set((await fetchRows(t, 'id')).map((r) => r.id));
+        ids[t] = NODEL.has(t) ? null : new Set((await fetchRows(t, 'id')).map((r) => r.id));
         avail[t] = true;
       } catch (e) { if (!OPTIONAL.has(t)) throw e; avail[t] = false; ch[t] = []; ids[t] = null; }
     }
     SNAP = {};
-    let n = 0;
+    let n = 0, base = null;
+    try { base = JSON.parse(lsGet(LS_BASE) || 'null'); } catch (e) { base = null; }
     TABLES.forEach((t) => {
       if (!avail[t]) return;
       if (ids[t] === 'all') ids[t] = new Set(ch[t].map((r) => r.id));
       const snap = (SNAP[t] = rowsOf(t));
+      // история: облако знает только то, что было в нём при прошлой сверке; остальное своё — отправить
+      if (t === 'hist') { const B = (base && base.hist) || {}; snap.forEach((_, id) => { if (B[id] === undefined) snap.delete(id); }); }
       if (ids[t] && t !== 'kv' && ids[t].size) snap.forEach   /* пустой ответ — не повод стереть всё локально */((_, id) => { if (!ids[t].has(id)) { snap.delete(id); dbRemove(t, id); n++; } });
       ch[t].forEach((r) => {
         seen(t, r.updated_at);
@@ -398,7 +441,7 @@
       SNAP[t] = new Map(raw[t].map((r) => [r.id, stab(r.data)]));
       if (mode === 'replace') {
         if (OBJ[t]) { if (t !== 'rates' || avail.rates) DB[OBJ[t]] = {}; }
-        else if (t !== 'kv') { DB[t] = []; if (t === 'people') DB.left = []; }
+        else if (!NODEL.has(t)) { DB[t] = []; if (t === 'people') DB.left = []; }
       }
       raw[t].forEach((r) => {
         if (mode === 'merge') {                                   // локальные данные главнее: добавляем только то, чего нет
@@ -420,7 +463,7 @@
     TABLES.forEach((t) => {
       const B = base[t] || {}, L = local[t], C = SNAP[t];
       L.forEach((j, id) => { if (B[id] !== hsh(j) && C.get(id) !== j) { dbPut(t, id, JSON.parse(j)); mine++; } });   // изменено или добавлено здесь
-      if (t !== 'kv') Object.keys(B).forEach((id) => { if (!L.has(id) && C.has(id)) { dbRemove(t, id); gone++; } });  // удалено здесь
+      if (!NODEL.has(t)) Object.keys(B).forEach((id) => { if (!L.has(id) && C.has(id)) { dbRemove(t, id); gone++; } });  // удалено здесь
     });
     console.info('sync: свои изменения —', mine, ', свои удаления —', gone);
     return mine + gone > 0;
@@ -458,6 +501,7 @@
         computeRole();
         resyncLocal(); PRE.clear();
         ready = true; persist(); notify(); subscribe(); badge('ok');
+        if (ownPending().length) schedulePush();      // своё, чего нет в облаке (например, история до создания её таблицы)
         return true;
       } catch (e) { console.warn('sync: быстрый вход не удался, загружаем всё', e); }
     }
@@ -507,7 +551,7 @@
     resyncLocal();
     ready = true; lsSet(LS_SYNC, '1'); persist(); notify();
     subscribe();
-    if (push) sbPush(); else badge('ok');
+    if (push) sbPush(); else if (ownPending().length) schedulePush(); else badge('ok');
     return true;
   }
   function subscribe() {
@@ -592,6 +636,14 @@
       for (let i = 0; i < rows.length; i += 400) { const { error } = await sb.from(prefix + t).upsert(rows.slice(i, i + 400)); if (error) throw error; }
     },
   };
+  // история: более ранние события из облака (страницами, от новых к старым); null — таблицы истории нет
+  window.sbHistMore = async function (from, n) {
+    if (!sb || !ready || !avail.hist) return null;
+    const { data, error } = await sb.from(T('hist')).select('id,data').order('updated_at', { ascending: false }).range(from, from + n - 1);
+    if (error) throw error;
+    return (data || []).map((r) => r.data).filter((h) => h && h.id);
+  };
+  window.sbHistCloud = () => !!(sb && ready && avail.hist);
   // пользователи всех городков (списки «Пользователи и доступ») — для выбора получателя сообщения
   window.sbDirectory = async function () {
     const out = {};
@@ -630,6 +682,6 @@
     if (data && data.session) signedIn(data.session.user); else showLogin();
   }
   // для тестов
-  window.__sbTest = { stab, rowsOf, applyCloud, boot, onRemote, pushTable, mergeRec, setClient: (c) => { sb = c; }, snap: () => SNAP, local: () => LOCAL, peer: () => PEER, setReady: (v) => { ready = v; }, setEmail: (e) => { email = e; computeRole(); }, flush: () => doPush(), busy: () => !!(pushTimer || pushing || flushTimer || booting) };
+  window.__sbTest = { stab, rowsOf, applyCloud, boot, onRemote, pushTable, mergeRec, setClient: (c) => { sb = c; }, snap: () => SNAP, local: () => LOCAL, peer: () => PEER, setReady: (v) => { ready = v; }, setEmail: (e) => { email = e; computeRole(); }, flush: () => doPush(), busy: () => !!(pushTimer || pushing || flushTimer || booting), state: () => ({ ready, pushing, pushFailed, booting, avail: { ...avail } }) };
   if (!window.__SB_NO_START) start();
 })();

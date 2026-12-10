@@ -18,7 +18,8 @@ const iso = (d) => new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice
 const today = () => uiOpDay();                     // рабочий день: после 15:00 — уже завтрашнее число
 const shiftDay = (s, n) => { const d = new Date(s + 'T00:00:00'); d.setDate(d.getDate() + n); return iso(d); };
 const toast = (m) => { const t = $('#toast'); t.textContent = m; t.style.display = 'block'; setTimeout(() => (t.style.display = 'none'), 2500); };
-const log = (a, d) => { DB.hist.unshift({ t: new Date().toLocaleString('ru-RU'), a, d }); DB.hist = DB.hist.slice(0, 100); };
+// история изменений: кто, когда, что (ui.js → uiLog)
+const log = (a, d, soc) => uiLog(a, d, soc);
 const full = (x) => (x.name + ' ' + x.sur).trim();
 const same = (a, b) => full(a).toLowerCase() === full(b).toLowerCase();
 const key = (e) => String(e.block || '').trim().toUpperCase() + '|' + String(e.room || '').trim();

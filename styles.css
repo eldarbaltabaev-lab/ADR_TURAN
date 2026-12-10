@@ -448,3 +448,9 @@ table.enc td:first-child, table.enc td:nth-child(2) { overflow-wrap: normal; whi
 .nf-i { display: flex; align-items: center; gap: 10px; text-align: left; padding: 8px 10px; border: 1px solid var(--bd, #d0d7de); border-radius: 8px; background: var(--sf, #fff); cursor: pointer; font: inherit; color: inherit }
 .nf-i > span:first-child { flex: 1; min-width: 0 }
 .nf-i:hover { border-color: var(--ac, #2f6feb) }
+/* история изменений */
+.hist-f { align-items: flex-end; margin: 10px 0 12px }
+.hist-f .fld { flex: 1 1 200px }
+.hist-f .fld.sm { flex: 0 0 160px }
+td.nw { white-space: nowrap }
+td.hist-d { white-space: normal; overflow-wrap: anywhere; min-width: 260px; color: var(--tx2) }
