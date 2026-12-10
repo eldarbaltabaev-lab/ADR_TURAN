@@ -258,3 +258,56 @@ function uiAsOf(db, D) {
       return q;
     });
 }
+
+// ───────── УМНЫЙ ПОИСК ПО ФИО ─────────
+// Для людей без табельного № (подрядчики): кириллица = латиница («Сахажанов» = «Sakhazhanov»),
+// порядок слов любой, небольшие опечатки прощаются.
+const UI_TR = Object.fromEntries([...'абвгдеёжзийклмнопрстуфхцчшщъыьэюяәғқңөұүһі'].map((c, i) =>
+  [c, ['a','b','v','g','d','e','e','zh','z','i','i','k','l','m','n','o','p','r','s','t','u','f','kh','ts','ch','sh','sch','','y','','e','yu','ya','a','g','k','n','o','u','u','h','i'][i]]));
+// одно слово → латинский «скелет»: kh→h, zh→j, y→i, двойные буквы — одна и т.д.
+function uiNrm0(s) {
+  let t = [...String(s || '').toLowerCase()].map((c) => UI_TR[c] ?? c).join('').replace(/[^a-z]/g, '');
+  [['sch', 'sh'], ['kh', 'h'], ['dzh', 'j'], ['zh', 'j'], ['ts', 'c'], ['ch', 'c'], ['sh', 's'], ['yu', 'u'], ['iu', 'u'], ['ya', 'a'], ['ia', 'a'], ['ye', 'e'], ['yo', 'o'], ['q', 'k'], ['x', 'ks'], ['w', 'v'], ['y', 'i']]
+    .forEach(([a, b]) => (t = t.split(a).join(b)));
+  return t.replace(/(.)\1+/g, '$1');
+}
+const UI_NRM = new Map();
+const uiNrm = (s) => { s = String(s || ''); let t = UI_NRM.get(s); if (t === undefined) { t = uiNrm0(s); if (UI_NRM.size > 80000) UI_NRM.clear(); UI_NRM.set(s, t); } return t; };
+// расстояние Левенштейна с ранним выходом (нужно только «≤ lim»)
+function uiLev(a, b, lim) {
+  if (Math.abs(a.length - b.length) > lim) return lim + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i]; let mn = i;
+    for (let j = 1; j <= b.length; j++) { cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); if (cur[j] < mn) mn = cur[j]; }
+    if (mn > lim) return lim + 1;
+    prev = cur;
+  }
+  return prev[b.length];
+}
+// насколько текст подходит под запрос: 0 — нет; больше — лучше. Каждое слово запроса должно найтись.
+// Слова с цифрами (таб. №, комната «A1-5») ищутся как есть.
+function uiFind(q, text) {
+  const Q = String(q || '').toLowerCase().split(/\s+/).filter(Boolean);
+  if (!Q.length) return 1;
+  const raw = String(text || '').toLowerCase(), W = raw.split(/[\s,.;:()«»"'\/|-]+/).filter(Boolean).map(uiNrm).filter(Boolean);
+  let score = 0;
+  for (const w of Q) {
+    if (/\d/.test(w) || w.length < 2) { if (!raw.includes(w)) return 0; score += 3; continue; }
+    const s = uiNrm(w);
+    if (!s) { if (!raw.includes(w)) return 0; score += 3; continue; }
+    let best = 0;
+    for (const t of W) {
+      if (t === s) { best = 3; break; }
+      if (t.startsWith(s)) best = Math.max(best, 2);
+      else if (s.length >= 4 && best < 1) {                    // опечатка: во всём слове или в его начале (человек ещё печатает)
+        const lim = s.length >= 8 ? 2 : 1;
+        if (uiLev(s, t, lim) <= lim || (s.length >= 5 && uiLev(s, t.slice(0, s.length), lim) <= lim)) best = 1;
+      }
+    }
+    if (!best && raw.includes(w)) best = 2;
+    if (!best) return 0;
+    score += best;
+  }
+  return score;
+}
