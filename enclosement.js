@@ -60,7 +60,7 @@ const WD = ['воскресенье', 'понедельник', 'вторник'
 function render() {
   const q = S.q.toLowerCase().trim();
   const all = DB.enc.filter((e) => e.date === S.date && !e.del);
-  const ev = all.filter((e) => !q || (full(e) + ' ' + e.emp + ' ' + e.comp + ' ' + e.block + ' ' + e.room).toLowerCase().includes(q)).sort((a, b) => a.n - b.n);
+  const ev = all.filter((e) => !q || uiFind(q, full(e) + ' ' + (e.mid || '') + ' ' + e.emp + ' ' + e.comp + ' ' + e.block + ' ' + e.room + ' ' + e.block + '-' + e.room)).sort((a, b) => a.n - b.n);
   const own = all.filter((e) => !vgOf(e)), nVg = all.length - own.length;
   const I = own.filter((e) => e.type === 'in'), O = own.filter((e) => e.type === 'out');
   const di = I.filter((e) => e.done).length, dout = O.filter((e) => e.done).length;
@@ -97,8 +97,9 @@ function openAdd() {
   let m = document.getElementById('am');
   if (!m) { m = document.createElement('div'); m.id = 'am'; m.className = 'pk'; m.onclick = (e) => { if (e.target === m) closeAdd(); }; document.body.appendChild(m); }
   const f = (l, i) => `<label class="fld"><span>${l}</span>${i}</label>`;
-  m.innerHTML = `<div class="pkb" style="max-width:720px"><div class="mh"><div><h2>Новая запись</h2><div class="mu">на ${fmtD(S.date)} · табельный номер + Enter — данные подставятся из проживания</div></div>
+  m.innerHTML = `<div class="pkb" style="max-width:720px"><div class="mh"><div><h2>Новая запись</h2><div class="mu">на ${fmtD(S.date)} · найдите по ФИО или введите табельный номер + Enter — данные подставятся</div></div>
     <button class="b g ic x" onclick="closeAdd()">${ico('x')}</button></div>
+    <div class="nf"><div class="nf-in">${ico('search', 'sm')}<input id="nf-a" placeholder="Поиск по ФИО — для подрядчиков без таб. № (можно по-русски или латиницей)" oninput="clearTimeout(window.nft);window.nft=setTimeout(encFind,200)" autocomplete="off"></div><div id="nf-a-r" class="nf-r"></div></div>
     <div class="grid3">
       ${f('Тип', '<select id="ft"><option value="in">Прибытие</option><option value="out">Отправление</option></select>')}
       ${f('Время', '<input id="fm" placeholder="18:40 / DAY SHIFT">')}
@@ -127,11 +128,58 @@ const setDate = (n) => { S.date = shiftDay(S.date, n); render(); };
 function lookup() {
   const e = $('#fe').value.trim().toLowerCase();
   if (!e) return;
-  const p = DB.people.find((x) => String(x.emp).trim().toLowerCase() === e) || DB.book.find((x) => String(x.emp).trim().toLowerCase() === e);
-  if (!p) return toast('Табельный № не найден в проживании');
+  let p = DB.people.find((x) => String(x.emp).trim().toLowerCase() === e) || DB.book.find((x) => String(x.emp).trim().toLowerCase() === e);
+  if (!p) { const s = (DB.staff || []).find((x) => String(x.e).trim().toLowerCase() === e); if (s) p = { name: s.n, sur: s.s, emp: s.e, comp: s.c, key: s.k || assignedFor({ name: s.n, sur: s.s, emp: s.e })?.key || '' }; }
+  if (!p) return toast('Табельный № не найден в проживании и справочнике');
   $('#fn').value = p.name; $('#fu').value = p.sur; $('#fc').value = p.comp || '';
   if (p.key) { const [b, r] = p.key.split('|'); $('#fb').value = b; $('#fr').value = r; }
   toast('Данные подставлены: ' + full(p));
+}
+// поиск по ФИО в «Добавить вручную»: проживающие, недавно выехавшие, справочник, брони, рейтинг
+function encSources() {
+  const out = [], seen = new Set();
+  const add = (src, x, more) => {
+    if (!x || !(x.name || x.sur)) return;
+    const id = (x.emp ? 'e' + String(x.emp).trim() : 'n' + full(x).split(/\s+/).map(uiNrm).sort().join(' ')) + (src === 'live' ? '|' + x.id : '');
+    if (seen.has(id)) return;
+    seen.add(id);
+    out.push({ src, name: x.name || '', sur: x.sur || '', emp: x.emp || '', comp: x.comp || '', ...more });
+  };
+  DB.people.forEach((p) => add('live', p, { key: p.key, out: p.out }));
+  (DB.left || []).slice().reverse().forEach((p) => add('left', p, { key: p.key, gone: p.gone }));
+  (DB.staff || []).forEach((s) => add('staff', { name: s.n, sur: s.s, emp: s.e, comp: s.c }, { f: s.f, key: s.k, sw: s.w, sx: s.x }));
+  (DB.book || []).forEach((b) => add('book', b, { key: b.key, from: b.from }));
+  Object.values(DB.rating || {}).forEach((r) => add('rate', r));
+  return out;
+}
+function encWhere(x) {
+  const ar = x.src !== 'live' ? assignedFor(x) : null;
+  if (x.src === 'live') return `<span class="c g">живёт ${kd(x.key)}</span>`;
+  if (x.src === 'left') return `<span class="c">выехал ${new Date(x.gone).toLocaleDateString('ru-RU').slice(0, 5)}${x.key ? ' из ' + kd(x.key) : ''}</span>`;
+  if (x.src === 'book') return `<span class="c y">бронь ${kd(x.key)}</span>`;
+  if (x.src === 'staff') return `<span class="c a">справочник${x.key ? ' · закреплён ' + kd(x.key) : x.sw && x.sw !== CAMP.id ? ' · ' + esc(vgT(x.sw)) : ''}${x.sx ? ' · ' + esc(x.sx) : ''}</span>`;
+  return ar ? `<span class="c a">закреплён ${kd(ar.key)}</span>` : '<span class="c">был в лагере (рейтинг)</span>';
+}
+function encFind() {
+  const q = $('#nf-a').value.trim(), box = $('#nf-a-r');
+  if (q.length < 2) { box.innerHTML = ''; return; }
+  const L = (S.nf = encSources().map((x) => ({ ...x, sc: uiFind(q, full(x) + ' ' + (x.f || '') + ' ' + x.emp + ' ' + x.comp) })).filter((x) => x.sc).sort((a, b) => b.sc - a.sc).slice(0, 8));
+  box.innerHTML = L.map((x, i) => { const rt = rtGet(DB, x); return `<button class="nf-i" onclick="encPick(${i})"><span><b>${esc(full(x))}</b>${x.f ? ` <span class="mu">${esc(x.f)}</span>` : ''}<br><span class="mu">${[x.emp && 'таб. ' + esc(x.emp), esc(x.comp)].filter(Boolean).join(' · ') || 'компания не указана'}</span></span>${encWhere(x)}${rt?.s ? `<span class="c ${rt.s <= 2 ? 'r' : 'g'}">★ ${rt.s}/5</span>` : ''}</button>`; }).join('')
+    || '<div class="mu" style="padding:8px 2px">Никого не найдено — заполните данные вручную</div>';
+}
+function encPick(i) {
+  const x = (S.nf || [])[i];
+  if (!x) return;
+  $('#fn').value = x.name; $('#fu').value = x.sur;
+  if (x.emp) $('#fe').value = x.emp;
+  if (x.comp) $('#fc').value = x.comp;
+  // комната: где живёт → закреплённая → из справочника → из брони
+  const k = (x.src === 'live' && x.key) || assignedFor(x)?.key || x.key || '';
+  if (k && k.includes('|')) { const [b, r] = k.split('|'); $('#fb').value = b; $('#fr').value = r; }
+  if (x.src === 'live' && x.out && $('#fo')) $('#fo').value = x.out;
+  if (x.src === 'live' && $('#ft').value === 'in') toast(full(x) + ' уже живёт в ' + kd(x.key) + ' — проверьте тип записи');
+  else { const rt = rtGet(DB, x); toast('Данные подставлены: ' + full(x) + (rt && rt.s <= 2 ? ` · ⚠ рейтинг ${rt.s}/5` : '')); }
+  $('#nf-a-r').innerHTML = ''; $('#nf-a').value = '';
 }
 function addEv() {
   const e = { id: 0, type: $('#ft').value, date: S.date, time: $('#fm').value.trim(), name: $('#fn').value.trim(), sur: $('#fu').value.trim(), emp: $('#fe').value.trim(), comp: $('#fc').value.trim(), block: $('#fb').value.trim(), room: $('#fr').value.trim(), out: $('#fo').value, done: false };
