@@ -65,21 +65,32 @@ function uiNav(p) {
     return;
   }
   if (onEnc || typeof go !== 'function') {
-    try {
-      if (window.opener && !window.opener.closed && /index\.html|\/$/.test(window.opener.location.pathname)) {
-        window.opener.location.hash = p;
-        window.opener.focus();
-        return;
-      }
-    } catch (e) {}
-    location.href = 'index.html#' + p;
+    // Enclosement работает рядом с «Проживанием»: открываем страницу во вкладке «Проживания» (она становится активной),
+    // а Enclosement остаётся открытым. Вкладка уже открыта — меняется только #страница, без перезагрузки
+    const m = uiMainTab(), url = (m ? m.location.href.split('#')[0] : 'index.html') + '#' + p;
+    const w = window.open(url, CAMP.id + '-main');
+    if (w) w.focus(); else location.href = 'index.html#' + p;
     return;
   }
   go(p);
 }
+// вкладка «Проживания» этого городка, из которой открыт Enclosement (если она ещё открыта)
+function uiMainTab() {
+  try { const o = window.opener; return o && !o.closed && o.CAMP && o.CAMP.id === CAMP.id && o.document.body.dataset.page !== 'enc' ? o : null; } catch (e) { return null; }
+}
 
-// имя вкладки «Проживания»: ссылка из Enclosement (target="turan-main") откроет именно её, а не новую
+// имя вкладки «Проживания»: ссылка из Enclosement откроет именно её, а не новую
 if (document.body.dataset.page !== 'enc') window.name = CAMP.id + '-main';
+// enclosement.html у всех городков одинаковый (target="turan-main"): цель ссылки — вкладка «Проживания» этого городка.
+// Если «Проживание» уже открыто, ссылка ведёт на его текущий адрес с #страницей — вкладка переключается без перезагрузки
+function uiMainLinks() {
+  document.querySelectorAll('a[target$="-main"]').forEach((a) => {
+    const h0 = a.getAttribute('href');
+    a.target = CAMP.id + '-main';
+    a.addEventListener('click', () => { const m = uiMainTab(); a.href = m && m.location.hash ? m.location.href : h0; });
+  });
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', uiMainLinks); else uiMainLinks();   // ui.js подключён до шапки
 
 (function renderSide() {
   const el = document.getElementById('side');
@@ -280,7 +291,8 @@ const UI_TR = Object.fromEntries([...'абвгдеёжзийклмнопрсту
   [c, ['a','b','v','g','d','e','e','zh','z','i','i','k','l','m','n','o','p','r','s','t','u','f','kh','ts','ch','sh','sch','','y','','e','yu','ya','a','g','k','n','o','u','u','h','i'][i]]));
 // одно слово → латинский «скелет»: kh→h, zh→j, y→i, двойные буквы — одна и т.д.
 function uiNrm0(s) {
-  let t = [...String(s || '').toLowerCase()].map((c) => UI_TR[c] ?? c).join('').replace(/[^a-z]/g, '');
+  // двойные буквы схлопываем и до замен: «Iuliia» → «iulia» → «ula», как «Юлия» (иначе после «ia» → «a» остаётся «ulia»)
+  let t = [...String(s || '').toLowerCase()].map((c) => UI_TR[c] ?? c).join('').replace(/[^a-z]/g, '').replace(/(.)\1+/g, '$1');
   [['sch', 'sh'], ['kh', 'h'], ['dzh', 'j'], ['zh', 'j'], ['ts', 'c'], ['ch', 'c'], ['sh', 's'], ['yu', 'u'], ['iu', 'u'], ['ya', 'a'], ['ia', 'a'], ['ye', 'e'], ['yo', 'o'], ['q', 'k'], ['x', 'ks'], ['w', 'v'], ['y', 'i']]
     .forEach(([a, b]) => (t = t.split(a).join(b)));
   return t.replace(/(.)\1+/g, '$1');

@@ -1,6 +1,11 @@
 // sync.js — общая база Supabase: вход, отправка изменений, приём чужих в реальном времени.
 // Подключается ПОСЛЕ script.js (в index.html) и ПОСЛЕ travel.js (в enclosement.html).
 // Локальный кэш (localStorage 'turan3') остаётся: без интернета сайт работает, данные уйдут при появлении связи.
+//
+// Вкладки одного браузера. «Проживание» и Enclosement работают рядом, у каждой вкладки своя копия базы в памяти.
+// Вкладки передают друг другу только изменённые записи (BroadcastChannel), а в облако каждая отправляет только
+// то, что изменили в ней самой. Всю базу из localStorage вкладки друг у друга не перечитывают: раньше вкладка
+// со старой копией затирала свежие записи и отправляла в облако старые версии — чужие правки откатывались.
 (function () {
   const SB_URL = 'https://icvivxzjqegkmyblohxm.supabase.co';
   const SB_KEY = 'sb_publishable_TNIXU5f0j7TTGeeYAjbopQ_55Rt2mq_';
@@ -42,20 +47,44 @@
     return (lastId = n);
   };
 
-  let sb = null, SNAP = {}, ready = false, pushing = false, again = false, pushTimer = null;
-  let subscribed = false, wasSubscribed = false, uiTimer = null, pendingUI = false;
+  // SNAP  — какой эта вкладка знает базу в облаке (по каждой записи — JSON);
+  // LOCAL — какой она видит свою базу после последней сверки: разница LOCAL ↔ SNAP — то, что ещё надо отправить;
+  // PEER  — записи, изменённые в соседней вкладке и ещё не подтверждённые облаком: их отправляет та вкладка;
+  // RECENT — недавно отправленные отсюда записи с версией «до»: чтобы слить встречные правки с другого компьютера;
+  // INFLIGHT — отправляются прямо сейчас (для «базы» в localStorage — версия до отправки).
+  let sb = null, SNAP = {}, LOCAL = {}, ready = false, pushing = false, again = false, pushTimer = null, pushFailed = false;
+  const PEER = new Map(), RECENT = new Map(), INFLIGHT = new Map();
+  // правки этой вкладки до первого удачного входа в облако (сайт открыт без связи): после входа — поверх данных облака и в облако
+  const PRE = new Map();
+  const K = (t, id) => t + '\u0001' + id;
+  const MERGE_MS = 5000;                      // окно, в котором чужая версия считается встречной правкой, а не новой
+  let subscribed = false, wasSubscribed = false, live = false, uiTimer = null, pendingUI = false;
   const lsGet = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
   const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
   // «база» — какой этот компьютер последний раз видел облако (по каждой записи — короткий отпечаток).
   // Нужна, чтобы при входе с неотправленными изменениями отличить «я изменил» от «другие удалили»:
   // без неё старая копия возвращала в облако удалённые записи — отсюда дубли после повторного импорта ADR.
   const hsh = (str) => { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); };
-  const saveBase = () => { const o = {}; for (const t in SNAP) { const m = (o[t] = {}); SNAP[t].forEach((j, id) => (m[id] = hsh(j))); } lsSet(LS_BASE, JSON.stringify(o)); };
+  const saveBase = () => {
+    const o = {};
+    for (const t in SNAP) { const m = (o[t] = {}); SNAP[t].forEach((j, id) => (m[id] = hsh(j))); }
+    // ещё не дошедшее до облака — в «базе» прежняя версия: при входе после сбоя оно отправится снова
+    INFLIGHT.forEach((was, k) => { const i = k.indexOf('\u0001'), t = k.slice(0, i), id = k.slice(i + 1), m = o[t] || (o[t] = {}); if (was === undefined) delete m[id]; else m[id] = hsh(was); });
+    lsSet(LS_BASE, JSON.stringify(o));
+  };
   const persist = () => { clearTimeout(persistTimer); persistTimer = null; lsSet(LS, JSON.stringify(DB)); lsSet(LS_TS, JSON.stringify(TS)); if (ready) saveBase(); };
   // при потоке изменений из облака (кто-то загрузил ADR) сохраняем на диск один раз, а не на каждую строку
   let persistTimer = null;
   const persistSoon = () => { if (!persistTimer) persistTimer = setTimeout(persist, 400); };
-  window.addEventListener('pagehide', () => { if (persistTimer) persist(); });
+  // закрытие вкладки: своё неотправленное передаём соседней вкладке — она отправит
+  window.addEventListener('pagehide', () => {
+    try {
+      if (needFlush || flushTimer) flushLocal();
+      const own = ownPending();
+      if (own.length) post({ k: 'bye', ch: own });
+    } catch (e) {}
+    if (persistTimer) persist();
+  });
   // время последнего изменения в облаке по каждой таблице: при следующем входе скачиваем только то, что новее
   let TS = {};
   try { TS = JSON.parse(lsGet(LS_TS) || '{}') || {}; } catch (e) { TS = {}; }
@@ -111,47 +140,188 @@
     if (t === 'people') DB.left = (DB.left || []).filter((x) => String(x.id) !== id);
   }
 
-  // ───────── отправка изменений ─────────
-  function sbPush() {
-    lsSet(LS_DIRTY, '1');
+  // ───────── свои изменения: сверка, соседние вкладки, отправка ─────────
+  // Сайт меняет DB и вызывает save() → sbPush(). Сверка (flushLocal) находит изменённые записи (DB ↔ LOCAL),
+  // сразу передаёт их соседним вкладкам, а отправка в облако идёт через 0,5 с пачкой.
+  let needFlush = false, flushTimer = null;
+  function flushLocal() {
+    clearTimeout(flushTimer); flushTimer = null; needFlush = false;
+    const ch = [];
+    // «только просмотр»: данные лагеря не меняются (откатываются), сверяем только комментарии и сообщения
+    (window.sbRole === 'viewer' ? TABLES.filter((t) => SOCIAL.has(t)) : TABLES).forEach((t) => {
+      const cur = rowsOf(t), prev = LOCAL[t] || new Map();
+      cur.forEach((j, id) => { if (prev.get(id) !== j) { ch.push([t, id, j]); PEER.delete(K(t, id)); } });
+      if (t !== 'kv') prev.forEach((_, id) => { if (!cur.has(id)) { ch.push([t, id, null]); PEER.delete(K(t, id)); } });
+      LOCAL[t] = cur;
+    });
+    if (ch.length) { if (!ready) ch.forEach((c) => PRE.set(K(c[0], c[1]), c)); post({ k: 'chg', ch }); }
+    return ch.length;
+  }
+  function schedulePush() {
     if (!ready) return;
     clearTimeout(pushTimer);
     pushTimer = setTimeout(doPush, 500);
     badge('pending');
   }
+  function sbPush() {
+    lsSet(LS_DIRTY, '1');
+    needFlush = true;
+    clearTimeout(flushTimer);
+    flushTimer = setTimeout(() => { flushLocal(); schedulePush(); }, 25);
+  }
   async function pushTable(t) {
     if (!avail[t] || (window.sbRole === 'viewer' && !SOCIAL.has(t))) return;   // просмотр: данные лагеря не отправляем
-    const cur = rowsOf(t), prev = SNAP[t] || new Map(), up = [], del = [];
-    cur.forEach((j, id) => { if (prev.get(id) !== j) up.push({ id, data: JSON.parse(j) }); });
-    if (t !== 'kv') prev.forEach((j, id) => { if (!cur.has(id)) del.push(id); });
+    const cur = LOCAL[t] || new Map(), prev = SNAP[t] || (SNAP[t] = new Map()), up = [], del = [];
+    // отправляем только своё: изменённое в соседней вкладке отправит она сама
+    cur.forEach((j, id) => { if (prev.get(id) !== j && !PEER.has(K(t, id))) up.push([id, j]); });
+    if (t !== 'kv') prev.forEach((j, id) => { if (!cur.has(id) && !PEER.has(K(t, id))) del.push(id); });
     if (!up.length && !del.length) return;
-    SNAP[t] = cur;
+    // отмечаем как отправленное заранее: эхо своей же отправки из облака — не чужая правка
+    const now = Date.now();
+    up.forEach(([id, j]) => { const k = K(t, id), was = prev.get(id); INFLIGHT.set(k, was); RECENT.set(k, { anc: was, at: now }); prev.set(id, j); });
+    del.forEach((id) => { const k = K(t, id), was = prev.get(id); INFLIGHT.set(k, was); RECENT.set(k, { anc: was, at: now, del: true }); prev.delete(id); });
     try {
-      for (let i = 0; i < up.length; i += 400) { const { error } = await sb.from(T(t)).upsert(up.slice(i, i + 400)); if (error) throw error; }
+      for (let i = 0; i < up.length; i += 400) { const { error } = await sb.from(T(t)).upsert(up.slice(i, i + 400).map(([id, j]) => ({ id, data: JSON.parse(j) }))); if (error) throw error; }
       for (let i = 0; i < del.length; i += 200) { const { error } = await sb.from(T(t)).delete().in('id', del.slice(i, i + 200)); if (error) throw error; }
-    } catch (e) { SNAP[t] = prev; throw e; }
+      const at = Date.now();
+      up.forEach(([id]) => { const r = RECENT.get(K(t, id)); if (r) r.at = at; });
+      del.forEach((id) => { const r = RECENT.get(K(t, id)); if (r) r.at = at; });
+    } catch (e) {
+      // не ушло — возвращаем прежнюю отметку (если облако за это время не прислало новую версию)
+      const S_ = SNAP[t] || new Map();
+      up.forEach(([id, j]) => { const k = K(t, id), w = INFLIGHT.get(k); if (S_.get(id) === j) { if (w === undefined) S_.delete(id); else S_.set(id, w); } RECENT.delete(k); });
+      del.forEach((id) => { const k = K(t, id), w = INFLIGHT.get(k); if (!S_.has(id) && w !== undefined) S_.set(id, w); RECENT.delete(k); });
+      throw e;
+    } finally {
+      up.forEach(([id]) => INFLIGHT.delete(K(t, id)));
+      del.forEach((id) => INFLIGHT.delete(K(t, id)));
+    }
   }
   async function doPush() {
-    pushTimer = null;
+    clearTimeout(pushTimer); pushTimer = null;
     if (pushing) { again = true; return; }
     pushing = true;
     try {
-      do { again = false; for (const t of TABLES) await pushTable(t); } while (again);
-      lsSet(LS_DIRTY, '0'); persistSoon(); badge('ok');
-    } catch (e) { badge('err', e.message || String(e)); }
+      do { again = false; flushLocal(); for (const t of TABLES) await pushTable(t); } while (again || needFlush);
+      pushFailed = false;
+      // флаг «есть неотправленное» общий для вкладок: снимаем, только если и у соседних всё отправлено
+      if (!PEER.size) lsSet(LS_DIRTY, '0');
+      persistSoon(); badge('ok');
+    } catch (e) { pushFailed = true; badge('err', e.message || String(e)); }
     finally { pushing = false; }
   }
+  // своё, ещё не дошедшее до облака (для соседней вкладки — при её открытии и при закрытии этой)
+  function ownPending() {
+    const ch = [];
+    if (!ready) return ch;
+    TABLES.forEach((t) => {
+      if (!avail[t]) return;
+      const L_ = LOCAL[t] || new Map(), S_ = SNAP[t] || new Map();
+      L_.forEach((j, id) => { if (S_.get(id) !== j && !PEER.has(K(t, id))) ch.push([t, id, j]); });
+      if (t !== 'kv') S_.forEach((_, id) => { if (!L_.has(id) && !PEER.has(K(t, id))) ch.push([t, id, null]); });
+    });
+    return ch;
+  }
+  // режим «только просмотр»: вернуть данные лагеря, как были (комментарии и сообщения — не трогаем)
+  window.sbRevert = function () {
+    let n = 0;
+    TABLES.forEach((t) => {
+      if (SOCIAL.has(t)) return;
+      const L_ = LOCAL[t] || new Map(), cur = rowsOf(t);
+      cur.forEach((j, id) => {
+        const l = L_.get(id);
+        if (l === j) return;
+        n++;
+        if (l !== undefined) dbPut(t, id, JSON.parse(l));
+        else if (t === 'kv') delete DB[id];
+        else dbRemove(t, id);
+      });
+      L_.forEach((l, id) => { if (!cur.has(id)) { dbPut(t, id, JSON.parse(l)); n++; } });
+    });
+    return n;
+  };
+
+  // ───────── соседние вкладки этого браузера ─────────
+  const TAB = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  const LS_MSG = LS + '_msg';
+  let bc = null, msgN = 0;
+  try { bc = new BroadcastChannel(LS + '_tabs'); bc.onmessage = (e) => onPeer(e.data); } catch (e) { bc = null; }
+  if (!bc) window.addEventListener('storage', (e) => { if (e.key === LS_MSG && e.newValue) { try { onPeer(JSON.parse(e.newValue)); } catch (x) {} } });
+  function post(m) {
+    m.from = TAB; m.n = ++msgN;
+    try { if (bc) bc.postMessage(m); else lsSet(LS_MSG, JSON.stringify(m)); } catch (e) { console.warn('sync: вкладки', e); }
+  }
+  function onPeer(m) {
+    if (!m || m.from === TAB) return;
+    if (m.k === 'hello') { const ch = ownPending(); if (ch.length) post({ k: 'chg', ch }); return; }
+    if ((m.k === 'chg' || m.k === 'bye') && Array.isArray(m.ch)) applyPeer(m.ch, m.k === 'bye');
+  }
+  // изменения из соседней вкладки: применяем к своей копии; в облако их отправляет та вкладка,
+  // а если она закрылась, не успев (bye), — эта
+  function applyPeer(list, take) {
+    if (needFlush) flushLocal();             // своё несверенное — сначала зафиксировать
+    let n = 0, roles = false;
+    const now = Date.now();
+    list.forEach(([t, id, j]) => {
+      if (!TABLES.includes(t)) return;
+      const L_ = LOCAL[t] || (LOCAL[t] = new Map()), k = K(t, id), cur = L_.get(id);
+      if (j === null) { if (cur !== undefined) { if (t === 'kv') delete DB[id]; else dbRemove(t, id); L_.delete(id); n++; } }
+      else if (cur !== j) { dbPut(t, id, JSON.parse(j)); L_.set(id, j); n++; if (t === 'kv' && id === 'roles') roles = true; }
+      const S_ = SNAP[t], srv = S_ ? S_.get(id) : undefined;
+      if (take || !avail[t] || (j === null ? srv === undefined : srv === j)) PEER.delete(k);
+      else PEER.set(k, now);
+    });
+    if (roles) computeRole();
+    if (n) { persistSoon(); notify(); }
+    if (take) schedulePush();
+  }
+  window.sbLive = true;                      // script.js / enclosement.js: свежесть данных обеспечивает sync.js
+  TABLES.forEach((t) => (LOCAL[t] = rowsOf(t)));
+  post({ k: 'hello' });
 
   // ───────── приём чужих изменений ─────────
+  // Слияние по полям: base — версия, от которой шли обе правки; mine — наша; theirs — пришедшая; sent — что облако
+  // знало от нас. Поле, которое меняли только мы, остаётся нашим; только они — берётся их; меняли оба — побеждает
+  // более поздняя правка (наша неотправленная — позже пришедшей, наша уже отправленная — раньше).
+  const sv = (x) => (x === undefined ? '\u0000' : stab(x));
+  function mergeRec(base, mine, theirs, sent) {
+    const o = {}, keys = new Set([...Object.keys(base || {}), ...Object.keys(mine || {}), ...Object.keys(theirs || {})]);
+    keys.forEach((f) => {
+      const A = sv(base && base[f]), M = sv(mine[f]), Th = sv(theirs[f]), P = sv(sent && sent[f]);
+      const v = Th === A ? mine[f] : M === A || M === Th || M === P ? theirs[f] : mine[f];
+      if (v !== undefined) o[f] = v;
+    });
+    return o;
+  }
   function onRemote(t, p) {
     const id = p.eventType === 'DELETE' ? p.old && p.old.id : p.new && p.new.id;
     if (id == null) return;
-    const S_ = SNAP[t] || (SNAP[t] = new Map());
-    if (p.new && p.new.updated_at) { seen(t, p.new.updated_at); persistSoon(); }
-    if (p.eventType === 'DELETE') { if (!S_.has(id)) return; S_.delete(id); dbRemove(t, id); }
-    else { const j = stab(p.new.data); if (S_.get(id) === j) return; S_.set(id, j); dbPut(t, id, p.new.data); }
+    if (needFlush) flushLocal();             // свои несверенные правки — сначала зафиксировать, иначе чужая запись их перекроет
+    const S_ = SNAP[t] || (SNAP[t] = new Map()), L_ = LOCAL[t] || (LOCAL[t] = new Map()), k = K(t, id);
+    if (p.new && p.new.updated_at) seen(t, p.new.updated_at);
+    persistSoon();
+    if (p.eventType === 'DELETE') {
+      if (!S_.has(id) && !L_.has(id)) return;
+      S_.delete(id); PEER.delete(k);         // удаление побеждает правки
+      if (L_.has(id)) { L_.delete(id); dbRemove(t, id); }
+    } else {
+      const j = stab(p.new.data), old = S_.get(id);
+      if (old === j) return;                 // эхо своей отправки или ничего нового
+      S_.set(id, j);
+      if (t === 'kv' && id === 'rating' && avail.rates) return;
+      const loc = L_.get(id), r = RECENT.get(k), fresh = !!r && Date.now() - r.at < MERGE_MS, anc = fresh ? r.anc : old;
+      let res = j;
+      if (loc === undefined) { if (old !== undefined || (fresh && r.del)) res = undefined; }   // мы удалили — удаление уйдёт ещё раз
+      else if (loc !== j && loc !== anc) res = anc === undefined ? (loc === old ? j : loc) : stab(mergeRec(JSON.parse(anc), JSON.parse(loc), p.new.data, old === undefined ? null : JSON.parse(old)));
+      if (res === undefined) { if (!PEER.has(k)) schedulePush(); }
+      else {
+        if (res !== loc) { L_.set(id, res); dbPut(t, id, res === j ? p.new.data : JSON.parse(res)); }
+        if (res === j) PEER.delete(k);
+        else if (!PEER.has(k)) schedulePush();   // слили свою и чужую правки — отправить результат
+      }
+    }
     if (t === 'kv' && id === 'roles') computeRole();
-    persistSoon(); notify();
+    notify();
   }
   // перерисовать экран, но не мешать, пока человек печатает в поле
   function notify() {
@@ -261,15 +431,34 @@
     a.download = 'turan_local_backup_' + new Date().toISOString().slice(0, 10) + '.json';
     a.click();
   }
+  // после входа: своя копия сверена с облаком — с неё и считаем дальнейшие изменения
+  function resyncLocal() { TABLES.forEach((t) => (LOCAL[t] = rowsOf(t))); PEER.clear(); }
+  // вход в облако; если связи нет — повторяем сами (через 5, 15, 30, 60 с и сразу, как появится сеть)
+  let booting = false, bootTries = 0, retryTimer = null, lastSilent = false, bootAsked = false;
+  const RETRY = [5, 15, 30, 60];
   async function boot(silent) {
+    if (booting) return;
+    booting = true; bootAsked = true; lastSilent = !!silent;
+    clearTimeout(retryTimer); retryTimer = null;
+    let res = false;
+    try { res = await bootRun(silent); } catch (e) { console.warn('sync: вход', e); badge('err', e.message || String(e)); res = false; }
+    finally { booting = false; }
+    if (res === false) {
+      const s = RETRY[Math.min(bootTries++, RETRY.length - 1)];
+      retryTimer = setTimeout(() => boot(lastSilent), s * 1000);
+    } else bootTries = 0;
+  }
+  window.addEventListener('online', () => { if (bootAsked && retryTimer && !booting) { clearTimeout(retryTimer); retryTimer = null; boot(lastSilent); } });
+  async function bootRun(silent) {
     badge('load');
     const localHas0 = (DB.people && DB.people.length) || Object.keys(DB.rooms || {}).length;
     if (hasTs && localHas0 && lsGet(LS_SYNC) === '1' && lsGet(LS_DIRTY) !== '1' && Object.keys(TS).length) {
       try {
         await bootQuick();
         computeRole();
+        resyncLocal(); PRE.clear();
         ready = true; persist(); notify(); subscribe(); badge('ok');
-        return;
+        return true;
       } catch (e) { console.warn('sync: быстрый вход не удался, загружаем всё', e); }
     }
     const raw = {};
@@ -278,7 +467,7 @@
         try { raw[t] = await fetchAll(t); avail[t] = true; }
         catch (e) { if (!OPTIONAL.has(t)) throw e; raw[t] = []; avail[t] = false; console.warn('sync: таблицы ' + t + ' нет в базе — комментарии/сообщения выключены'); }
       }
-    } catch (e) { badge('err', e.message || String(e)); return; }
+    } catch (e) { badge('err', e.message || String(e)); return false; }
     // перенос рейтинга из kv в таблицу rates: таблица пуста, а в kv оценки есть
     const kvRating = raw.kv.find((r) => r.id === 'rating');
     let migrate = false;
@@ -297,10 +486,15 @@
       if (localHas && (silent || confirm('В облаке пока пусто. Загрузить в облако данные из этого браузера?'))) { SNAP = {}; push = true; }
       else SNAP = {};
     } else if (localHas && !synced && !silent) {
-      if (!confirm('В облаке уже есть данные. Они ЗАМЕНЯТ данные этого браузера (копия будет скачана). Продолжить?')) { badge('off', 'синхронизация выключена'); return; }
+      if (!confirm('В облаке уже есть данные. Они ЗАМЕНЯТ данные этого браузера (копия будет скачана). Продолжить?')) { badge('off', 'синхронизация выключена'); return 'off'; }
       downloadLocalBackup(); applyCloud(raw, 'replace');
     } else if (synced && dirty) { push = merge3(raw); }
     else applyCloud(raw, 'replace');
+    // браузер ещё ни разу не входил в облако, а сайт уже открыт без связи: сделанное в этой вкладке до входа —
+    // новая работа, а не старая копия; основа — облако, эти правки — поверх него и в облако.
+    // Если входил раньше, свои правки находит merge3 (по отметке прошлой синхронизации)
+    if (PRE.size && !synced) { PRE.forEach(([t, id, j]) => { if (j === null) dbRemove(t, id); else dbPut(t, id, JSON.parse(j)); }); console.info('sync: правки до первого входа —', PRE.size); push = true; }
+    PRE.clear();
     if (migrate) {
       try {
         const rows = raw.rates;
@@ -310,9 +504,11 @@
       } catch (e) { console.warn('sync: перенос рейтинга не удался, повторим при следующем входе', e); }
     }
     computeRole();
+    resyncLocal();
     ready = true; lsSet(LS_SYNC, '1'); persist(); notify();
     subscribe();
     if (push) sbPush(); else badge('ok');
+    return true;
   }
   function subscribe() {
     if (subscribed) return;
@@ -320,8 +516,8 @@
     const ch = sb.channel(CAMP.id + '-sync');
     TABLES.filter((t) => avail[t]).forEach((t) => ch.on('postgres_changes', { event: '*', schema: 'public', table: T(t) }, (p) => onRemote(t, p)));
     ch.subscribe((status) => {
-      if (status === 'SUBSCRIBED') { if (wasSubscribed) boot(true); wasSubscribed = true; }   // после обрыва связи — догружаем пропущенное
-      else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') badge('err', status);
+      if (status === 'SUBSCRIBED') { live = true; if (wasSubscribed) boot(true); wasSubscribed = true; }   // после обрыва связи — догружаем пропущенное
+      else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') { live = false; badge('err', status); }
     });
   }
 
@@ -410,7 +606,14 @@
   };
 
   window.addEventListener('beforeunload', (e) => { if (pushTimer || pushing) { e.preventDefault(); e.returnValue = ''; } });
-  setInterval(() => { if (ready && lsGet(LS_DIRTY) === '1' && !pushing && !pushTimer) doPush(); }, 15000);
+  setInterval(() => {
+    const now = Date.now();
+    RECENT.forEach((r, k) => { if (now - r.at > 20000) RECENT.delete(k); });
+    // соседняя вкладка изменила запись, но за 30 с облако её так и не получило (вкладка зависла или закрылась
+    // без прощания) — отправляем сами. Только при живой связи: иначе своя копия может быть неполной.
+    if (live && ready) { let took = 0; PEER.forEach((at, k) => { if (now - at > 30000) { PEER.delete(k); took++; } }); if (took) schedulePush(); }
+    if (ready && (pushFailed || lsGet(LS_DIRTY) === '1') && !pushing && !pushTimer) doPush();
+  }, 15000);
 
   async function start() {
     if (!window.supabase) return badge('err', 'не загрузилась библиотека Supabase');
@@ -427,6 +630,6 @@
     if (data && data.session) signedIn(data.session.user); else showLogin();
   }
   // для тестов
-  window.__sbTest = { stab, rowsOf, applyCloud, boot, onRemote, pushTable, setClient: (c) => { sb = c; }, snap: () => SNAP, setReady: (v) => { ready = v; }, setEmail: (e) => { email = e; computeRole(); }, flush: () => doPush(), busy: () => !!(pushTimer || pushing) };
+  window.__sbTest = { stab, rowsOf, applyCloud, boot, onRemote, pushTable, mergeRec, setClient: (c) => { sb = c; }, snap: () => SNAP, local: () => LOCAL, peer: () => PEER, setReady: (v) => { ready = v; }, setEmail: (e) => { email = e; computeRole(); }, flush: () => doPush(), busy: () => !!(pushTimer || pushing || flushTimer || booting) };
   if (!window.__SB_NO_START) start();
 })();

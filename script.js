@@ -208,8 +208,6 @@ const deptOut = (p) => [p.dept, p.wk === 'day' ? 'день' : p.wk === 'night' ?
 const adrNm = (x) => { const a = String(x || '').split(/\s+/).filter(Boolean), w = a.filter((t) => !/\d/.test(t)); return w.length < a.length && !w.some((t) => /^[A-ZА-ЯЁӘҒҚҢӨҰҮҺІ]/.test(t)) ? '' : w.join(' '); };
 function importXlsx(f) {
   if (!f) return;
-  if (DB.people.length && !confirm('Импорт заменит список проживающих (сейчас ' + DB.people.length + ') данными из Excel. Заселённые позже, которых нет в файле, пропадут.\nПеред импортом будет скачана резервная копия. Продолжить?')) return;
-  if (DB.people.length) backup();
   const r = new FileReader();
   r.onload = (e) => {
     try {
@@ -217,6 +215,12 @@ function importXlsx(f) {
         rooms = {},
         people = [],
         assign = [];
+      // не тот файл (справочник, Travel-календарь, пустой) — отказ: иначе база заменилась бы пустой, и в облаке тоже
+      const blocks = wb.SheetNames.filter((n) => CAMP.sheet.test(n.trim()));
+      if (!blocks.length) {
+        const L = wb.SheetNames.slice(0, 6).join(', ') + (wb.SheetNames.length > 6 ? '…' : '');
+        return alert(`Это не файл ADR ${CAMP.title}: в нём нет листов блоков.\nЛисты в файле: ${L || 'нет'}.\n\nБаза не изменена.`);
+      }
       const old = {};
       // одинаковые ФИО в одной комнате (места на компанию «ТОО …») — список, каждому свой прежний
       DB.people.forEach((p) => (old[p.key + '|' + nm(p).toLowerCase()] ||= []).push(p));
@@ -238,7 +242,7 @@ function importXlsx(f) {
         for (let i = 0; i < 3 && d < lim; i++) d = String(+d.slice(0, 4) + 1) + d.slice(4);
         return d;
       };
-      wb.SheetNames.filter((n) => CAMP.sheet.test(n.trim())).forEach(
+      blocks.forEach(
         (sn) => {
           const raw = XLSX.utils.sheet_to_json(wb.Sheets[sn], {
               header: 1,
@@ -333,6 +337,17 @@ function importXlsx(f) {
       const oldAid = {};
       (DB.assign || []).forEach((a) => (oldAid[a.key + '|' + nm(a).toLowerCase() + '|' + a.shift] ||= []).push(a.id));
       assign.forEach((a) => { const L = oldAid[a.key + '|' + nm(a).toLowerCase() + '|' + a.shift]; if (L && L.length) a.id = L.shift(); });
+      const nR = Object.keys(rooms).length, oR = Object.keys(DB.rooms || {}).length, oP = DB.people.length;
+      if (!nR) return alert(`В файле есть листы блоков (${blocks.slice(0, 6).join(', ')}), но ни одной комнаты не найдено — это не ADR или шаблон изменился.\n\nБаза не изменена.`);
+      // замена базы — только с подтверждением, по настоящим числам из файла; резко меньше людей — отдельное предупреждение
+      if (oP || oR) {
+        const few = oP >= 20 && people.length < oP / 2, k = Math.round(oP / Math.max(1, people.length));
+        const rz = k % 10 >= 2 && k % 10 <= 4 && (k % 100 < 12 || k % 100 > 14) ? 'раза' : 'раз';
+        if (!confirm(`Импорт заменит данные проживания.\n\nСейчас: ${oR} комнат, ${oP} проживающих, ${(DB.assign || []).length} закреплений.\nВ файле: ${nR} комнат, ${people.length} проживающих, ${assign.length} закреплений.` +
+          (few ? `\n\n⚠ ${people.length ? `Проживающих в файле в ${k} ${rz} меньше, чем сейчас` : 'В файле нет ни одного проживающего'}. Проверьте, тот ли это файл.` : '') +
+          '\n\nЗаселённые позже, которых нет в файле, пропадут. Перед заменой будет скачана резервная копия. Продолжить?')) return;
+        backup();
+      }
       DB.rooms = rooms;
       DB.depts = [
         ...new Set(
@@ -377,8 +392,10 @@ const PAGES = {
   comments: ['Комментарии', 'Замечания по комнатам от всех пользователей'],
   data: ['Данные', 'Импорт, экспорт, резервные копии и история'],
 };
+const isPage = (p) => Object.prototype.hasOwnProperty.call(PAGES, p);   // не «constructor», «toString» и т.п. из прототипа
 function go(p) {
-  if (!PAGES[p]) p = 'dashboard';
+  const prev = S.page, h = location.hash.slice(1);
+  if (!isPage(p)) p = 'dashboard';
   DUP = null;
   S.page = p;
   if (!S.blk) S.blk = BL()[0] || '';
@@ -396,7 +413,9 @@ function go(p) {
       .join('');
   } else $('#tabs').innerHTML = '';
   document.querySelectorAll('#side nav button').forEach((b) => b.classList.toggle('on', b.dataset.p == p));
-  if (location.hash.slice(1) !== p) history.replaceState(null, '', '#' + p);
+  // переход на другую страницу — запись в истории браузера («Назад» вернёт на прошлую страницу сайта);
+  // первое открытие и неверный адрес — без новой записи
+  if (h !== p) history[prev && prev !== p && isPage(h) ? 'pushState' : 'replaceState'](null, '', '#' + p);
   msgBadge();
   const n = DB.people.length,
     t = Object.keys(DB.rooms).length * 2,
@@ -1411,6 +1430,10 @@ const LAT = (x) => String(x || '').replace(/[АаВЕеКкМНОоРрСсТХ�
 const nmK = (x) => String(x || '').toLowerCase().replace(/ё/g, 'е').split(/[\s-]+/).filter(Boolean).sort().join(' ');
 const compName = (n) => String(n || '').trim().replace(/\s+/g, ' ').replace(/(^|\s)(\S)/g, (m, a, c) => a + c.toUpperCase());
 const campT = (id) => (CAMP_LIST.find((c) => c.id === id) || {}).title || id;
+// «ТAбAкбAеB»: в исходных файлах бывают русские слова с латинскими буквами-двойниками — возвращаем кириллицу,
+// иначе поиск по ФИО по-русски не находит человека, а повтор той же строки не распознаётся
+const CYR = { A: 'А', B: 'В', C: 'С', E: 'Е', H: 'Н', K: 'К', M: 'М', O: 'О', P: 'Р', T: 'Т', X: 'Х', Y: 'У', a: 'а', c: 'с', e: 'е', o: 'о', p: 'р', x: 'х', y: 'у' };
+const unmix = (s) => String(s || '').replace(/\S+/g, (w) => (/[а-яё]/i.test(w) && /[a-z]/i.test(w) ? w.replace(/[ABCEHKMOPTXYaceopxy]/g, (c) => CYR[c]) : w));
 
 function staffParse(wb) {
   const L = [];
@@ -1422,7 +1445,7 @@ function staffParse(wb) {
       if (/закрепл|^имя|^name/i.test(c(1) + ' ' + c(3))) return;                // строка заголовков
       const e0 = c(0).replace(/\.0$/, ''), emp = /^\d{2,}$/.test(e0) ? e0 : '';
       const o = { e: emp, n: c(1), s: c(2), c: comp, k: '', w: '', x: '' };
-      if (!emp && e0) o.f = e0;                                                  // ФИО по-русски вместо таб. №
+      if (!emp && e0) o.f = unmix(e0);                                           // ФИО по-русски вместо таб. №
       const note = (t) => { t = String(t || '').trim(); if (t && !/^#N\/?A$/i.test(t)) o.x = o.x ? o.x + ' ' + t : t; };
       const raw = c(3).replace(/\s+/g, ' '), b = LAT(raw).toUpperCase(), rm = c(4);
       const camp = CAMP_LIST.find((x) => b === x.name);
@@ -1438,7 +1461,7 @@ function staffParse(wb) {
       } else if (m3) {                                                            // «декрет B1-137»
         o.k = m3[1] + '|' + +m3[2]; o.w = CAMP.id; note((raw + ' ' + rm).replace(/\S*\d+\s*-\s*\d+/, '').trim().toLowerCase());
       } else if (b && !/^#N\/?A$/.test(b)) {
-        if (/^[^\d]+\s[^\d]+\s/.test(raw) && /[а-яё]/i.test(raw)) o.f = o.f || raw;             // ФИО по-русски не в той колонке
+        if (/^[^\d]+\s[^\d]+\s/.test(raw) && /[а-яё]/i.test(raw)) o.f = o.f || unmix(raw);      // ФИО по-русски не в той колонке
         else if (!/^[A-Z]{1,3}$/.test(b)) note(raw.toLowerCase());
       }
       else if (!b) note(rm);
@@ -1450,24 +1473,66 @@ function staffParse(wb) {
 function importStaff(f) {
   if (!f) return;
   const r = new FileReader();
-  r.onload = (ev) => {
+  r.onload = async (ev) => {
     try {
-      const L = staffParse(XLSX.read(ev.target.result, { type: 'array' }));
-      if (!L.length) return toast('В файле не найдено сотрудников');
-      const old = (DB.staff || []).length, sk = (x) => normEmp(x.e) || nmK(x.n + ' ' + x.s), inF = new Set(L.map(sk));
-      const keep = (DB.staff || []).filter((x) => x.m && !inF.has(sk(x)));   // добавленные вручную, которых нет в файле, — остаются
+      const all = staffParse(XLSX.read(ev.target.result, { type: 'array' }));
+      // не тот файл (ADR, Travel, выгрузка, случайный) — отказ, справочник не трогаем. В «Закреплениях» имя и фамилия —
+      // буквы без цифр: в настоящих файлах всех трёх городков других строк нет, в ADR и Travel их от трети и больше
+      const isBad = (x) => /\d/.test(x.n + x.s) || !/\p{L}/u.test(x.n + x.s), bad = all.filter(isBad);
+      if (!all.length || bad.length > all.length * 0.1) {
+        const vis = (x) => [x.n, x.s].join(' ').replace(/[^\p{L}\p{N}\p{P}\p{S} ]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 40);   // без непечатаемых символов
+        const ex = bad.map(vis).filter(Boolean).slice(0, 3).map((t) => `«${t}»`).join(', ');
+        return uiDialog({
+          title: 'Это не файл «Закрепления»', ok: 'Понятно', cancel: '',
+          body: `<p>${all.length ? `В ${bad.length} из ${all.length} строк вместо имени и фамилии цифры или пусто${ex ? ` (например ${esc(ex)})` : ''}.` : 'В файле не найдено ни одного сотрудника.'}</p>
+            <p>Нужен файл «Закрепления»: таб. №, имя, фамилия, блок, комната — по листу на компанию.</p><p class="mu">Справочник не изменён.</p>`,
+        });
+      }
+      // повтор той же строки — одна запись (комната или городок из повтора дополняют первую). Тот же человек в другой
+      // комнате или компании — отдельная запись: в файле два закрепления, об этом сообщаем
+      const G = new Map(), L = [], two = [];
+      let dup = 0;
+      all.forEach((x) => {
+        if (isBad(x)) return;                                                     // единичные строки без имени — пропускаем
+        const k = normEmp(x.e) + '|' + nmK(x.n + ' ' + x.s), g = G.get(k) || [];
+        const y = g.find((y) => ['k', 'w', 'c'].every((p) => !x[p] || !y[p] || x[p] === y[p]));
+        if (y) { ['k', 'w', 'x', 'f'].forEach((p) => { if (!y[p] && x[p]) y[p] = x[p]; }); dup++; return; }
+        const a = x.k && g.find((y) => y.k);
+        if (a) two.push([a, x]);
+        g.push(x); G.set(k, g); L.push(x);
+      });
+      // один табельный № у разных людей: поиск по № подставит первого — показываем, чтобы исправили исходный файл
+      const byE = new Map();
+      L.forEach((x) => { const e = normEmp(x.e); if (!e) return; const m = byE.get(e) || new Map(); m.set(nmK(x.n + ' ' + x.s), x); byE.set(e, m); });
+      const conf = [...byE].filter(([, m]) => m.size > 1).map(([e, m]) => `${e}: ${[...m.values()].map((x) => [x.n, x.s].filter(Boolean).join(' ')).join(' / ')}`);
+      const sk = (x) => normEmp(x.e) || nmK(x.n + ' ' + x.s), inF = new Set(L.map(sk));
+      const keepOf = () => (DB.staff || []).filter((x) => x.m && !inF.has(sk(x)));   // добавленные вручную, которых нет в файле, — остаются
+      const old = (DB.staff || []).length, n = L.length + keepOf().length;
+      // файл другого городка или неполный: справочник уменьшится больше чем вдвое — только после подтверждения
+      if (old >= 20 && n < old / 2 && !(await uiDialog({
+        title: 'Справочник станет намного меньше', ok: 'Заменить', danger: true,
+        body: `<p>Сейчас в справочнике <b>${old}</b> сотрудников, после загрузки «${esc(f.name)}» останется <b>${n}</b>.</p>
+          <p class="mu">Если это файл другого городка или неполный — нажмите «Отмена», справочник не изменится.</p>`,
+      }))) return toast('Справочник не изменён');
+      const keep = keepOf();
       L.push(...keep);
       DB.staff = L;
       const here = L.filter((x) => x.w === CAMP.id).length, other = L.filter((x) => x.w && x.w !== CAMP.id).length;
-      const miss = L.filter((x) => x.k && !DB.rooms[x.k]).length;
-      log('Справочник сотрудников', `${f.name}: ${L.length} (было ${old})`);
+      const rk = (k) => String(k).replace('|', '-'), lst = (a, m = 5) => a.slice(0, m).map(esc).join('; ') + (a.length > m ? '; …' : '');
+      const miss = L.filter((x) => x.k && !DB.rooms[x.k]), missR = [...new Set(miss.map((x) => rk(x.k)))];
+      log('Справочник сотрудников', `${f.name}: ${L.length} (было ${old})${dup ? `, повторов объединено ${dup}` : ''}${conf.length ? `, один таб. № у разных людей: ${conf.length}` : ''}`);
       save(); go(S.page);
       uiDialog({
         title: 'Справочник сотрудников загружен', ok: 'Готово', cancel: '',
         body: `<p>Сотрудников: <b>${L.length}</b> · компаний: <b>${new Set(L.map((x) => x.c)).size}</b> · без таб. №: <b>${L.filter((x) => !x.e).length}</b></p>
           ${keep.length ? `<p>Добавленные вручную сохранены: <b>${keep.length}</b></p>` : ''}
           <p>Закреплены в ${esc(CAMP.title)}: <b>${here}</b> · в других ВГ: <b>${other}</b> · без закрепления: <b>${L.length - here - other}</b></p>
-          ${miss ? `<p class="mu">Комнат из файла нет в проживании: ${miss} (сначала загрузите ADR).</p>` : ''}
+          ${dup || bad.length ? `<p class="mu">${dup ? `Повторы одних и тех же строк объединены: ${dup}.` : ''}${bad.length ? ` Строк без имени пропущено: ${bad.length}.` : ''}</p>` : ''}
+          ${conf.length ? `<div class="bkw"><div class="bkw-h">${ico('alert', 'sm')}Один табельный № у разных людей: ${conf.length}</div>
+            <div>${lst(conf)}</div>
+            <div class="mu">По такому № при заселении подставится первый из них — исправьте номер в исходном файле.</div></div>` : ''}
+          ${two.length ? `<p class="mu">Один человек закреплён за двумя комнатами: ${two.length} — ${lst(two.map(([a, b]) => `${[a.n, a.s].filter(Boolean).join(' ')}: ${rk(a.k)} и ${rk(b.k)}`), 3)}.</p>` : ''}
+          ${miss.length ? `<p class="mu">Комнат из файла нет в проживании: ${miss.length} (${lst(missR, 6)})${Object.keys(DB.rooms).length ? ' — сверьте файлы ADR и «Закрепления»' : ' — сначала загрузите ADR'}.</p>` : ''}
           <p class="mu">Страница «Сотрудники» теперь показывает всех, включая закреплённых, которые сейчас не проживают.</p>`,
       });
     } catch (e) { console.error(e); toast('Не удалось прочитать файл: ' + e.message); }
@@ -2168,8 +2233,10 @@ document.addEventListener('keydown', (e) => {
   );
 });
 
+// Соседняя вкладка (Enclosement) присылает изменения по одной записи через sync.js — всю базу не перечитываем:
+// копия в памяти браузера может быть старее, и свежие правки пропали бы. Без sync.js — по-старому.
 window.addEventListener('storage', (e) => {
-  if (e.key === CAMP.ls) { Object.assign(DB, JSON.parse(e.newValue)); DBV++; go(S.page); }
+  if (e.key === CAMP.ls && !window.sbLive && e.newValue) { Object.assign(DB, JSON.parse(e.newValue)); DBV++; go(S.page); }
 });
 
 // ───────── РЕДАКТИРОВАНИЕ СОТРУДНИКА ─────────
@@ -2229,7 +2296,7 @@ const wfmEmp = (e) => { const s = normEmp(e); return /^0*$/.test(s) ? '' : s; };
 const wfmWords = (s) => String(s || '').split(/[\s,.;:()\-\/'"«»]+/).map(uiNrm).filter((w) => w.length > 1);
 const wfmDate = (d) => { const m = /^(\d{1,2})[./](\d{1,2})[./](\d{4})/.exec(String(d || '').trim()); return m ? m[3] + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0') : /^\d{4}-\d\d-\d\d/.test(d) ? String(d).slice(0, 10) : ''; };
 // похоже на человека (а не заметку «Нужен полный ремонт.» или компанию в поле имени)
-const wfmIsPerson = (p) => !!(String(p.name || '').trim() && String(p.sur || '').trim()) && wfmWords(p.name + ' ' + p.sur).length >= 2 && !/^(too|тоо|ао|ao|llc|ип)\b|[.!?]$/i.test((p.name + ' ' + p.sur).trim());
+const wfmIsPerson = (p) => !!(String(p.name || '').trim() && String(p.sur || '').trim()) && wfmWords(p.name + ' ' + p.sur).length >= 2 && !/^(too|тоо|ао|ao|llc|ип)(?![a-zа-яёәғқңөұүһі\d])|[.!?]$/i.test((p.name + ' ' + p.sur).trim());   // \b после кириллицы не работает
 // слово ↔ слово: 2 — одинаковые, 1 — опечатка (1 буква у слов от 5 букв, 2 — от 8), 0 — разные
 function wfmWordEq(a, b) {
   if (a === b) return 2;
@@ -2357,6 +2424,7 @@ const userName = (e) => (DB.roles || {})[e]?.name || (e === 'local' ? 'Этот 
 const fdt = (s) => { const d = new Date(s); return isNaN(d) ? '' : d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); };
 // в режиме просмотра данные лагеря не сохраняются: возвращаем как было
 function roRevert() {
+  if (window.sbRevert) { if (sbRevert()) { toast('Режим просмотра: изменять данные нельзя'); setTimeout(() => go(S.page)); } return; }
   let old = {};
   try { old = JSON.parse(localStorage.getItem(CAMP.ls) || '{}'); } catch (e) {}
   const keep = { comments: DB.comments, msgs: DB.msgs };
@@ -2505,7 +2573,9 @@ function usrSet(e, r) {
   log('Доступ', `${e}: ${ROLE_T[r]}`); save(); pData();
 }
 function usrDel(e) {
-  if (!confirm('Убрать ' + e + ' из списка?')) return;
+  // себя: если в списке останутся другие, у вас будет только просмотр, и вернуть доступ сможет только другой администратор
+  const self = e === me() && Object.keys(DB.roles || {}).some((x) => x !== e);
+  if (!confirm(self ? `Вы убираете из списка себя (${e}). После этого у вас останется только просмотр, вернуть полный доступ сможет только другой пользователь с полным доступом. Продолжить?` : 'Убрать ' + e + ' из списка?')) return;
   const R = { ...(DB.roles || {}) }; delete R[e]; DB.roles = R;
   log('Доступ', `${e}: убран`); save(); pData();
 }
@@ -2563,4 +2633,6 @@ fixDepts();
   window.addEventListener('resize', set);
 })();
 go(location.hash.slice(1) || 'dashboard');
-window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (h && h !== S.page) go(h); });
+// адрес сменили вручную или кнопками «Назад» / «Вперёд» (записи истории от pushState приходят как popstate)
+const onAddr = () => { const h = location.hash.slice(1); if (h && h !== S.page) go(h); };
+window.addEventListener('hashchange', onAddr); window.addEventListener('popstate', onAddr);
