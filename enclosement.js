@@ -396,8 +396,7 @@ function saveCompanies() {
 // ───────── ЗАКРЕПЛЁННЫЕ КОМНАТЫ, ВЫБОР КОМНАТЫ ДЛЯ ЧЕЛОВЕКА, ЗАСЕЛЕНИЕ ─────────
 // ключ имени для сравнения независимо от алфавита: «Садыков» и «Sadykov», «Жексенбаев» и «Zheksenbayev» дают одно и то же.
 // Кириллица (с казахскими буквами) переводится в латиницу, затем сглаживаются разные варианты написания (kh/h, zh/j, y/i, двойные буквы).
-const TR = Object.fromEntries([...'абвгдеёжзийклмнопрстуфхцчшщъыьэюяәғқңөұүһі'].map((c, i) =>
-  [c, ['a','b','v','g','d','e','e','zh','z','i','i','k','l','m','n','o','p','r','s','t','u','f','kh','ts','ch','sh','sch','','y','','e','yu','ya','a','g','k','n','o','u','u','h','i'][i]]));
+const TR = UI_TR;                                           // общая таблица (ui.js)
 // перевод имени в латинский ключ — дорогой, поэтому запоминаем результат для каждой строки
 const NRM = new Map();
 const nrm = (s) => {
@@ -406,12 +405,7 @@ const nrm = (s) => {
   if (t === undefined) { t = nrm0(s); if (NRM.size > 50000) NRM.clear(); NRM.set(s, t); }
   return t;
 };
-const nrm0 = (s) => {
-  let t = [...String(s || '').toLowerCase()].map((c) => TR[c] ?? c).join('').replace(/[^a-z]/g, '');
-  [['sch', 'sh'], ['kh', 'h'], ['dzh', 'j'], ['zh', 'j'], ['ts', 'c'], ['ch', 'c'], ['sh', 's'], ['yu', 'u'], ['iu', 'u'], ['ya', 'a'], ['ia', 'a'], ['ye', 'e'], ['yo', 'o'], ['q', 'k'], ['x', 'ks'], ['w', 'v'], ['y', 'i']]
-    .forEach(([a, b]) => (t = t.split(a).join(b)));
-  return t.replace(/(.)\1+/g, '$1');
-};
+const nrm0 = uiNrm0;                                        // общий «скелет» имени (ui.js)
 const kd = (k) => k.replace('|', '-');
 const outTxt = (p) => (p.out ? 'выезд ' + p.out.split('-').reverse().slice(0, 2).join('.') : 'дата выезда не указана');
 

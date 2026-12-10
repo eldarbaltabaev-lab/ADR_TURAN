@@ -932,9 +932,14 @@ function board() {
   // глобальный поиск из шапки
   if (q) {
     const L = DB.people
-      .filter((p) => (nm(p) + ' ' + p.emp + ' ' + p.key + ' ' + kd(p.key) + ' ' + p.dept + ' ' + p.comp).toLowerCase().includes(q))
+      .map((p) => [p, uiFind(q, nm(p) + ' ' + p.emp + ' ' + p.key + ' ' + kd(p.key) + ' ' + p.dept + ' ' + p.comp)])
+      .filter((x) => x[1]).sort((a, b) => b[1] - a[1]).map((x) => x[0])
       .slice(0, 200);
-    M.innerHTML = `<h3>Найдено <span class="cnt">${L.length}</span></h3>` + peopleTable(L);
+    // не проживают сейчас: справочник, недавно выехавшие, брони, рейтинг — для подрядчиков без таб. №
+    const O = nameSearch(q).filter((x) => x.src !== 'live').slice(0, 60);
+    M.innerHTML = `<h3>Проживают <span class="cnt">${L.length}</span></h3>` + peopleTable(L) +
+      (O.length ? `<h3 style="margin-top:22px">Не проживают сейчас <span class="cnt">${O.length}</span></h3>` + tw(['ФИО', 'Таб. №', 'Компания', 'Где найден', 'Рейтинг'],
+        O.map((x) => `<tr><td><b>${esc(nm(x))}</b>${x.f ? `<div class="sub"><span class="mu">${esc(x.f)}</span></div>` : ''}</td><td>${esc(x.emp) || '<span class="mu">—</span>'}</td><td>${esc(x.comp)}</td><td>${nfWhere(x)}</td><td>${stars(rOf(x)?.s, rk(x))}</td></tr>`).join('')) : '');
     return;
   }
 
@@ -1017,9 +1022,67 @@ function roomTabRes(r, key, res) {
     })
     .join('');
 }
+// ───────── ПОИСК ПО ФИО (подрядчики без табельного №) ─────────
+// Все, кого система знает: проживающие, недавно выехавшие (архив 10 дней), справочник, брони, рейтинг.
+function nameSources() {
+  const out = [], seen = new Set();
+  const add = (src, x, more) => {
+    if (!x || !(x.name || x.sur)) return;
+    const id = (normEmp(x.emp) ? 'e' + normEmp(x.emp) : 'n' + nm(x).split(/\s+/).map(uiNrm).sort().join(' ')) + '|' + (src === 'live' ? x.id : '');
+    if (seen.has(id)) return;
+    seen.add(id);
+    out.push({ src, name: x.name || '', sur: x.sur || '', emp: x.emp || '', comp: x.comp || '', dept: x.dept || '', shift: x.shift || '', rot: x.rot, wk: x.wk, ...more });
+  };
+  DB.people.forEach((p) => add('live', p, { p, key: p.key }));
+  (DB.left || []).slice().reverse().forEach((p) => add('left', p, { gone: p.gone, key: p.key }));
+  (DB.staff || []).forEach((s) => add('staff', { name: s.n, sur: s.s, emp: s.e, comp: s.c }, { f: s.f, sk: s.k, sw: s.w, sx: s.x }));
+  bk().forEach((b) => add('book', b, { key: b.key, from: b.from }));
+  Object.values(rts()).forEach((r) => add('rate', r));
+  return out;
+}
+function nameSearch(q) {
+  return nameSources().map((x) => ({ ...x, sc: uiFind(q, nm(x) + ' ' + (x.f || '') + ' ' + x.emp + ' ' + x.comp) }))
+    .filter((x) => x.sc).sort((a, b) => b.sc - a.sc || (a.src === 'live' ? -1 : 0));
+}
+function nfWhere(x) {
+  if (x.src === 'live') return `<span class="c g">живёт ${kd(x.key)}</span>`;
+  if (x.src === 'left') return `<span class="c">выехал ${fdt(x.gone)}${x.key ? ' из ' + kd(x.key) : ''}</span>`;
+  if (x.src === 'book') return `<span class="c y">бронь ${kd(x.key)} с ${fd(x.from)}</span>`;
+  if (x.src === 'staff') return `<span class="c a">справочник${x.sk ? ' · закреплён ' + kd(x.sk) : x.sw && x.sw !== CAMP.id ? ' · ' + esc(campT(x.sw)) : ''}${x.sx ? ' · ' + esc(x.sx) : ''}</span>`;
+  return '<span class="c">был в лагере (рейтинг)</span>';
+}
+const NF = { in: ['#fe', '#fn', '#fu', '#fc', '#fd', '#fs'], bk: ['#be', '#bn', '#bu', '#bc', '#bd', '#bs'] };
+const nameFinder = (f) => `<div class="nf"><div class="nf-in">${ico('search', 'sm')}<input id="nf-${f}" placeholder="Поиск по ФИО — для подрядчиков без таб. № (можно по-русски или латиницей)" oninput="clearTimeout(window.nft);window.nft=setTimeout(()=>nameFind('${f}'),200)" autocomplete="off"></div><div id="nf-${f}-r" class="nf-r"></div></div>`;
+function nameFind(f) {
+  const q = $('#nf-' + f).value.trim(), box = $('#nf-' + f + '-r');
+  if (q.length < 2) { box.innerHTML = ''; return; }
+  const L = (S.nf = nameSearch(q).slice(0, 8));
+  box.innerHTML = L.map((x, i) => `<button class="nf-i" onclick="namePick('${f}',${i})"><span><b>${esc(nm(x))}</b>${x.f ? ` <span class="mu">${esc(x.f)}</span>` : ''}<br><span class="mu">${[x.emp && 'таб. ' + esc(x.emp), esc(x.comp)].filter(Boolean).join(' · ') || 'компания не указана'}</span></span>${nfWhere(x)}${rOf(x)?.s ? stars(rOf(x).s) : ''}</button>`).join('')
+    || '<div class="mu" style="padding:8px 2px">Никого не найдено — заполните данные вручную</div>';
+}
+function namePick(f, i) {
+  const x = (S.nf || [])[i];
+  if (!x) return;
+  if (f === 'in' && x.src === 'live' && S.open) {                 // уже живёт — переселить, а не заселить второй раз
+    if (x.key === S.open) return toast(nm(x) + ' уже живёт в этой комнате');
+    return askMove(x.p, S.open);
+  }
+  const [e, n, u, c, d, s] = NF[f].map((id) => $(id));
+  if (e && x.emp) e.value = x.emp;
+  n.value = x.name; u.value = x.sur;
+  if (x.comp) c.value = x.comp;
+  if (x.dept) d.value = x.dept;
+  if (x.shift && s) s.value = x.shift;
+  if (f === 'in') { $('#in-rt-box').innerHTML = rtField('in-rt', rOf(x)); inStay(x); }
+  $('#nf-' + f + '-r').innerHTML = '';
+  $('#nf-' + f).value = '';
+  const rt = rOf(x);
+  toast('Данные подставлены: ' + nm(x) + (rt && rt.s <= 2 ? ` · ⚠ рейтинг ${rt.s}/5` : ''));
+}
 function roomTabIn(r, key, res) {
   if (res.length >= 2) return '<div class="empty" style="padding:30px">Мест нет — сначала выселите жильца.</div>';
-  return `${bookWarn(key)}<div class="hint" style="margin:0 0 14px">Введите табельный номер и нажмите Enter — данные подставятся автоматически.</div>
+  return `${bookWarn(key)}<div class="hint" style="margin:0 0 14px">Введите табельный номер и нажмите Enter — данные подставятся автоматически. Нет таб. № (подрядчик) — найдите по ФИО.</div>
+  ${nameFinder('in')}
   <div class="grid3">
     ${fld('Табельный номер', `<input id="fe" placeholder="Например, 12345" onkeydown="lookupEmp(event)">`)}
     ${fld('Имя', '<input id="fn">')}
@@ -1042,6 +1105,7 @@ function roomTabBook(r, key, res) {
           <span style="margin-left:auto"></span>${res.length < 2 ? `<button class="b s p" onclick="checkInBook(${b.id})">Заселить</button>` : ''}<button class="b s d ic" title="Удалить бронь" onclick="delBook(${b.id})">${ico('x', 'sm')}</button></div>`).join('')}</div>`
       : '<div class="mu" style="margin-bottom:14px">Броней нет</div>') +
     `<div class="sec-t" style="margin:18px 0 12px">Новая бронь</div>
+    ${nameFinder('bk')}
     <div class="grid3">
       ${fld('Табельный номер', `<input id="be" placeholder="Enter — найти" onkeydown="if(event.key==='Enter')fillBook()">`)}
       ${fld('Имя', '<input id="bn">')}
@@ -1440,7 +1504,7 @@ function listEmp() {
   const L = all
     .filter((r) => (!st || (st == 'nos' ? !r.s : staffStatus(r) == st)) && (!co || r.comp == co) && (!b || blk(r) == b)
       && (!d || r.p?.dept == d) && (!s || r.p?.shift == s) && (!w || (w == '-' ? !r.p?.wk : r.p?.wk == w))
-      && (!q || (r.name + ' ' + r.sur + ' ' + r.emp + ' ' + r.comp + ' ' + (r.s?.f || '')).toLowerCase().includes(q)))
+      && (!q || uiFind(q, r.name + ' ' + r.sur + ' ' + r.emp + ' ' + r.comp + ' ' + (r.s?.f || ''))))
     .sort((a, c) => !(a.sur || a.name) - !(c.sur || c.name) || (a.sur || '').localeCompare(c.sur || ''));
   $('#res').innerHTML = `<h3>Найдено <span class="cnt">${L.length}</span></h3>` + staffTable(L);
 }

@@ -431,3 +431,11 @@ table.enc td:first-child, table.enc td:nth-child(2) { overflow-wrap: normal; whi
 .daybar .row { gap: 8px; flex-wrap: wrap; align-items: center }
 .daybar input[type=date] { width: auto; padding: 5px 8px }
 .daybar.past { border-color: #f0c36d; background: linear-gradient(0deg, rgba(240, 195, 109, .08), rgba(240, 195, 109, .08)) }
+/* поиск по ФИО (подрядчики без таб. №) */
+.nf { margin: 0 0 14px }
+.nf-in { display: flex; align-items: center; gap: 8px; border: 1px dashed var(--bd, #d0d7de); border-radius: 10px; padding: 0 10px; background: var(--sf2, transparent) }
+.nf-in input { border: 0; background: transparent; padding: 9px 0; flex: 1; min-width: 0; outline: none; box-shadow: none }
+.nf-r { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; max-height: 300px; overflow: auto }
+.nf-i { display: flex; align-items: center; gap: 10px; text-align: left; padding: 8px 10px; border: 1px solid var(--bd, #d0d7de); border-radius: 8px; background: var(--sf, #fff); cursor: pointer; font: inherit; color: inherit }
+.nf-i > span:first-child { flex: 1; min-width: 0 }
+.nf-i:hover { border-color: var(--ac, #2f6feb) }
