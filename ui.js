@@ -365,14 +365,18 @@ async function uiEncReport(db, D) {
   const fill = (c) => ({ type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF' + c } });
   const font = (o = {}) => ({ name: 'Calibri', size: o.s || 11, color: { argb: 'FF' + (o.c || C.ink) }, bold: !!o.b, italic: !!o.i });
   const bd = { style: 'thin', color: { argb: 'FF' + C.line } }, box = { top: bd, left: bd, bottom: bd, right: bd };
-  const COLS = [['№', 5], ['Время', 10], ['Фамилия Имя', 30], ['Таб. №', 11], ['Компания', 30], ['Комната', 11], ['ВГ', 16], ['Выезд до', 11], ['Статус', 15]];
-  const N = COLS.length, last = String.fromCharCode(64 + N);
+  // две таблицы рядом: слева «Прибытие», справа «Отправление», между ними узкий промежуток
+  const COLS = [['№', 4.5], ['Время', 10], ['Фамилия Имя', 27], ['Таб. №', 9], ['Компания', 22], ['Комната', 9], ['Статус', 14]];
+  const K = COLS.length, GAP = K + 1, RX = K + 2, N = K * 2 + 1;                  // RX — первая колонка правой таблицы
+  const colL = (n) => { let t = ''; while (n) { const m = (n - 1) % 26; t = String.fromCharCode(65 + m) + t; n = (n - m - 1) / 26; } return t; };
+  const last = colL(N);
 
   const wb = new ExcelJS.Workbook();
   wb.creator = 'ADR'; wb.created = new Date();
-  const ws = wb.addWorksheet('Enclosement', { views: [{ showGridLines: false }],
-    pageSetup: { orientation: 'portrait', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0, margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.2, footer: 0.2 } } });
-  ws.columns = COLS.map(([, w]) => ({ width: w }));
+  const ws = wb.addWorksheet('Enclosement', { views: [{ showGridLines: false, state: 'frozen', ySplit: 9 }],
+    pageSetup: { orientation: 'landscape', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '8:9',
+      margins: { left: 0.3, right: 0.3, top: 0.4, bottom: 0.5, header: 0.2, footer: 0.2 } } });
+  ws.columns = [...COLS, ['', 2], ...COLS].map(([, w]) => ({ width: w }));
   ws.headerFooter.oddFooter = '&L&8' + camp.title + ' · Enclosement ' + uiFdy(D) + '&R&8стр. &P из &N';
 
   // шапка
@@ -381,56 +385,54 @@ async function uiEncReport(db, D) {
   ws.getRow(1).height = 34;
   ws.mergeCells(`A2:${last}2`);
   const wd = UI_WDAY[new Date(D + 'T00:00:00').getDay()];
-  Object.assign(ws.getCell('A2'), { value: `Рабочий день ${uiFdy(D)} (${wd}) · ${uiDayRange(D)} · сформирован ${uiHm(new Date().toISOString())}`, font: font({ c: 'FFFFFF', s: 10 }), fill: fill(C.navy), alignment: { vertical: 'middle', indent: 1 } });
+  const nVg = L.filter(other).length;
+  Object.assign(ws.getCell('A2'), { value: `Рабочий день ${uiFdy(D)} (${wd}) · ${uiDayRange(D)} · сформирован ${uiHm(new Date().toISOString())}` + (nVg ? ` · в других ВГ: ${nVg}` : ''),
+    font: font({ c: 'FFFFFF', s: 10 }), fill: fill(C.navy), alignment: { vertical: 'middle', indent: 1 } });
   ws.getRow(2).height = 20;
 
-  // плитки-итоги
-  const nVg = L.filter(other).length;
-  const tiles = [
-    ['ПРИБЫТИЕ', `${done(I)} из ${own(I).length}`, 'заселены', C.gr, C.grS, 1, 3],
-    ['ОТПРАВЛЕНИЕ', `${done(O)} из ${own(O).length}`, 'выехали', C.or, C.orS, 4, 6],
-    ['В ДРУГИХ ВГ', String(nVg), nVg ? [...new Set(L.filter(other).map((e) => vgT(e.vg)))].join(', ') : 'нет', C.vg, C.vgS, 7, 9],
-  ];
+  // плитки-итоги — над своей таблицей
+  const vgSub = (A) => { const n = A.filter(other).length; return n ? ` · в других ВГ ${n}` : ''; };
   ws.getRow(4).height = 16; ws.getRow(5).height = 30; ws.getRow(6).height = 16;
-  tiles.forEach(([t, v, sub, c, cs, a, b]) => {
+  [['ПРИБЫТИЕ', `${done(I)} из ${own(I).length}`, 'заселены' + vgSub(I), C.gr, C.grS, 1],
+   ['ОТПРАВЛЕНИЕ', `${done(O)} из ${own(O).length}`, 'выехали' + vgSub(O), C.or, C.orS, RX]].forEach(([t, v, sub, c, cs, a]) => {
+    const b = a + K - 1;
     [4, 5, 6].forEach((r) => ws.mergeCells(r, a, r, b));
-    const set = (r, val, f) => { const x = ws.getCell(r, a); x.value = val; x.font = f; x.fill = fill(cs); x.alignment = { vertical: 'middle', horizontal: 'center' }; };
+    const set = (r, val, f) => { const x = ws.getCell(r, a); x.value = val; x.font = f; x.alignment = { vertical: 'middle', horizontal: 'center' }; };
     set(4, t, font({ s: 9, b: true, c })); set(5, v, font({ s: 20, b: true, c })); set(6, sub, font({ s: 9, c: C.mu }));
-    for (let col = a; col <= b; col++) { ws.getCell(4, col).border = { top: { style: 'medium', color: { argb: 'FF' + c } } }; ws.getCell(4, col).fill = fill(cs); ws.getCell(6, col).fill = fill(cs); ws.getCell(5, col).fill = fill(cs); }
+    for (let col = a; col <= b; col++) [4, 5, 6].forEach((r) => { const x = ws.getCell(r, col); x.fill = fill(cs); if (r === 4) x.border = { top: { style: 'medium', color: { argb: 'FF' + c } } }; });
   });
 
-  let r = 8;
-  const section = (title, A, c, cs, isIn) => {
-    ws.mergeCells(r, 1, r, N);
-    Object.assign(ws.getCell(r, 1), { value: `${title} — ${A.length}`, font: font({ s: 13, b: true, c: 'FFFFFF' }), fill: fill(c), alignment: { vertical: 'middle', indent: 1 } });
-    ws.getRow(r).height = 24; r++;
-    COLS.forEach(([h], i) => Object.assign(ws.getCell(r, i + 1), { value: h, font: font({ s: 10, b: true, c }), fill: fill(cs), border: box, alignment: { vertical: 'middle', horizontal: i === 2 || i === 4 ? 'left' : 'center' } }));
-    ws.getRow(r).height = 20; r++;
-    if (!A.length) {
-      ws.mergeCells(r, 1, r, N);
-      Object.assign(ws.getCell(r, 1), { value: 'Записей нет', font: font({ i: true, c: C.mu }), alignment: { horizontal: 'center' }, border: box });
-      r++;
-    }
-    A.forEach((e, j) => {
-      const ov = other(e), bus = !isIn && e.bus && e.bus[camp.id];
-      const st = ov ? ['→ ' + vgT(e.vg), C.vg, C.vgS] : e.done ? [isIn ? '✓ Заселён' : '✓ Выехал', C.gr, C.grS] : ['Ожидается', C.am, C.amS];
-      const room = ov ? e.vgRoom || '' : e.block ? e.block + (e.room ? '-' + e.room : '') : '';
-      const vals = [e.n || j + 1, bus ? bus + (e.time ? ' (поезд ' + e.time + ')' : '') : e.time || '', fio(e), e.emp || '', e.comp || '', room, ov ? vgT(e.vg) : camp.title, e.out ? uiFdy(e.out) : '', st[0]];
-      vals.forEach((v, i) => {
-        const x = ws.getCell(r, i + 1);
-        x.value = v; x.border = box;
-        x.font = font({ s: 10, b: i === 2, c: ov && i < N - 1 ? C.mu : C.ink });
-        x.alignment = { vertical: 'middle', horizontal: i === 2 || i === 4 ? 'left' : 'center', shrinkToFit: i === 4 };
-        if (j % 2) x.fill = fill(C.zebra);
-      });
-      const s = ws.getCell(r, N); s.font = font({ s: 10, b: true, c: st[1] }); s.fill = fill(st[2]);
-      ws.getRow(r).height = 18; r++;
-    });
-    r++;
+  // заголовки разделов и колонок (строки 8–9 повторяются на каждой странице при печати)
+  const head = (title, A, c, cs, a) => {
+    ws.mergeCells(8, a, 8, a + K - 1);
+    Object.assign(ws.getCell(8, a), { value: `${title} — ${A.length}`, font: font({ s: 13, b: true, c: 'FFFFFF' }), fill: fill(c), alignment: { vertical: 'middle', indent: 1 } });
+    COLS.forEach(([h], i) => Object.assign(ws.getCell(9, a + i), { value: h, font: font({ s: 10, b: true, c }), fill: fill(cs), border: box, alignment: { vertical: 'middle', horizontal: i === 2 || i === 4 ? 'left' : 'center' } }));
   };
-  section('ПРИБЫТИЕ', I, C.gr, C.grS, true);
-  section('ОТПРАВЛЕНИЕ', O, C.or, C.orS, false);
-  ws.getCell(r, 1).value = `Итого записей: ${L.length} · прибытие ${I.length}, отправление ${O.length}` + (nVg ? ` · в других ВГ ${nVg}` : '');
+  head('ПРИБЫТИЕ', I, C.gr, C.grS, 1);
+  head('ОТПРАВЛЕНИЕ', O, C.or, C.orS, RX);
+  ws.getRow(8).height = 24; ws.getRow(9).height = 20;
+
+  const put = (e, j, a, isIn) => {
+    const ov = other(e), bus = !isIn && e.bus && e.bus[camp.id];
+    const st = ov ? ['→ ' + vgT(e.vg), C.vg, C.vgS] : e.done ? [isIn ? '✓ Заселён' : '✓ Выехал', C.gr, C.grS] : ['Ожидается', C.am, C.amS];
+    const room = ov ? e.vgRoom || '' : e.block ? e.block + (e.room ? '-' + e.room : '') : '';
+    const vals = [e.n || j + 1, bus ? bus + (e.time ? ' / ' + e.time : '') : e.time || '', fio(e), e.emp || '', e.comp || '', room, st[0]];
+    vals.forEach((v, i) => {
+      const x = ws.getCell(10 + j, a + i);
+      x.value = v; x.border = box;
+      x.font = font({ s: 10, b: i === 2, c: ov && i < K - 1 ? C.mu : C.ink });
+      x.alignment = { vertical: 'middle', horizontal: i === 2 || i === 4 ? 'left' : 'center', shrinkToFit: i === 2 || i === 4 };
+      if (j % 2) x.fill = fill(C.zebra);
+    });
+    const s = ws.getCell(10 + j, a + K - 1); s.font = font({ s: 10, b: true, c: st[1] }); s.fill = fill(st[2]);
+  };
+  const empty = (a) => { ws.mergeCells(10, a, 10, a + K - 1); Object.assign(ws.getCell(10, a), { value: 'Записей нет', font: font({ i: true, c: C.mu }), alignment: { horizontal: 'center' }, border: box }); };
+  if (I.length) I.forEach((e, j) => put(e, j, 1, true)); else empty(1);
+  if (O.length) O.forEach((e, j) => put(e, j, RX, false)); else empty(RX);
+  const rows = Math.max(I.length, O.length, 1);
+  for (let j = 0; j < rows; j++) ws.getRow(10 + j).height = 18;
+  const r = 10 + rows + 1;
+  ws.getCell(r, 1).value = `Итого записей: ${L.length} · прибытие ${I.length}, отправление ${O.length}` + (nVg ? ` · в других ВГ ${nVg}` : '') + (O.some((e) => e.bus && e.bus[camp.id]) ? ' · время отправления: автобус / поезд' : '');
   ws.getCell(r, 1).font = font({ s: 9, i: true, c: C.mu });
 
   // второй лист — плоская таблица с фильтрами (для сортировки и поиска)
