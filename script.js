@@ -1072,6 +1072,11 @@ function lookupEmp(e) {
   const emp = e.target.value.trim();
   if (!emp) return;
   const found = findByEmp(emp);
+  // человек уже живёт в другой комнате — предлагаем переселить (а не заселить второй раз)
+  if (found && DB.people.includes(found) && S.open) {
+    if (found.key === S.open) return toast(nm(found) + ' уже живёт в этой комнате');
+    return askMove(found, S.open);
+  }
   if (!found) { $('#in-rt-box').innerHTML = rtField('in-rt'); $('#in-st-box').innerHTML = stayField('in-st', null, DB, { id: 'fo', from: today() }); return toast('Сотрудник не найден — заполните данные вручную'); }
   $('#fn').value = found.name || '';
   $('#fu').value = found.sur || '';
@@ -1138,6 +1143,30 @@ function fillIn(n, u, s, e) {
   inStay({ name: $('#fn').value, sur: $('#fu').value, emp: $('#fe').value });
   $('#fe').focus();
 }
+// ───────── ПЕРЕСЕЛЕНИЕ ─────────
+// p — проживающий (сейчас в другой комнате), key — куда переселить. Все данные человека сохраняются.
+async function askMove(p, key) {
+  const n = DB.people.filter((x) => x.key == key).length;
+  if (n >= 2) { toast('В комнате ' + kd(key) + ' нет мест — переселить нельзя'); return false; }
+  const t = p.out && p.out > today() ? p.out : today(), L = freeAt(key, today(), t) < 1 ? bookIn(key, today(), t) : [];
+  const ok = await uiDialog({
+    title: 'Переселить сотрудника?',
+    body: `<p><b>${esc(nm(p))}</b>${p.emp ? ' · таб. № ' + esc(p.emp) : ''} сейчас живёт в комнате <b>${kd(p.key)}</b>${p.out ? ', выезд ' + fdy(p.out) : ''}.</p>
+      <p>Переселить в комнату <b>${kd(key)}</b>?</p>${L.length ? uiBookBox(DB, L, true, 'На эти даты в ' + kd(key) + ' есть бронь') : ''}`,
+    ok: L.length ? 'Всё равно переселить' : 'Переселить', cancel: 'Отмена', danger: !!L.length,
+  });
+  if (!ok) return false;
+  if (DB.people.filter((x) => x.key == key).length >= 2) { toast('В комнате ' + kd(key) + ' уже нет мест'); return false; }
+  const from = p.key;
+  p.key = key;
+  delete p.third;
+  if (p.mv === key) delete p.mv;                                   // плановый переезд выполнен
+  log('Переселение', `${nm(p)}: ${kd(from)} → ${kd(key)}`);
+  S.mt = 'res';
+  refresh();
+  toast(`${nm(p)} переселён: ${kd(from)} → ${kd(key)}`);
+  return true;
+}
 async function doIn(key) {
   const p = {
     id: newId(),
@@ -1152,6 +1181,9 @@ async function doIn(key) {
     out: $('#fo').value,
   };
   if (!p.name && !p.sur) return toast('Укажите имя');
+  // табельный уже живёт в лагере — не заселяем второй раз, а предлагаем переселить
+  const lives = p.emp && DB.people.find((x) => normEmp(x.emp) === normEmp(p.emp));
+  if (lives) return lives.key === key ? toast(nm(lives) + ' уже живёт в этой комнате') : askMove(lives, key);
   if (DB.people.filter((x) => x.key == key).length >= 2) return toast('Мест нет — сначала выселите жильца');
   // конфликт с бронью: брони могли появиться с другого компьютера, пока форма была открыта
   if (freeAt(key, p.in, p.out || p.in) < 1) {
@@ -2054,5 +2086,14 @@ window.onSbData = () => {
   if (S.open && DB.rooms[S.open]) openRoom(S.open);
 };
 fixDepts();
+// высота шапки для прилипающей строки блоков (на узком экране шапка не прилипает — тогда 0)
+(() => {
+  const h = document.querySelector('.top');
+  if (!h) return;
+  const set = () => document.documentElement.style.setProperty('--toph', (getComputedStyle(h).position === 'sticky' ? h.offsetHeight : 0) + 'px');
+  set();
+  if (window.ResizeObserver) new ResizeObserver(set).observe(h);
+  window.addEventListener('resize', set);
+})();
 go(location.hash.slice(1) || 'dashboard');
 window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (h && h !== S.page) go(h); });
