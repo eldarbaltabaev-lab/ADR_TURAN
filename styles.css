@@ -305,6 +305,10 @@ td.act .b + .b { margin-left: 4px }
 .res .meta { display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--mu); font-size: 13px; margin: 6px 0 12px }
 .res .meta span b { color: var(--tx2); font-weight: 500 }
 .res .ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 12px; border-top: 1px solid #edf0f4 }
+/* длинный комментарий в метке и слово без пробелов (имя, компания) переносятся, а не растягивают карточку вбок */
+#md .c, .pkb .c { white-space: normal; overflow-wrap: anywhere }
+#md b, #md .meta span, #md h2 { overflow-wrap: anywhere; min-width: 0 }
+.rt-note { max-width: min(340px, 100%) }
 .lst { border: 1px solid var(--bd); border-radius: var(--r); margin-bottom: 14px }
 .lst .it { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-top: 1px solid #edf0f4; flex-wrap: wrap }
 .lst .it:first-child { border-top: 0 }

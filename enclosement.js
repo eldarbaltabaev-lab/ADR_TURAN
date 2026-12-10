@@ -3,13 +3,17 @@ const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const KEY = CAMP.ls;
 let DB;
+// База читается из памяти браузера один раз, при открытии. Дальше её держит свежей sync.js: изменения из соседней
+// вкладки («Проживание») и с других компьютеров приходят по одной записи. Перечитывать всю базу нельзя —
+// в памяти браузера может лежать копия, сохранённая другой вкладкой чуть раньше, и свежие правки пропадут.
 function load() {
+  if (DB && window.sbLive) { DB.enc = DB.enc || []; DB.book = DB.book || []; return; }
   DB = { rooms: {}, people: [], assign: [], hist: [], nid: 1, book: [], enc: [] };
   try { Object.assign(DB, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) {}
   DB.enc = DB.enc || []; DB.book = DB.book || [];
 }
-const save = () => { if (window.sbRole === 'viewer') { load(); toast('Режим просмотра: изменять данные нельзя'); return; } try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch (e) { alert('⚠ Не удалось сохранить данные (память браузера переполнена). Скачайте резервную копию в «Проживание → Данные».'); } if (window.sbPush) sbPush(); };
-const mut = (fn) => { load(); fn(); save(); render(); }; // всегда берём свежие данные перед изменением
+const save = () => { if (window.sbRole === 'viewer') { if (window.sbRevert) sbRevert(); else load(); toast('Режим просмотра: изменять данные нельзя'); return; } try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch (e) { alert('⚠ Не удалось сохранить данные (память браузера переполнена). Скачайте резервную копию в «Проживание → Данные».'); } if (window.sbPush) sbPush(); };
+const mut = (fn) => { load(); fn(); save(); render(); };
 const iso = (d) => new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 const today = () => uiOpDay();                     // рабочий день: после 15:00 — уже завтрашнее число
 const shiftDay = (s, n) => { const d = new Date(s + 'T00:00:00'); d.setDate(d.getDate() + n); return iso(d); };
@@ -28,7 +32,8 @@ S.date = S.tf = S.tt = today();                    // рабочий день б
 let encT = S.date;
 // рабочий день сменился (закрыли отчёт) — кто смотрел текущий день, переходит на новый
 function encDayCheck() { const t = today(); if (t !== encT) { if (S.date === encT) S.date = t; encT = t; } }
-window.addEventListener('storage', (e) => { if (e.key === KEY) { load(); encDayCheck(); render(); } });
+// без sync.js (не загрузился) — по-старому: соседняя вкладка сохранила базу → перечитать
+window.addEventListener('storage', (e) => { if (e.key === KEY && !window.sbLive) { load(); encDayCheck(); render(); } });
 
 // ───────── ОТРИСОВКА ─────────
 function roomChip(e) {
@@ -498,6 +503,14 @@ function pkShow(h) {
   pk.innerHTML = h; pk.style.display = 'block';
 }
 function closePicker() { P.for = null; const pk = document.getElementById('pk'); if (pk) pk.style.display = 'none'; }
+// Esc закрывает верхнее окно: выбор комнаты / Travel (#pk) лежит поверх «Новой записи» (#am).
+// Окно подтверждения (#uidlg) закрывается своим обработчиком — окна под ним не трогаем
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  const vis = (id) => { const x = document.getElementById(id); return !!x && x.style.display === 'block'; };
+  if (vis('uidlg')) return;
+  if (vis('pk')) closePicker(); else if (vis('am')) closeAdd();
+});
 
 function openPicker() {
   load();
