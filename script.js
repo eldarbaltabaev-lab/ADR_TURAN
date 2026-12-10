@@ -183,6 +183,7 @@ function importXlsx(f) {
         assign = [];
       const old = {};
       DB.people.forEach((p) => (old[p.key + '|' + nm(p).toLowerCase()] = p));
+      const usedP = new Set();
       let nid = DB.nid;
       // «over» после фамилии — человек на овертайме: убираем из фамилии, ставим отметку
       const ovr = (x) => { const m = /\s+over\s*$/i.exec(x); return m ? [x.slice(0, m.index).trim(), true] : [x.trim(), false]; };
@@ -238,7 +239,8 @@ function importXlsx(f) {
                   o2 = old[key + '|' + (name + ' ' + sur).trim().toLowerCase()];
                 const kd = CAMP.dateCol != null ? fwd(xd(r[CAMP.dateCol + o])) : '';
                 people.push({
-                  id: newId(),
+                  // тот же человек в той же комнате — тот же номер записи (иначе каждый импорт заново создаёт все записи)
+                  id: o2 && !usedP.has(o2.id) ? (usedP.add(o2.id), o2.id) : newId(),
                   key,
                   name,
                   sur,
@@ -280,6 +282,10 @@ function importXlsx(f) {
       const oldA = {};
       (DB.assign || []).forEach((a) => { if (a.emp) oldA[a.key + '|' + nm(a).toLowerCase() + '|' + a.shift] = a.emp; });
       assign.forEach((a) => { const e = oldA[a.key + '|' + nm(a).toLowerCase() + '|' + a.shift]; if (e) a.emp = e; });
+      // закрепления, которые не изменились, сохраняют прежний номер записи
+      const oldAid = {};
+      (DB.assign || []).forEach((a) => (oldAid[a.key + '|' + nm(a).toLowerCase() + '|' + a.shift] ||= []).push(a.id));
+      assign.forEach((a) => { const L = oldAid[a.key + '|' + nm(a).toLowerCase() + '|' + a.shift]; if (L && L.length) a.id = L.shift(); });
       DB.rooms = rooms;
       DB.depts = [
         ...new Set(
@@ -532,6 +538,7 @@ function pDashboard() {
     });
     h += `</div>`;
   }
+  { const d = dupFind(); if (d.total) h = `<div class="card acc tight" style="margin-bottom:14px"><div class="row" style="margin:0"><b>В базе есть повторяющиеся записи: ${d.total}</b><span class="mu">проживающие ${d.people.length} · закрепления ${d.assign.length} · брони ${d.book.length} · Enclosement ${d.enc.length}</span><button class="b s p edit" style="margin-left:auto" onclick="go('data')">Убрать дубли</button></div></div>` + h; }
   $('#main').innerHTML = h;
   if (S.dashFocus) {
     S.dashFocus = 0;
@@ -1518,6 +1525,9 @@ function pData() {
   <div class="card"><h4>${ico('down', 'sm')}Отчёт в Excel (формат ADR)</h4>
     <div class="mu">Весь лагерь. Чтобы выгрузить один департамент — выберите его на дашборде.</div>
     <button class="b p ro-ok" onclick="report()">${ico('down', 'sm')}Скачать отчёт</button></div>
+  ${(() => { const d = dupFind(); return `<div class="card edit${d.total ? ' acc' : ''}"><h4>${ico('users', 'sm')}Дубли</h4>
+    <div class="mu">${d.total ? `Найдено повторов: <b>${d.total}</b> — проживающие ${d.people.length}, закрепления ${d.assign.length}, брони ${d.book.length}, Enclosement ${d.enc.length}. Из каждой группы остаётся одна запись, пустые поля дополняются из удаляемых.` : 'Повторов не найдено.'}</div>
+    ${d.total ? `<button class="b p" onclick="dupClean()">Убрать дубли</button>` : ''}</div>`; })()}
   <div class="card"><h4>${ico('db', 'sm')}Резервная копия</h4>
     <div class="mu">Полная копия базы в JSON. Восстановление заменит текущие данные.</div>
     <div class="row" style="margin-bottom:0"><button class="b ro-ok" onclick="backup()">${ico('down', 'sm')}Скачать копию</button>
@@ -1525,6 +1535,42 @@ function pData() {
   </div>
   <h3>История изменений</h3>
   <div class="tw hist">${DB.hist.slice(0, 50).map((h) => `<div>${h.t} · <b>${esc(h.a)}</b> · ${esc(h.d)}</div>`).join('') || '<div>Пусто</div>'}</div>`;
+}
+// ───────── ДУБЛИ ─────────
+// одинаковые записи: проживающий — та же комната и ФИО; закрепление — комната, ФИО и вахта;
+// бронь — комната, ФИО и даты; Enclosement — день, направление и таб. № (или ФИО)
+const DUP_KEYS = {
+  people: (p) => p.key + '|' + nm(p).toLowerCase(),
+  assign: (a) => a.key + '|' + nm(a).toLowerCase() + '|' + (a.shift || ''),
+  book: (b) => b.key + '|' + nm(b).toLowerCase() + '|' + b.from + '|' + b.to,
+  enc: (e) => e.type + '|' + e.date + '|' + (e.emp ? 'e' + e.emp : nm(e).toLowerCase().split(/\s+/).sort().join(' ')),
+};
+// место за компанией («ТОО Ostara Group» на две койки) — не дубль
+const isCompanySlot = (x) => /["«»]|(^|\s)(т[оo]{2}|llc|ооо|ltd|ао|ип|group|groups)(\s|$)/i.test(nm(x));
+function dupFind() {
+  const r = { total: 0 };
+  for (const t in DUP_KEYS) {
+    const seen = new Map(); r[t] = [];
+    (DB[t] || []).forEach((x) => { if ((t === 'enc' && x.del) || (t !== 'enc' && isCompanySlot(x))) return; const k = DUP_KEYS[t](x); if (seen.has(k)) r[t].push([seen.get(k), x]); else seen.set(k, x); });
+    r.total += r[t].length;
+  }
+  return r;
+}
+async function dupClean() {
+  const d = dupFind();
+  if (!d.total) return toast('Дублей нет');
+  if (!(await uiDialog({ title: 'Убрать дубли', body: `<p>Будет удалено повторов: <b>${d.total}</b>. Перед этим скачается резервная копия.</p>`, ok: 'Убрать', danger: true }))) return;
+  backup();
+  const drop = new Set();
+  for (const t in DUP_KEYS) d[t].forEach(([keep, x]) => {
+    // в Enclosement оставляем отмеченную («приехал/уехал») запись
+    if (t === 'enc' && x.done && !keep.done) { [keep, x] = [x, keep]; }
+    for (const f in x) if ((keep[f] === '' || keep[f] == null) && x[f] !== '' && x[f] != null) keep[f] = x[f];
+    drop.add(x);
+  });
+  for (const t in DUP_KEYS) DB[t] = (DB[t] || []).filter((x) => !drop.has(x));
+  log('Дубли', `удалено ${drop.size}`);
+  save(); toast('Удалено повторов: ' + drop.size); go(S.page);
 }
 function backup() {
   const a = document.createElement('a');

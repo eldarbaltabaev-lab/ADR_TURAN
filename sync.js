@@ -4,7 +4,7 @@
 (function () {
   const SB_URL = 'https://icvivxzjqegkmyblohxm.supabase.co';
   const SB_KEY = 'sb_publishable_TNIXU5f0j7TTGeeYAjbopQ_55Rt2mq_';
-  const LS = CAMP.ls, LS_SYNC = LS + '_sync', LS_DIRTY = LS + '_dirty', LS_TS = LS + '_ts';
+  const LS = CAMP.ls, LS_SYNC = LS + '_sync', LS_DIRTY = LS + '_dirty', LS_TS = LS + '_ts', LS_BASE = LS + '_base';
   // таблица в базе: у каждого городка свои (permanent_rooms …); рейтинг (rates) и сообщения (msgs) — общие на все городки
   const SHARED = new Set(['rates', 'msgs']);
   const T = (t) => (SHARED.has(t) ? t : CAMP.prefix + t);
@@ -46,7 +46,12 @@
   let subscribed = false, wasSubscribed = false, uiTimer = null, pendingUI = false;
   const lsGet = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
   const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
-  const persist = () => { clearTimeout(persistTimer); persistTimer = null; lsSet(LS, JSON.stringify(DB)); lsSet(LS_TS, JSON.stringify(TS)); };
+  // «база» — какой этот компьютер последний раз видел облако (по каждой записи — короткий отпечаток).
+  // Нужна, чтобы при входе с неотправленными изменениями отличить «я изменил» от «другие удалили»:
+  // без неё старая копия возвращала в облако удалённые записи — отсюда дубли после повторного импорта ADR.
+  const hsh = (str) => { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); };
+  const saveBase = () => { const o = {}; for (const t in SNAP) { const m = (o[t] = {}); SNAP[t].forEach((j, id) => (m[id] = hsh(j))); } lsSet(LS_BASE, JSON.stringify(o)); };
+  const persist = () => { clearTimeout(persistTimer); persistTimer = null; lsSet(LS, JSON.stringify(DB)); lsSet(LS_TS, JSON.stringify(TS)); if (ready) saveBase(); };
   // при потоке изменений из облака (кто-то загрузил ADR) сохраняем на диск один раз, а не на каждую строку
   let persistTimer = null;
   const persistSoon = () => { if (!persistTimer) persistTimer = setTimeout(persist, 400); };
@@ -120,7 +125,7 @@
     pushing = true;
     try {
       do { again = false; for (const t of TABLES) await pushTable(t); } while (again);
-      lsSet(LS_DIRTY, '0'); badge('ok');
+      lsSet(LS_DIRTY, '0'); persistSoon(); badge('ok');
     } catch (e) { badge('err', e.message || String(e)); }
     finally { pushing = false; }
   }
@@ -221,6 +226,23 @@
       });
     });
   }
+  // вход с неотправленными изменениями: облако — основа, поверх — только то, что этот компьютер действительно менял
+  function merge3(raw) {
+    let base = null;
+    try { base = JSON.parse(lsGet(LS_BASE) || 'null'); } catch (e) { base = null; }
+    if (!base) { console.warn('sync: нет сведений о прошлой синхронизации — берём данные облака'); applyCloud(raw, 'replace'); return false; }
+    const local = {};
+    TABLES.forEach((t) => (local[t] = rowsOf(t)));
+    applyCloud(raw, 'replace');
+    let mine = 0, gone = 0;
+    TABLES.forEach((t) => {
+      const B = base[t] || {}, L = local[t], C = SNAP[t];
+      L.forEach((j, id) => { if (B[id] !== hsh(j) && C.get(id) !== j) { dbPut(t, id, JSON.parse(j)); mine++; } });   // изменено или добавлено здесь
+      if (t !== 'kv') Object.keys(B).forEach((id) => { if (!L.has(id) && C.has(id)) { dbRemove(t, id); gone++; } });  // удалено здесь
+    });
+    console.info('sync: свои изменения —', mine, ', свои удаления —', gone);
+    return mine + gone > 0;
+  }
   function downloadLocalBackup() {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([lsGet(LS) || '{}'], { type: 'application/json' }));
@@ -265,7 +287,7 @@
     } else if (localHas && !synced && !silent) {
       if (!confirm('В облаке уже есть данные. Они ЗАМЕНЯТ данные этого браузера (копия будет скачана). Продолжить?')) { badge('off', 'синхронизация выключена'); return; }
       downloadLocalBackup(); applyCloud(raw, 'replace');
-    } else if (synced && dirty) { applyCloud(raw, 'merge'); push = true; }
+    } else if (synced && dirty) { push = merge3(raw); }
     else applyCloud(raw, 'replace');
     if (migrate) {
       try {
