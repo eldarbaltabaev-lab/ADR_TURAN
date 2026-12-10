@@ -167,13 +167,13 @@ function uiDialog({ title, body, ok = 'OK', cancel = 'Отмена', danger = fa
 
 // ───────── смена (день / ночь) и ротация: общие для «Проживания» и Enclosement ─────────
 // Ротация и смена запоминаются для сотрудника (DB.prof, ключ как у рейтинга) и подставляются при следующем заезде.
-const UI_ROTS = ['14-15', '15-15', '21-21', '30-30'];
+const UI_ROTS = ['14-14', '15-15', '21-21', '30-30'];
 const UI_WK = { day: 'День', night: 'Ночь' };
 const uiRotNorm = (s) => { const m = String(s || '').match(/(\d{1,3})\s*[-–—\/ ]\s*(\d{1,3})/); return m ? +m[1] + '-' + +m[2] : ''; };
 const uiRotDays = (rot) => +String(rot || '').split('-')[0] || 0;            // дней на вахте (первое число)
 const uiAddDays = (s, n) => { const d = new Date(s + 'T00:00:00'); d.setDate(d.getDate() + n); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
 const profGet = (db, p) => (p && (db.prof || {})[uiRk(p)]) || null;
-// метки для карточек: «День» / «Ночь», «Ротация 14-15», комментарий
+// метки для карточек: «День» / «Ночь», «Ротация 14-14», комментарий
 function stayTags(p) {
   return (p.wk ? `<span class="c ${p.wk === 'night' ? 'n' : 'y'}">${p.wk === 'night' ? '☾ Ночь' : '☀ День'}</span>` : '') +
     (p.rot ? `<span class="c a">Ротация ${uiEsc(p.rot)}</span>` : '') +
