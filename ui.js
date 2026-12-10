@@ -164,3 +164,60 @@ function uiDialog({ title, body, ok = 'OK', cancel = 'Отмена', danger = fa
     d.querySelector('button[data-v="1"]').focus();
   });
 }
+
+// ───────── смена (день / ночь) и ротация: общие для «Проживания» и Enclosement ─────────
+// Ротация и смена запоминаются для сотрудника (DB.prof, ключ как у рейтинга) и подставляются при следующем заезде.
+const UI_ROTS = ['14-15', '15-15', '21-21', '30-30'];
+const UI_WK = { day: 'День', night: 'Ночь' };
+const uiRotNorm = (s) => { const m = String(s || '').match(/(\d{1,3})\s*[-–—\/ ]\s*(\d{1,3})/); return m ? +m[1] + '-' + +m[2] : ''; };
+const uiRotDays = (rot) => +String(rot || '').split('-')[0] || 0;            // дней на вахте (первое число)
+const uiAddDays = (s, n) => { const d = new Date(s + 'T00:00:00'); d.setDate(d.getDate() + n); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
+const profGet = (db, p) => (p && (db.prof || {})[uiRk(p)]) || null;
+// метки для карточек: «День» / «Ночь», «Ротация 14-15», комментарий
+function stayTags(p) {
+  return (p.wk ? `<span class="c ${p.wk === 'night' ? 'n' : 'y'}">${p.wk === 'night' ? '☾ Ночь' : '☀ День'}</span>` : '') +
+    (p.rot ? `<span class="c a">Ротация ${uiEsc(p.rot)}</span>` : '') +
+    (p.cmt ? `<span class="c" title="Комментарий">${uiEsc(p.cmt)}</span>` : '');
+}
+// поля «Смена» и «Ротация». p — человек (его смена/ротация или запомненные в профиле — уже выбраны).
+// out — { id, from }: при выборе ротации подставить дату выезда в поле id (заезд from + дни вахты)
+function stayField(id, p, db, out) {
+  const pr = profGet(db, p);
+  const wk = (p && p.wk) || (pr && pr.wk) || '', rot = (p && p.rot) || (pr && pr.rot) || '';
+  const custom = rot && !UI_ROTS.includes(rot) ? rot : '';
+  const o = out ? ` data-out="${out.id}" data-from="${out.from}"` : '';
+  return `<div class="grid2 stay" id="${id}" data-wk="${wk}" data-rot="${rot}"${o} style="margin-top:12px">
+    <div class="fld"><span>Смена</span><div class="seg">${['day', 'night'].map((k) => `<button type="button" class="b s ${wk === k ? 'p' : ''}" data-wk="${k}" onclick="stayWk('${id}','${k}')">${k === 'day' ? '☀ ' : '☾ '}${UI_WK[k]}</button>`).join('')}</div></div>
+    <div class="fld"><span>Ротация${pr && pr.rot ? ` <span class="mu">· в прошлый раз ${uiEsc(pr.rot)}</span>` : ''}</span><div class="seg">${UI_ROTS.map((r) => `<button type="button" class="b s ${rot === r ? 'p' : ''}" data-rot="${r}" onclick="stayRot('${id}','${r}')">${r}</button>`).join('')}<input id="${id}-c" class="rot-c" placeholder="своя: 28-28" value="${uiEsc(custom)}" oninput="stayRot('${id}',this.value,true)"></div></div>
+  </div>`;
+}
+function stayWk(id, k) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.dataset.wk = el.dataset.wk === k ? '' : k;                                   // повторное нажатие — снять выбор
+  el.querySelectorAll('button[data-wk]').forEach((b) => b.classList.toggle('p', b.dataset.wk === el.dataset.wk));
+}
+function stayRot(id, r, typed) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  r = typed ? uiRotNorm(r) : el.dataset.rot === r ? '' : r;
+  el.dataset.rot = r;
+  el.querySelectorAll('button[data-rot]').forEach((b) => b.classList.toggle('p', b.dataset.rot === r));
+  if (!typed) { const c = document.getElementById(id + '-c'); if (c) c.value = ''; }
+  const o = el.dataset.out && document.getElementById(el.dataset.out);
+  if (o && r && el.dataset.from) o.value = uiAddDays(el.dataset.from, uiRotDays(r));    // дата выезда по ротации
+}
+function stayRead(id) {
+  const el = document.getElementById(id);
+  return el ? { wk: el.dataset.wk || '', rot: uiRotNorm(el.dataset.rot) } : null;
+}
+// записать смену и ротацию человеку и запомнить для следующих заездов
+function staySet(db, p, v) {
+  if (!v) return;
+  if (v.wk) p.wk = v.wk; else delete p.wk;
+  if (v.rot) p.rot = v.rot; else delete p.rot;
+  if (!v.wk && !v.rot) return;
+  const P = db.prof || (db.prof = {}), k = uiRk(p), d = new Date();
+  P[k] = { ...(P[k] || {}), ...(v.wk ? { wk: v.wk } : {}), ...(v.rot ? { rot: v.rot } : {}), name: p.name || '', sur: p.sur || '', emp: p.emp || '',
+    upd: new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10) };
+}

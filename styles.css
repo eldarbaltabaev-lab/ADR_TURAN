@@ -420,3 +420,6 @@ table.enc .ea .ea-m { grid-column: 1 / -1; width: 100%; padding: 0 6px }
 table.enc .ea .b + .b { margin-left: 0 }
 table.enc .c { white-space: normal }
 table.enc td:first-child, table.enc td:nth-child(2) { overflow-wrap: normal; white-space: nowrap }
+/* смена и ротация */
+.seg { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-height: 38px }
+.seg .rot-c { width: 120px; height: 30px }

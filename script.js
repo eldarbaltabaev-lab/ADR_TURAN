@@ -170,6 +170,32 @@ function rerender() {
 }
 
 // ───────── ИМПОРТ EXCEL ─────────
+// столбец департамента в ADR: «день» / «ночь» — смена сотрудника, «обучение» — комментарий; в департаменте их не оставляем
+function deptParse(raw) {
+  let wk = '';
+  const cm = [];
+  const dept = String(raw || '')
+    .replace(/(^|[^а-яёa-z])(день|ночь|обучение|(?:дневная|ночная)\s+смена)(?=$|[^а-яёa-z])/gi, (m, pre, w) => {
+      const l = w.toLowerCase();
+      if (l.startsWith('д')) wk = 'day'; else if (l.startsWith('н')) wk = 'night'; else if (!cm.includes('обучение')) cm.push('обучение');
+      return pre;
+    })
+    .replace(/\([\s,;/]*\)/g, ' ').replace(/\s*[,;/]\s*(?=[,;/]|$)/g, '').replace(/^[\s,;/\-–—]+|[\s,;/\-–—]+$/g, '').replace(/\s{2,}/g, ' ').trim();
+  return { dept, wk, cmt: cm.join(', ') };
+}
+// пометки рядом с именем в ADR: «ночь» / «день» — смена, «ключ» — заметка. Возвращает [имя без пометок, смена, заметки]
+function nameTags(raw) {
+  let wk = '';
+  const notes = [];
+  const s = String(raw || '').replace(/(^|[^а-яёa-z])(день|ночь|ключ)(?=$|[^а-яёa-z])/gi, (m, pre, w) => {
+    const l = w.toLowerCase();
+    if (l === 'день') wk = 'day'; else if (l === 'ночь') wk = 'night'; else notes.push(l);
+    return pre;
+  }).replace(/\s{2,}/g, ' ').trim();
+  return [s, wk, notes];
+}
+// обратно в ADR: смена и комментарий возвращаются в столбец департамента
+const deptOut = (p) => [p.dept, p.wk === 'day' ? 'день' : p.wk === 'night' ? 'ночь' : '', p.cmt || ''].filter(Boolean).join(' ');
 function importXlsx(f) {
   if (!f) return;
   if (DB.people.length && !confirm('Импорт заменит список проживающих (сейчас ' + DB.people.length + ') данными из Excel. Заселённые позже, которых нет в файле, пропадут.\nПеред импортом будет скачана резервная копия. Продолжить?')) return;
@@ -222,22 +248,24 @@ function importXlsx(f) {
               }
               if (!cur || k++ >= 2) continue;
               const dcol = CAMP.posCol == null ? 9 : CAMP.posCol;
-              if (!cur.dept && CAMP.posCol == null && c(9)) cur.dept = c(9);
+              if (!cur.dept && CAMP.posCol == null && c(9)) cur.dept = deptParse(c(9)).dept;
               // пометка вместо жильца («изоляция», «ремонт»): одно слово с маленькой буквы, без фамилии и таб. №
               if (c(2) && !c(3) && /^[а-яёa-z][а-яёa-z\s.-]*$/.test(c(2))) { if (!cur.dept) cur.dept = c(2); continue; }
               if (c(2) || c(3)) {
                 // пометки после фамилии: «over» — овертайм, «А8/1» — переедет в A8, комнату 1, когда она освободится
-                let [sur, ot] = ovr(c(3)), mv = '';
+                const [sur0, wkS, nS] = nameTags(c(3)), [name0, wkN, nN] = nameTags(c(2));
+                let [sur, ot] = ovr(sur0), mv = '';
                 const mm = /\s+([A-CА-С]\d+(?:\.\d+)?)\s*[\/-]\s*(\d{1,3})$/i.exec(sur);
                 if (mm) { mv = mm[1].toUpperCase().replace(/А/g, 'A').replace(/В/g, 'B').replace(/С/g, 'C') + '|' + +mm[2]; sur = sur.slice(0, mm.index).trim(); }
                 if (!ot) [sur, ot] = ovr(sur);
                 // прочие пометки с цифрами рядом с именем («09/12» и т.п.) — убираем из имени, сохраняем как заметку
-                const notes = [], cl = (x) => x.split(/\s+/).filter((w) => (/\d/.test(w) ? (notes.push(w), false) : true)).join(' ');
+                const notes = [...nS, ...nN], cl = (x) => x.split(/\s+/).filter((w) => (/\d/.test(w) ? (notes.push(w), false) : true)).join(' ');
                 sur = cl(sur);
-                const name = cl(c(2));
+                const name = cl(name0);
                 const key = cur.key,
                   o2 = old[key + '|' + (name + ' ' + sur).trim().toLowerCase()];
                 const kd = CAMP.dateCol != null ? fwd(xd(r[CAMP.dateCol + o])) : '';
+                const dp = deptParse(c(dcol));
                 people.push({
                   // тот же человек в той же комнате — тот же номер записи (иначе каждый импорт заново создаёт все записи)
                   id: o2 && !usedP.has(o2.id) ? (usedP.add(o2.id), o2.id) : newId(),
@@ -247,7 +275,10 @@ function importXlsx(f) {
                   // таб. № короче 3 цифр («1») — заглушка, а не номер
                   emp: (CAMP.empCol != null && /^\d{3,}$/.test(c(CAMP.empCol).replace(/\.0$/, '')) ? c(CAMP.empCol).replace(/\.0$/, '') : '') || o2?.emp || '',
                   comp: c(5),
-                  dept: c(dcol),
+                  dept: dp.dept,
+                  ...(dp.wk || wkS || wkN || o2?.wk ? { wk: dp.wk || wkS || wkN || o2.wk } : {}),
+                  ...(dp.cmt ? { cmt: dp.cmt } : {}),
+                  ...(o2?.rot ? { rot: o2.rot } : {}),
                   shift: o2?.shift || '',
                   in: o2?.in || '',
                   out: kd || o2?.out || '',
@@ -258,7 +289,8 @@ function importXlsx(f) {
               }
               CAMP.assign.forEach(([x, s]) => {
                 if (c(x) || c(x + 1))
-                  assign.push({ id: newId(), key: cur.key, shift: s, name: c(x).replace(/\s+\S*\d\S*/g, ''), sur: ovr(c(x + 1))[0].replace(/\s+\S*\d\S*/g, '') });
+                  { const [an, w1] = nameTags(c(x)), [au, w2] = nameTags(c(x + 1));
+                    assign.push({ id: newId(), key: cur.key, shift: s, name: an.replace(/\s+\S*\d\S*/g, ''), sur: ovr(au)[0].replace(/\s+\S*\d\S*/g, ''), ...(w1 || w2 ? { wk: w1 || w2 } : {}) }); }
               });
               // Кереге: Booking Plan — «Имя Фамилия» одной ячейкой
               if (CAMP.planCol != null && c(CAMP.planCol)) {
@@ -562,7 +594,7 @@ const adrOrd = (f) => (f == 1 ? '1ST' : f == 2 ? '2ND' : f == 3 ? '3RD' : f + 'T
 // src — какие комнаты выгружать: по умолчанию весь лагерь, при выборе департамента — только его комнаты
 function adrPlan(src = DB) {
   // овертайм возвращается в шаблон как « over» после фамилии
-  src = { ...src, people: src.people.map((p) => (p.ot || p.mv ? { ...p, sur: p.sur + (p.mv ? ' ' + p.mv.replace('|', '/') : '') + (p.ot ? ' over' : '') } : p)) };
+  src = { ...src, people: src.people.map((p) => ({ ...p, dept: deptOut(p), ...(p.ot || p.mv ? { sur: p.sur + (p.mv ? ' ' + p.mv.replace('|', '/') : '') + (p.ot ? ' over' : '') } : {}) })) };
   const I = idx(src.people), A = idx(src.assign);
   const blocks = [...new Set(Object.values(src.rooms).map((r) => r.b))].sort((a, b) => a.localeCompare(b, 0, { numeric: true }));
   const order = [...ADR_ORDER.filter((b) => blocks.includes(b)), ...blocks.filter((b) => !ADR_ORDER.includes(b))];
@@ -900,7 +932,7 @@ function peopleTable(L, limit = 500) {
     ['ФИО', 'Таб. №', 'Компания', 'Департамент', 'Комната', 'Вахта', 'Рейтинг', 'До выезда'],
     L.slice(0, limit).map((p) => {
       const r = rOf(p);
-      return `<tr class="k" onclick="openRoom('${p.key}')"><td><b>${esc(nm(p))}</b>${dupIcon(p)}</td><td>${esc(p.emp) || '<span class="mu">—</span>'}</td><td>${esc(p.comp)}</td><td>${esc(p.dept)}</td><td>${kd(p.key)}</td><td>${shB(p.shift)}</td><td>${stars(r?.s, rk(p))}</td><td>${chip(p)}</td></tr>`;
+      return `<tr class="k" onclick="openRoom('${p.key}')"><td><b>${esc(nm(p))}</b>${dupIcon(p)}<div class="sub">${stayTags(p)}</div></td><td>${esc(p.emp) || '<span class="mu">—</span>'}</td><td>${esc(p.comp)}</td><td>${esc(p.dept)}</td><td>${kd(p.key)}</td><td>${shB(p.shift)}</td><td>${stars(r?.s, rk(p))}</td><td>${chip(p)}</td></tr>`;
     }).join('') || noRows(8),
     L.length > limit ? `Показаны первые ${limit} из ${L.length} — уточните фильтр` : ''
   );
@@ -927,7 +959,7 @@ function roomTabRes(r, key, res) {
     .map((p) => {
       const rt = rOf(p);
       return `<div class="res">
-      <div class="hd"><b>${esc(nm(p))}</b>${otTag(p)}${dupIcon(p)}${p.shift ? `<span class="c a">Вахта ${p.shift}</span>` : ''}${chip(p)}
+      <div class="hd"><b>${esc(nm(p))}</b>${otTag(p)}${dupIcon(p)}${p.shift ? `<span class="c a">Вахта ${p.shift}</span>` : ''}${stayTags(p)}${chip(p)}
         <button class="b g s ic" style="margin-left:auto" onclick="editPerson(${p.id})" title="Редактировать">${ico('edit', 'sm')}</button></div>
       <div class="meta"><span>Таб. № <b>${esc(p.emp) || '—'}</b></span><span>Компания <b>${esc(p.comp) || '—'}</b></span><span>Департамент <b>${esc(p.dept) || '—'}</b></span><span>Заезд <b>${fd(p.in)}</b></span></div>
       <div class="row" style="margin:0 0 12px">${stars(rt?.s, rk(p))}${rt?.s ? `<span class="rt-n">${rt.s}/5</span>` : '<span class="mu">нет оценки</span>'}
@@ -950,6 +982,7 @@ function roomTabIn(r, key, res) {
     ${fld('Департамент', `<input id="fd" list="dl" value="${esc(r.dept)}">`)}
     ${fld('Вахта', `<select id="fs">${opts(['A', 'B'], '', 'Не указана')}</select>`)}
   </div>
+  <div id="in-st-box">${stayField('in-st', null, DB, { id: 'fo', from: today() })}</div>
   <div id="in-rt-box">${rtField('in-rt')}</div>
   <div class="row end" style="margin-top:14px">${fld('Дата выезда', `<input id="fo" type="date" value="${addDays(today(), 15)}">`, 'sm')}
     ${[15, 16].map((n) => `<button class="b" onclick="$('#fo').value=addDays(today(),${n})">+${n} дн.</button>`).join('')}
@@ -1039,7 +1072,7 @@ function lookupEmp(e) {
   const emp = e.target.value.trim();
   if (!emp) return;
   const found = findByEmp(emp);
-  if (!found) { $('#in-rt-box').innerHTML = rtField('in-rt'); return toast('Сотрудник не найден — заполните данные вручную'); }
+  if (!found) { $('#in-rt-box').innerHTML = rtField('in-rt'); $('#in-st-box').innerHTML = stayField('in-st', null, DB, { id: 'fo', from: today() }); return toast('Сотрудник не найден — заполните данные вручную'); }
   $('#fn').value = found.name || '';
   $('#fu').value = found.sur || '';
   if (found.comp) $('#fc').value = found.comp;
@@ -1047,6 +1080,7 @@ function lookupEmp(e) {
   if (found.shift) $('#fs').value = found.shift;
   // уже есть оценка — подставляем её (с предупреждением, если низкая), сотрудник может изменить
   $('#in-rt-box').innerHTML = rtField('in-rt', rOf(found));
+  inStay(found);
   toast('Сотрудник найден: ' + nm(found));
 }
 
@@ -1088,6 +1122,12 @@ function checkout(id) {
   log('Выселение', `${nm(p)} из ${p.key}`);
   refresh();
 }
+// смена и ротация в форме заселения: прошлые значения человека уже выбраны, дата выезда — по ротации
+function inStay(p) {
+  $('#in-st-box').innerHTML = stayField('in-st', p, DB, { id: 'fo', from: today() });
+  const rot = (p.rot || profGet(DB, p)?.rot);
+  if (rot && $('#fo')) $('#fo').value = addDays(today(), uiRotDays(rot));
+}
 function fillIn(n, u, s, e) {
   S.mt = 'in';
   if (S.open) openRoom(S.open);
@@ -1095,6 +1135,7 @@ function fillIn(n, u, s, e) {
   $('#fu').value = decodeURIComponent(u);
   $('#fs').value = s;
   $('#fe').value = decodeURIComponent(e || '');
+  inStay({ name: $('#fn').value, sur: $('#fu').value, emp: $('#fe').value });
   $('#fe').focus();
 }
 async function doIn(key) {
@@ -1124,8 +1165,9 @@ async function doIn(key) {
     if (DB.people.filter((x) => x.key == key).length >= 2) return toast('Мест нет — сначала выселите жильца');
     log('Заселение поверх брони', `${nm(p)} → ${key}; бронь: ${L.map(nm).join(', ')}`);
   }
+  staySet(DB, p, stayRead('in-st'));
   DB.people.push(p);
-  log('Заселение', `${nm(p)} → ${key}, до ${p.out}`);
+  log('Заселение', `${nm(p)} → ${key}, до ${p.out}${p.rot ? ', ротация ' + p.rot : ''}`);
   // рейтинг, выбранный при заселении
   const v = rtRead('in-rt');
   if (rtSet(DB, p, v)) log('Рейтинг', `${nm(p)}: ${v.s}/5 (при заселении)`);
@@ -1179,13 +1221,14 @@ function pEmployees() {
   $('#main').innerHTML = `<div class="bar"><input id="eq" placeholder="ФИО, таб. №, компания…" oninput="listEmp()" style="width:300px">
   <select id="eb" onchange="listEmp()">${opts(BL(), '', 'Все блоки')}</select>
   <select id="ed" onchange="listEmp()" style="max-width:280px">${opts(depts(), '', 'Все департаменты')}</select>
-  <select id="es" onchange="listEmp()">${opts(['A', 'B'], '', 'Любая вахта')}</select></div><div id="res"></div>`;
+  <select id="es" onchange="listEmp()">${opts(['A', 'B'], '', 'Любая вахта')}</select>
+  <select id="ew" onchange="listEmp()"><option value="">Любая смена</option><option value="day">День</option><option value="night">Ночь</option><option value="-">Смена не указана</option></select></div><div id="res"></div>`;
   listEmp();
 }
 function listEmp() {
-  const q = $('#eq').value.toLowerCase(), b = $('#eb').value, d = $('#ed').value, s = $('#es').value;
+  const q = $('#eq').value.toLowerCase(), b = $('#eb').value, d = $('#ed').value, s = $('#es').value, w = $('#ew').value;
   const L = DB.people
-    .filter((p) => (!b || p.key.split('|')[0] == b) && (!d || p.dept == d) && (!s || p.shift == s) && (!q || (nm(p) + ' ' + p.emp + ' ' + p.comp).toLowerCase().includes(q)))
+    .filter((p) => (!b || p.key.split('|')[0] == b) && (!d || p.dept == d) && (!s || p.shift == s) && (!w || (w == '-' ? !p.wk : p.wk == w)) && (!q || (nm(p) + ' ' + p.emp + ' ' + p.comp).toLowerCase().includes(q)))
     .sort((a, c) => (a.sur || '').localeCompare(c.sur || ''));
   $('#res').innerHTML = `<h3>Найдено <span class="cnt">${L.length}</span></h3>` + peopleTable(L);
 }
@@ -1367,6 +1410,7 @@ function checkInBook(id) {
   S.open = null;
   $('#md').innerHTML = `<div class="mh"><div><h2>Заселение по брони</h2><div class="mu">${esc(nm(b))}${b.emp ? ' · таб. № ' + esc(b.emp) : ''} → комната ${kd(b.key)} · до ${fd(b.to)}</div></div>
     <button class="b g ic x" onclick="checkInBookClose()">${ico('x')}</button></div>
+    ${stayField('bk-st', b, DB)}
     ${rtField('bk-rt', rOf(b))}
     <div class="mf"><button class="b" onclick="checkInBookClose()">Отмена</button><button class="b p" onclick="checkInBookGo(${b.id})">${ico('check', 'sm')}Заселить</button></div>`;
   $('#ov').classList.add('on');
@@ -1382,6 +1426,7 @@ function checkInBookGo(id) {
   if (!b) return checkInBookClose();
   if (DB.people.filter((p) => p.key == b.key).length >= 2) return toast('Сейчас нет места — сначала выселите соседа');
   const p = { id: newId(), key: b.key, name: b.name, sur: b.sur, emp: b.emp, comp: b.comp, dept: b.dept, shift: b.shift, in: today(), out: b.to };
+  staySet(DB, p, stayRead('bk-st'));
   DB.people.push(p);
   DB.book = bk().filter((x) => x.id != id);
   log('Заселение по брони', `${nm(b)} → ${b.key}, до ${b.to}`);
@@ -1689,7 +1734,9 @@ function editPerson(id) {
     ${fld('Вахта', `<select id="ep_shift">${opts(['A', 'B'], p.shift, 'Не указана')}</select>`)}
     ${fld('Дата заезда', `<input type="date" id="ep_in" value="${p.in}">`)}
     ${fld('Дата выезда', `<input type="date" id="ep_out" value="${p.out}">`)}
+    ${fld('Комментарий', `<input id="ep_cmt" value="${esc(p.cmt || '')}" placeholder="Например: обучение">`)}
   </div>
+  ${stayField('ep-st', p, DB, { id: 'ep_out', from: p.in || today() })}
   <div class="mf"><button class="b" onclick="closeM();openRoom('${p.key}')">Отмена</button><button class="b p" onclick="savePerson(${p.id})">Сохранить изменения</button></div>`;
   $('#ov').classList.add('on');
 }
@@ -1706,6 +1753,9 @@ function savePerson(id) {
   p.shift = $('#ep_shift').value;
   p.in = $('#ep_in').value;
   p.out = $('#ep_out').value;
+  p.cmt = $('#ep_cmt').value.trim();
+  if (!p.cmt) delete p.cmt;
+  staySet(DB, p, stayRead('ep-st'));
 
   log('Редактирование', `${nm(p)} обновлен`);
   save();
@@ -1823,7 +1873,7 @@ function roRevert() {
   let old = {};
   try { old = JSON.parse(localStorage.getItem(CAMP.ls) || '{}'); } catch (e) {}
   const keep = { comments: DB.comments, msgs: DB.msgs };
-  const changed = ['rooms', 'people', 'assign', 'book', 'enc', 'depts', 'companies', 'rating', 'roles'].some((k) => JSON.stringify(DB[k] ?? null) !== JSON.stringify(old[k] ?? null));
+  const changed = ['rooms', 'people', 'assign', 'book', 'enc', 'depts', 'companies', 'rating', 'roles', 'prof'].some((k) => JSON.stringify(DB[k] ?? null) !== JSON.stringify(old[k] ?? null));
   Object.assign(DB, old, keep);
   if (changed) { toast('Режим просмотра: изменять данные нельзя'); setTimeout(() => go(S.page)); }
 }
