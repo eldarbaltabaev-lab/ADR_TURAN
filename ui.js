@@ -287,10 +287,15 @@ function uiLev(a, b, lim) {
 }
 // насколько текст подходит под запрос: 0 — нет; больше — лучше. Каждое слово запроса должно найтись.
 // Слова с цифрами (таб. №, комната «A1-5») ищутся как есть.
+// текст, подготовленный для поиска заранее (для длинных списков — чтобы не разбирать его на каждую букву)
+function uiPrep(text) {
+  const raw = String(text || '').toLowerCase();
+  return { raw, W: raw.split(/[\s,.;:()«»"'\/|-]+/).filter(Boolean).map(uiNrm).filter(Boolean) };
+}
 function uiFind(q, text) {
   const Q = String(q || '').toLowerCase().split(/\s+/).filter(Boolean);
   if (!Q.length) return 1;
-  const raw = String(text || '').toLowerCase(), W = raw.split(/[\s,.;:()«»"'\/|-]+/).filter(Boolean).map(uiNrm).filter(Boolean);
+  const { raw, W } = text && typeof text === 'object' ? text : uiPrep(text);
   let score = 0;
   for (const w of Q) {
     if (/\d/.test(w) || w.length < 2) { if (!raw.includes(w)) return 0; score += 3; continue; }

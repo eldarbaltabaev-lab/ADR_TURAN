@@ -5,10 +5,12 @@ const $ = (s) => document.querySelector(s),
       (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])
     );
 let DB = { rooms: {}, people: [], assign: [], hist: [], nid: 1, book: [] };
+let DBV = 0; // версия данных: растёт при каждом сохранении и изменении из облака (по ней сбрасываются кэши)
 try {
   Object.assign(DB, JSON.parse(localStorage.getItem(CAMP.ls) || '{}'));
 } catch (e) {}
 const save = () => {
+  DBV++;
   if (window.sbRole === 'viewer') return roRevert(); // режим просмотра
   try {
     localStorage.setItem(CAMP.ls, JSON.stringify(DB));
@@ -114,6 +116,12 @@ function stars(s, key, big) {
   return `<span class="stars${ed ? ' ed' : ''}${big ? ' lg' : ''}" ${ed ? 'title="Нажмите, чтобы оценить"' : ''}>` +
     [1, 2, 3, 4, 5].map((i) => `<svg viewBox="0 0 24 24" class="${i <= (s || 0) ? 'on' : ''}"${ed ? ` onclick="event.stopPropagation();rate('${qa(key)}',${i})"` : ''}><path d="${'M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z'}"/></svg>`).join('') +
     '</span>';
+}
+// те же звёзды текстом — для длинных таблиц (в 5 раз легче для браузера, чем картинки)
+function starsLite(s, key) {
+  const ed = key != null;
+  return `<span class="stars${ed ? ' ed' : ''}"${ed ? ` title="Нажмите, чтобы оценить" onclick="event.stopPropagation();const i=event.target.dataset.i;if(i)rate('${qa(key)}',+i)"` : ''}>` +
+    [1, 2, 3, 4, 5].map((i) => `<i data-i="${i}"${i <= (s || 0) ? ' class="on"' : ''}>★</i>`).join('') + '</span>';
 }
 // найти человека (жильца, бронь или уже оценённого) по ключу рейтинга
 function rPerson(key) {
@@ -1418,7 +1426,9 @@ function importStaff(f) {
     try {
       const L = staffParse(XLSX.read(ev.target.result, { type: 'array' }));
       if (!L.length) return toast('В файле не найдено сотрудников');
-      const old = (DB.staff || []).length;
+      const old = (DB.staff || []).length, sk = (x) => normEmp(x.e) || nmK(x.n + ' ' + x.s), inF = new Set(L.map(sk));
+      const keep = (DB.staff || []).filter((x) => x.m && !inF.has(sk(x)));   // добавленные вручную, которых нет в файле, — остаются
+      L.push(...keep);
       DB.staff = L;
       const here = L.filter((x) => x.w === CAMP.id).length, other = L.filter((x) => x.w && x.w !== CAMP.id).length;
       const miss = L.filter((x) => x.k && !DB.rooms[x.k]).length;
@@ -1427,6 +1437,7 @@ function importStaff(f) {
       uiDialog({
         title: 'Справочник сотрудников загружен', ok: 'Готово', cancel: '',
         body: `<p>Сотрудников: <b>${L.length}</b> · компаний: <b>${new Set(L.map((x) => x.c)).size}</b> · без таб. №: <b>${L.filter((x) => !x.e).length}</b></p>
+          ${keep.length ? `<p>Добавленные вручную сохранены: <b>${keep.length}</b></p>` : ''}
           <p>Закреплены в ${esc(CAMP.title)}: <b>${here}</b> · в других ВГ: <b>${other}</b> · без закрепления: <b>${L.length - here - other}</b></p>
           ${miss ? `<p class="mu">Комнат из файла нет в проживании: ${miss} (сначала загрузите ADR).</p>` : ''}
           <p class="mu">Страница «Сотрудники» теперь показывает всех, включая закреплённых, которые сейчас не проживают.</p>`,
@@ -1436,15 +1447,35 @@ function importStaff(f) {
   r.readAsArrayBuffer(f);
 }
 
-// сотрудники из справочника + проживающие одним списком: кто где закреплён и где живёт
+// Справочник — 5000+ человек: искать в нём перебором на каждой строке нельзя (страница «Закрепления»,
+// подстановка таб. №). Индекс строится один раз и пересобирается, только когда справочник заменён
+// (загрузка файла, изменение вручную, обновление из облака — всегда новый массив).
+let STAFF_IX = null;
+function staffIx() {
+  const A = DB.staff || [];
+  if (STAFF_IX && STAFF_IX.A === A && STAFF_IX.n === A.length) return STAFF_IX;
+  const byE = new Map(), byN = new Map();
+  A.forEach((s) => {
+    const e = normEmp(s.e); if (e && !byE.has(e)) byE.set(e, s);
+    const k = nmK(s.n + ' ' + s.s); if (k) { if (!byN.has(k)) byN.set(k, []); byN.get(k).push(s); }
+  });
+  return (STAFF_IX = { A, n: A.length, byE, byN });
+}
+
+// сотрудники из справочника + проживающие одним списком: кто где закреплён и где живёт.
+// Результат кэшируется до следующего изменения данных (DBV) — страница и поиск не пересчитывают его на каждую букву.
+let EMP_C = null;
+const EMP_COLL = new Intl.Collator('ru');
 function staffRows() {
+  const c = EMP_C;
+  if (c && c.A === DB.staff && c.P === DB.people && c.v === DBV) return c.rows;
   const P = DB.people, byE = new Map(), byN = new Map();
   P.forEach((p) => {
     const e = normEmp(p.emp); if (e && !byE.has(e)) byE.set(e, p);
     const k = nmK(nm(p)); if (k) { if (!byN.has(k)) byN.set(k, []); byN.get(k).push(p); }
   });
   const used = new Set(), rows = [];
-  (DB.staff || []).forEach((s) => {
+  (DB.staff || []).forEach((s, si) => {
     let p = s.e ? byE.get(normEmp(s.e)) : null;
     if (p && used.has(p.id)) p = null;
     if (!p) {
@@ -1452,9 +1483,12 @@ function staffRows() {
       p = L.find((x) => x.key === s.k) || L[0] || null;
     }
     if (p) used.add(p.id);
-    rows.push({ s, p, name: s.n || p?.name || '', sur: s.s || p?.sur || '', emp: s.e || p?.emp || '', comp: s.c || p?.comp || '' });
+    rows.push({ s, si, p, name: s.n || p?.name || '', sur: s.s || p?.sur || '', emp: s.e || p?.emp || '', comp: s.c || p?.comp || '' });
   });
-  P.forEach((p) => { if (!used.has(p.id)) rows.push({ s: null, p, name: p.name, sur: p.sur, emp: p.emp || '', comp: p.comp || '' }); });
+  P.forEach((p) => { if (!used.has(p.id)) rows.push({ s: null, si: -1, p, name: p.name, sur: p.sur, emp: p.emp || '', comp: p.comp || '' }); });
+  rows.forEach((r) => (r.st = staffStatus(r)));
+  rows.sort((a, b) => !(a.sur || a.name) - !(b.sur || b.name) || EMP_COLL.compare(a.sur || '', b.sur || ''));
+  EMP_C = { A: DB.staff, P: DB.people, v: DBV, rows };
   return rows;
 }
 function staffStatus(r) {
@@ -1465,50 +1499,68 @@ function staffStatus(r) {
 }
 // данные сотрудника из справочника по таб. № (подстановка при заселении, бронях, закреплениях)
 function staffByEmp(emp) {
-  const e = normEmp(emp);
-  const s = e && (DB.staff || []).find((x) => normEmp(x.e) === e);
+  const e = normEmp(emp), s = e && staffIx().byE.get(e);
   return s ? { name: s.n, sur: s.s, emp: s.e, comp: s.c, staffKey: s.k } : null;
 }
 // сотрудник справочника для закрепления / жильца без таб. № (по имени и комнате)
 function staffFor(a) {
   const k = nmK(nm(a));
   if (!k) return null;
-  const L = (DB.staff || []).filter((s) => nmK(s.n + ' ' + s.s) === k);
+  const L = staffIx().byN.get(k) || [];
   return L.find((s) => s.k === a.key) || (L.length === 1 ? L[0] : null);
 }
 
 // ───────── страница «Сотрудники» ─────────
+const EMP_LIM = 200;
 function pEmployees() {
-  const has = (DB.staff || []).length, comps = [...new Set(staffRows().map((r) => r.comp).filter(Boolean))].sort();
+  const F = (S.emp = S.emp || { q: '', st: '', co: '', b: '', d: '', s: '', w: '' });
+  F.lim = EMP_LIM;
+  const has = (DB.staff || []).length, comps = [...new Set(staffRows().map((r) => r.comp).filter(Boolean))].sort(EMP_COLL.compare);
+  const sel = (k, html, st = '') => `<select onchange="S.emp.${k}=this.value;S.emp.lim=EMP_LIM;listEmp()"${st}>${html}</select>`;
+  const o = (k, L) => L.map(([v, t]) => `<option value="${v}" ${F[k] == v ? 'selected' : ''}>${t}</option>`).join('');
   $('#main').innerHTML = `${has ? '' : `<div class="card acc tight" style="margin-bottom:14px"><div class="row" style="margin:0"><b>Справочник сотрудников не загружен</b><span class="mu">Сейчас видны только проживающие. Загрузите файл «Закрепления» — появятся все закреплённые с таб. № и компанией.</span>${fileBtn('Загрузить «Закрепления»', '.xlsx', 'importStaff(this.files[0])', true)}</div></div>`}
   <div id="e-k"></div>
-  <div class="bar"><input id="eq" placeholder="ФИО, таб. №, компания…" oninput="listEmp()" style="width:300px">
-  <select id="est" onchange="listEmp()"><option value="">Все сотрудники</option><option value="in">Проживают</option><option value="out">Закреплены, не проживают</option><option value="other">Живут в другом ВГ</option><option value="leave">Декрет</option><option value="nos">Нет в справочнике</option></select>
-  <select id="ec" onchange="listEmp()" style="max-width:240px">${opts(comps, '', 'Все компании')}</select>
-  <select id="eb" onchange="listEmp()">${opts(BL(), '', 'Все блоки')}</select>
-  <select id="ed" onchange="listEmp()" style="max-width:280px">${opts(depts(), '', 'Все департаменты')}</select>
-  <select id="es" onchange="listEmp()">${opts(['A', 'B'], '', 'Любая вахта')}</select>
-  <select id="ew" onchange="listEmp()"><option value="">Любая смена</option><option value="day">День</option><option value="night">Ночь</option><option value="-">Смена не указана</option></select></div><div id="res"></div>`;
+  <div class="bar"><input id="eq" placeholder="ФИО, таб. №, компания…" value="${esc(F.q)}" oninput="empSoon(this.value)" style="width:300px">
+  ${sel('st', o('st', [['', 'Все сотрудники'], ['in', 'Проживают'], ['out', 'Закреплены, не проживают'], ['other', 'Живут в другом ВГ'], ['leave', 'Декрет'], ['nos', 'Нет в справочнике']]))}
+  ${sel('co', opts(comps, F.co, 'Все компании'), ' style="max-width:240px"')}
+  ${sel('b', opts(BL(), F.b, 'Все блоки'))}
+  ${sel('d', opts(depts(), F.d, 'Все департаменты'), ' style="max-width:280px"')}
+  ${sel('s', opts(['A', 'B'], F.s, 'Любая вахта'))}
+  ${sel('w', o('w', [['', 'Любая смена'], ['day', 'День'], ['night', 'Ночь'], ['-', 'Смена не указана']]))}
+  <button class="b p" onclick="staffEdit(-1)" style="margin-left:auto">+ Добавить сотрудника</button></div><div id="res"></div>`;
   listEmp();
 }
+// поиск запускается, когда человек перестал печатать (а не на каждую букву)
+let EMP_T = null;
+function empSoon(v) { clearTimeout(EMP_T); EMP_T = setTimeout(() => { S.emp.q = v; S.emp.lim = EMP_LIM; listEmp(); }, 200); }
+const empPre = (r) => r.pre || (r.pre = uiPrep(r.name + ' ' + r.sur + ' ' + r.emp + ' ' + r.comp + ' ' + (r.s?.f || '') + ' ' + (r.s?.x || '')));
 function listEmp() {
-  const q = $('#eq').value.toLowerCase(), b = $('#eb').value, d = $('#ed').value, s = $('#es').value, w = $('#ew').value, st = $('#est').value, co = $('#ec').value;
-  const all = staffRows(), cnt = (f) => all.filter(f).length;
+  if (!$('#res')) return;
+  const F = S.emp, q = F.q.trim(), { b, d, s, w, st, co } = F;
+  const all = staffRows();
+  if (!EMP_C.k) {                                                  // счётчики — один проход, до следующего изменения данных
+    const k = (EMP_C.k = { in: 0, out: 0, other: 0, oc: {} });
+    all.forEach((r) => { k[r.st] = (k[r.st] || 0) + 1; if (r.st === 'other') k.oc[r.s.w] = (k.oc[r.s.w] || 0) + 1; });
+  }
+  const K = EMP_C.k;
   $('#e-k').innerHTML = (DB.staff || []).length ? `<div class="kpis">
     <div class="kpi"><div class="l">Сотрудников</div><div class="v">${all.length}</div><div class="s">справочник + проживающие</div></div>
-    <div class="kpi g"><div class="l">Проживают</div><div class="v">${cnt((r) => r.p)}</div></div>
-    <div class="kpi a"><div class="l">Закреплены, не проживают</div><div class="v">${cnt((r) => staffStatus(r) == 'out')}</div></div>
-    <div class="kpi"><div class="l">Живут в других ВГ</div><div class="v">${cnt((r) => staffStatus(r) == 'other')}</div><div class="s">${CAMP_LIST.filter((c) => c.id !== CAMP.id).map((c) => esc(c.title) + ' ' + cnt((r) => !r.p && r.s?.w === c.id)).join(' · ')}</div></div>
+    <div class="kpi g"><div class="l">Проживают</div><div class="v">${K.in}</div></div>
+    <div class="kpi a"><div class="l">Закреплены, не проживают</div><div class="v">${K.out}</div></div>
+    <div class="kpi"><div class="l">Живут в других ВГ</div><div class="v">${K.other}</div><div class="s">${CAMP_LIST.filter((c) => c.id !== CAMP.id).map((c) => esc(c.title) + ' ' + (K.oc[c.id] || 0)).join(' · ')}</div></div>
   </div>` : '';
   const blk = (r) => (r.p ? r.p.key : r.s?.k || '').split('|')[0];
-  const L = all
-    .filter((r) => (!st || (st == 'nos' ? !r.s : staffStatus(r) == st)) && (!co || r.comp == co) && (!b || blk(r) == b)
-      && (!d || r.p?.dept == d) && (!s || r.p?.shift == s) && (!w || (w == '-' ? !r.p?.wk : r.p?.wk == w))
-      && (!q || uiFind(q, r.name + ' ' + r.sur + ' ' + r.emp + ' ' + r.comp + ' ' + (r.s?.f || ''))))
-    .sort((a, c) => !(a.sur || a.name) - !(c.sur || c.name) || (a.sur || '').localeCompare(c.sur || ''));
-  $('#res').innerHTML = `<h3>Найдено <span class="cnt">${L.length}</span></h3>` + staffTable(L);
+  let L = all.filter((r) => (!st || (st == 'nos' ? !r.s : r.st == st)) && (!co || r.comp == co) && (!b || blk(r) == b)
+    && (!d || r.p?.dept == d) && (!s || r.p?.shift == s) && (!w || (w == '-' ? !r.p?.wk : r.p?.wk == w)));
+  if (q) {                                                         // при поиске — сначала точные совпадения
+    const M = [];
+    L.forEach((r, i) => { const sc = uiFind(q, empPre(r)); if (sc) M.push([sc, i, r]); });
+    L = M.sort((x, y) => y[0] - x[0] || x[1] - y[1]).map((x) => x[2]);
+  }
+  $('#res').innerHTML = `<h3>Найдено <span class="cnt">${L.length}</span></h3>` + staffTable(L, F.lim);
 }
-function staffTable(L, limit = 500) {
+function staffTable(L, limit = EMP_LIM) {
+  const ed = window.sbRole !== 'viewer';
   return tw(
     ['ФИО', 'Таб. №', 'Компания', 'Закреплён', 'Проживает', 'Департамент', 'Вахта', 'Рейтинг', 'До выезда'],
     L.slice(0, limit).map((r) => {
@@ -1516,11 +1568,90 @@ function staffTable(L, limit = 500) {
       const to = p ? p.key : s?.k && DB.rooms[s.k] ? s.k : '';
       const asg = !s ? '<span class="mu">нет в справочнике</span>' : s.k ? kd(s.k) : s.w && s.w !== CAMP.id ? `<span class="c a">${esc(campT(s.w))}</span>` : '<span class="mu">—</span>';
       const live = p ? `<b>${kd(p.key)}</b>${s?.k && s.k !== p.key ? ' <span class="c y" title="живёт не в закреплённой комнате">не своя</span>' : ''}` : '<span class="mu">не проживает</span>';
-      return `<tr class="${to ? 'k' : ''}"${to ? ` onclick="openRoom('${to}')"` : ''}><td><b>${esc((r.name + ' ' + r.sur).trim())}</b>${p ? dupIcon(p) : ''}<div class="sub">${p ? stayTags(p) : ''}${s?.x ? `<span class="c y">${esc(s.x)}</span>` : ''}${s?.f ? `<span class="mu">${esc(s.f)}</span>` : ''}</div></td>
-        <td>${esc(r.emp) || '<span class="mu">—</span>'}</td><td>${esc(r.comp)}</td><td>${asg}</td><td>${live}</td><td>${esc(p?.dept || '')}</td><td>${p ? shB(p.shift) : ''}</td><td>${stars(rt?.s, rk(x))}</td><td>${p ? chip(p) : ''}</td></tr>`;
+      const btn = !ed ? '' : s ? `<button class="b g s" title="Изменить в справочнике" onclick="event.stopPropagation();staffEdit(${r.si})">✎</button>`
+        : `<button class="b g s" title="Добавить в справочник" onclick="event.stopPropagation();staffEdit(-1,${p.id})">+ в справочник</button>`;
+      return `<tr class="${to ? 'k' : ''}"${to ? ` onclick="openRoom('${to}')"` : ''}><td><b>${esc((r.name + ' ' + r.sur).trim())}</b>${p ? dupIcon(p) : ''} ${btn}<div class="sub">${p ? stayTags(p) : ''}${s?.x ? `<span class="c y">${esc(s.x)}</span>` : ''}${s?.m ? '<span class="c" title="добавлен или изменён вручную">вручную</span>' : ''}${s?.f ? `<span class="mu">${esc(s.f)}</span>` : ''}</div></td>
+        <td>${esc(r.emp) || '<span class="mu">—</span>'}</td><td>${esc(r.comp)}</td><td>${asg}</td><td>${live}</td><td>${esc(p?.dept || '')}</td><td>${p ? shB(p.shift) : ''}</td><td>${starsLite(rt?.s, rk(x))}</td><td>${p ? chip(p) : ''}</td></tr>`;
     }).join('') || noRows(9),
-    L.length > limit ? `Показаны первые ${limit} из ${L.length} — уточните фильтр` : ''
+    L.length > limit ? `Показаны ${limit} из ${L.length} · <button class="b s" onclick="S.emp.lim+=500;listEmp()">Показать ещё ${Math.min(500, L.length - limit)}</button> — или уточните поиск` : ''
   );
+}
+
+// ───────── добавление / изменение сотрудника в справочнике ─────────
+// i — номер записи в DB.staff (-1 — новая); pid — проживающий, из которого взять данные («+ в справочник»)
+function staffEdit(i, pid) {
+  const s = i >= 0 ? (DB.staff || [])[i] : null, p = pid != null ? DB.people.find((x) => x.id == pid) : null;
+  S.stEd = s;
+  const o = s || { e: p?.emp || '', n: p?.name || '', s: p?.sur || '', c: p?.comp || '', k: p?.key || '', w: p ? CAMP.id : '', x: '' };
+  const where = o.w && o.w !== CAMP.id ? o.w : o.k || !s ? 'room' : '';   // новому — сразу поле комнаты
+  const comps = [...new Set((DB.staff || []).map((x) => x.c).concat(DB.people.map((x) => x.comp)).filter(Boolean))].sort(EMP_COLL.compare);
+  $('#md').innerHTML = `<div class="mh"><div><h2>${s ? 'Изменить сотрудника' : 'Новый сотрудник'}</h2><div class="mu">Справочник «Закрепления» · ${esc(CAMP.title)}</div></div>
+    <button class="b g ic x" onclick="closeM()">${ico('x')}</button></div>
+  <div class="grid2">
+    ${fld('Имя', `<input id="se_n" value="${esc(o.n)}">`)}
+    ${fld('Фамилия', `<input id="se_s" value="${esc(o.s)}">`)}
+    ${fld('Табельный номер <span class="mu">· у подрядчиков может не быть</span>', `<input id="se_e" value="${esc(o.e)}" inputmode="numeric">`)}
+    ${fld('Компания', `<input id="se_c" list="dl-sc" value="${esc(o.c)}"><datalist id="dl-sc">${comps.map((c) => `<option value="${esc(c)}">`).join('')}</datalist>`)}
+    ${fld('ФИО по-русски <span class="mu">· необязательно</span>', `<input id="se_f" value="${esc(o.f || '')}">`)}
+    ${fld('Пометка <span class="mu">· например «декрет»</span>', `<input id="se_x" value="${esc(o.x || '')}">`)}
+    ${fld('Закрепление', `<select id="se_w" onchange="$('#se_kf').style.display=this.value=='room'?'':'none'">
+      <option value="room" ${where == 'room' ? 'selected' : ''}>Комната в ${esc(CAMP.title)}</option>
+      ${CAMP_LIST.filter((c) => c.id !== CAMP.id).map((c) => `<option value="${c.id}" ${where == c.id ? 'selected' : ''}>Живёт в ВГ ${esc(c.title)}</option>`).join('')}
+      <option value="" ${where == '' ? 'selected' : ''}>Без закрепления</option></select>`)}
+    ${fld('Комната', `<input id="se_k" list="dl-sk" placeholder="например A3-110 · пусто — без закрепления" value="${o.k ? kd(o.k) : ''}"><datalist id="dl-sk">${Object.keys(DB.rooms).map((k) => `<option value="${kd(k)}">`).join('')}</datalist>`, 'se-kf').replace('class="fld se-kf"', `class="fld" id="se_kf"${where == 'room' ? '' : ' style="display:none"'}`)}
+  </div>
+  <div class="mf">${s ? '<button class="b d" onclick="staffDel()" style="margin-right:auto">Удалить из справочника</button>' : ''}<button class="b" onclick="closeM()">Отмена</button><button class="b p" onclick="staffSave()">${s ? 'Сохранить' : 'Добавить'}</button></div>`;
+  $('#ov').classList.add('on');
+  setTimeout(() => $('#se_n')?.focus(), 30);
+}
+// «A3-110», «а3 110», «B1.1-205» → ключ комнаты «A3|110»
+function roomKeyOf(t) {
+  const m = /^([A-Z]?\d+(?:\.\d+)?[A-Z]?)\s*[-|\s]\s*(\d+)$/.exec(LAT(String(t || '').trim()).toUpperCase());
+  return m ? m[1] + '|' + +m[2] : '';
+}
+function staffFind(old) {
+  const A = DB.staff || [];
+  let i = old ? A.indexOf(old) : -1;
+  if (old && i < 0) i = A.findIndex((x) => x.e === old.e && x.n === old.n && x.s === old.s);   // справочник обновился из облака
+  return i;
+}
+function staffSave() {
+  const v = (id) => $('#' + id).value.trim().replace(/\s+/g, ' ');
+  const o = { e: v('se_e').replace(/\.0$/, ''), n: v('se_n'), s: v('se_s'), c: compName(v('se_c')), k: '', w: '', x: v('se_x'), m: 1 };
+  if (v('se_f')) o.f = v('se_f');
+  if (!o.n && !o.s) return toast('Укажите имя или фамилию');
+  const w = $('#se_w').value;
+  if (w === 'room') {
+    o.k = roomKeyOf(v('se_k'));
+    if (v('se_k') && !o.k) return toast('Не понял номер комнаты — напишите, например, A3-110');
+    o.w = o.k ? CAMP.id : '';                                     // комната не указана — без закрепления
+  } else o.w = w;
+  const A = DB.staff || [], old = S.stEd, i = staffFind(old);
+  if (old && i < 0) return toast('Запись уже изменена или удалена с другого компьютера — откройте её заново');
+  const dup = o.e && A.find((x, j) => j !== i && normEmp(x.e) === normEmp(o.e));
+  if (dup) return toast(`Таб. № ${o.e} уже есть в справочнике: ${(dup.n + ' ' + dup.s).trim()}`);
+  if (!o.e && A.some((x, j) => j !== i && !x.e && nmK(x.n + ' ' + x.s) === nmK(o.n + ' ' + o.s) && x.c === o.c)) return toast('Такой сотрудник этой компании уже есть в справочнике');
+  DB.staff = i >= 0 ? A.map((x, j) => (j === i ? o : x)) : [...A, o];   // всегда новый массив: так сбрасываются индексы
+  const nmS = (o.n + ' ' + o.s).trim();
+  log(i >= 0 ? 'Справочник: изменён' : 'Справочник: добавлен', `${nmS}${o.e ? ' · таб. № ' + o.e : ''}${o.c ? ' · ' + o.c : ''}${o.k ? ' · ' + kd(o.k) : o.w ? ' · ' + campT(o.w) : ''}`);
+  save();
+  closeM();
+  toast((i >= 0 ? 'Сохранено: ' : 'Добавлен в справочник: ') + nmS + (o.k && !DB.rooms[o.k] ? ` (комнаты ${kd(o.k)} нет в проживании)` : ''));
+  go(S.page);
+}
+async function staffDel() {
+  const old = S.stEd, i = staffFind(old);
+  closeM();
+  if (i < 0) return toast('Запись уже удалена');
+  const nmS = (old.n + ' ' + old.s).trim();
+  if (!(await uiDialog({ title: 'Удалить из справочника?', body: `<p><b>${esc(nmS)}</b>${old.e ? ' · таб. № ' + esc(old.e) : ''}${old.c ? ' · ' + esc(old.c) : ''}</p><p class="mu">Проживание и рейтинг не меняются — удаляется только запись справочника.</p>`, ok: 'Удалить', danger: true }))) return;
+  const j = staffFind(old);
+  if (j < 0) return;
+  DB.staff = DB.staff.filter((x, k) => k !== j);
+  log('Справочник: удалён', nmS + (old.e ? ' · таб. № ' + old.e : ''));
+  save();
+  toast('Удалён из справочника: ' + nmS);
+  go(S.page);
 }
 
 // ───────── РЕЙТИНГ ─────────
@@ -2010,7 +2141,7 @@ document.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('storage', (e) => {
-  if (e.key === CAMP.ls) { Object.assign(DB, JSON.parse(e.newValue)); go(S.page); }
+  if (e.key === CAMP.ls) { Object.assign(DB, JSON.parse(e.newValue)); DBV++; go(S.page); }
 });
 
 // ───────── РЕДАКТИРОВАНИЕ СОТРУДНИКА ─────────
@@ -2350,6 +2481,7 @@ function overFull() {
 }
 let overSeen = new Set(overFull().map(([k]) => k));
 window.onSbData = () => {
+  DBV++;
   fixDepts();
   // после изменений с другого компьютера: новая переполненная комната — сразу предупредить
   const o = overFull().map(([k]) => k), nw = o.filter((k) => !overSeen.has(k));

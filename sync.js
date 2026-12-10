@@ -82,11 +82,14 @@
     const m = new Map();
     if (t === 'rooms') Object.values(DB.rooms || {}).forEach((r) => m.set(String(r.key), stab(r)));
     else if (t === 'rates') Object.entries(DB.rating || {}).forEach(([k, v]) => m.set(k, stab(v)));
-    else if (t === 'kv') kvKeys().forEach((k) => { if (DB[k] !== undefined) m.set(k, stab({ v: DB[k] })); });
+    else if (t === 'kv') kvKeys().forEach((k) => { if (DB[k] !== undefined) m.set(k, k === 'staff' ? stabStaff() : stab({ v: DB[k] })); });
     else (DB[t] || []).forEach((x) => m.set(String(x.id), stab(x)));
     if (t === 'people') (DB.left || []).forEach((x) => m.set(String(x.id), stab(x)));   // выселенные (архив 10 дней) — та же таблица, с отметкой gone
     return m;
   }
+  // справочник (5000+ записей) не пересчитываем при каждой отправке: он меняется только целиком (новый массив)
+  let stStaff = null, stStaffS = '';
+  function stabStaff() { if (stStaff !== DB.staff) { stStaff = DB.staff; stStaffS = stab({ v: DB.staff }); } return stStaffS; }
   function dbPut(t, id, data) {
     if (OBJ[t]) (DB[OBJ[t]] = DB[OBJ[t]] || {})[id] = data;
     else if (t === 'kv') { if (id === 'rating' && avail.rates) return; DB[id] = data.v; }
