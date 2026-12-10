@@ -311,6 +311,7 @@ td.act .b + .b { margin-left: 4px }
 .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: start }
 @media (max-width: 1200px) { .cols { grid-template-columns: 1fr } }
 tr.dn td { opacity: .5 }
+tr.vgr td { opacity: .62; background: repeating-linear-gradient(135deg, transparent 0 8px, rgba(127,127,127,.06) 8px 16px) }
 td a { color: var(--ac); text-decoration: none; font-weight: 500; background: var(--ac-s); padding: 3px 10px; border-radius: 6px; white-space: nowrap; display: inline-block }
 td a:hover { background: var(--ac-b) }
 
@@ -425,3 +426,8 @@ table.enc td:first-child, table.enc td:nth-child(2) { overflow-wrap: normal; whi
 /* смена и ротация */
 .seg { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-height: 38px }
 .seg .rot-c { width: 120px; height: 30px }
+/* рабочий день (отчёт закрывается в 15:00) */
+.daybar { margin-bottom: 14px }
+.daybar .row { gap: 8px; flex-wrap: wrap; align-items: center }
+.daybar input[type=date] { width: auto; padding: 5px 8px }
+.daybar.past { border-color: #f0c36d; background: linear-gradient(0deg, rgba(240, 195, 109, .08), rgba(240, 195, 109, .08)) }

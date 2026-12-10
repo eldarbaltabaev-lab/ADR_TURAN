@@ -33,7 +33,7 @@ const S = {
 };
 const iso = (d) =>
     new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10),
-  today = () => iso(new Date());
+  today = () => uiOpDay();                         // рабочий день: после 15:00 — уже завтрашнее число
 const addDays = (s, n) => {
   const d = new Date(s + 'T00:00:00');
   d.setDate(d.getDate() + n);
@@ -359,7 +359,7 @@ function importXlsx(f) {
 const PAGES = {
   dashboard: ['Дашборд', 'Загрузка лагеря по компаниям и блокам'],
   board: ['Блоки', 'Комнаты блока — нажмите на комнату, чтобы заселить, выселить или продлить'],
-  employees: ['Сотрудники', 'Все проживающие с фильтрами'],
+  employees: ['Сотрудники', 'Все закреплённые и проживающие'],
   rating: ['Рейтинг жильцов', 'Оценки от 1 до 5 и комментарии — сохраняются и после выезда'],
   assign: ['Закрепления', 'Комнаты, закреплённые за департаментами и людьми'],
   out: ['Выезды', 'Проживающие по дате выезда'],
@@ -494,7 +494,31 @@ function dashScope() {
   return rooms.sort(roomSort);
 }
 function dashSet(k, v) { S[k] = v; pDashboard(); }
+// ───────── РАБОЧИЙ ДЕНЬ НА ДАШБОРДЕ ─────────
+// S.day — выбранный рабочий день ('' — текущий). Прошедший день показывается «на 15:00»: без заехавших позже,
+// с выселенными позже (архив 10 дней), переселённые позже — в прежней комнате.
+const pastDay = () => (S.day && S.day < today() ? S.day : '');
+function setDay(v) { S.day = v && v < today() ? v : ''; pDashboard(); }
+function dayBar() {
+  const D = pastDay(), T = today(), d = D || T;
+  const lim = uiAddDays(T, -10);
+  return `<div class="card tight daybar${D ? ' past' : ''}"><div class="row" style="margin:0">
+    <b>Рабочий день</b>
+    <button class="b g s ic ro-ok" title="Предыдущий день" onclick="setDay(uiAddDays('${d}',-1))" ${d <= lim ? 'disabled' : ''}>${ico('left', 'sm')}</button>
+    <input type="date" class="ro-ok" value="${d}" min="${lim}" max="${T}" onchange="setDay(this.value)">
+    <button class="b g s ic ro-ok" title="Следующий день" onclick="setDay(uiAddDays('${d}',1))" ${D ? '' : 'disabled'}>${ico('right', 'sm')}</button>
+    <span class="mu">${uiDayRange(d)}</span>
+    ${D ? `<span class="c y">Данные на ${uiFdy(D).slice(0, 5)} ${UI_CUT}:00 — заехавшие позже не учтены</span><button class="b s ro-ok" onclick="setDay('')">Сегодня</button>` : `<span class="c g">текущий — отчёт закрывается в ${UI_CUT}:00</span>`}
+    <button class="b s p ro-ok" style="margin-left:auto" onclick="exportDashboard()">${ico('down', 'sm')}ADR за ${uiFdy(d).slice(0, 5)}</button>
+  </div></div>`;
+}
 function pDashboard() {
+  const D = pastDay(), real = DB.people;
+  if (D) DB.people = uiAsOf(DB, D);                // только на время отрисовки (синхронно — сохранение не вмешается)
+  try { pDashboard0(); } finally { DB.people = real; }
+  if (Object.keys(DB.rooms).length) $('#main').insertAdjacentHTML('afterbegin', dayBar());
+}
+function pDashboard0() {
   if (!Object.keys(DB.rooms).length) return ($('#main').innerHTML = empty);
   const deptsList = depts();
   const q = S.dashDept.trim(), m = deptMatcher(q);
@@ -851,15 +875,17 @@ async function adrWrite(sheets) {
 }
 
 // rooms — какие комнаты выгружать (по умолчанию весь лагерь), tag — подпись в имени файла
-async function exportADR(rooms, tag) {
+async function exportADR(rooms, tag, day) {
   if (typeof ExcelJS === 'undefined') return alert('Библиотека ExcelJS не загрузилась (нужен интернет). Обновите страницу и попробуйте снова.');
   if (!Object.keys(DB.rooms).length) return toast('Нет данных для экспорта');
-  let src = DB;
+  // отчёт за прошедший рабочий день — жильцы на 15:00 того дня
+  const PP = day && day < today() ? uiAsOf(DB, day) : DB.people;
+  let src = PP === DB.people ? DB : { ...DB, people: PP };
   if (rooms) {
     if (!rooms.length) return toast('Нет комнат для экспорта');
     const keys = new Set(rooms.map((r) => r.key)), rm = {};
     rooms.forEach((r) => (rm[r.key] = r));
-    src = { rooms: rm, people: DB.people.filter((p) => keys.has(p.key)), assign: DB.assign.filter((a) => keys.has(a.key)) };
+    src = { rooms: rm, people: PP.filter((p) => keys.has(p.key)), assign: DB.assign.filter((a) => keys.has(a.key)) };
   }
   try {
     toast('Готовлю Excel…');
@@ -867,7 +893,7 @@ async function exportADR(rooms, tag) {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
     const t = tag ? '_' + tag.replace(/[\\/:*?"<>|«»]+/g, ' ').trim().replace(/\s+/g, '_') : '';
-    a.download = today().split('-').reverse().join('_') + '_ADR_' + CAMP.name + t + '.xlsx';
+    a.download = (day || today()).split('-').reverse().join('_') + '_ADR_' + CAMP.name + t + '.xlsx';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 3000);
     toast(rooms ? `Экспорт готов: ${Object.keys(src.rooms).length} комн.` : 'Экспорт готов');
@@ -878,8 +904,9 @@ async function exportADR(rooms, tag) {
 }
 function exportDashboard() {
   const f = !!(S.dashDept.trim() || S.dashBlk || S.dashComp || S.dashEmpty);
-  if (!f) return exportADR();
-  return exportADR(dashScope(), [S.dashDept.trim(), S.dashComp, S.dashBlk, S.dashEmpty ? 'empty' : ''].filter(Boolean).join(' '));
+  const D = pastDay() || today();
+  if (!f) return exportADR(null, '', D);
+  return exportADR(dashScope(), [S.dashDept.trim(), S.dashComp, S.dashBlk, S.dashEmpty ? 'empty' : ''].filter(Boolean).join(' '), D);
 }
 function report() { return exportADR(); }
 
@@ -1083,7 +1110,7 @@ function findByEmp(emp) {
   const e = normEmp(emp);
   if (!e) return null;
   const m = (x) => normEmp(x.emp) === e;
-  return DB.people.find(m) || bk().find(m) || DB.assign.find(m) || Object.values(rts()).find(m) || null;
+  return DB.people.find(m) || bk().find(m) || DB.assign.find(m) || staffByEmp(e) || Object.values(rts()).find(m) || null;
 }
 function lookupEmp(e) {
   if (e.key !== 'Enter') return;
@@ -1142,7 +1169,7 @@ function ext(id, n) {
 function checkout(id) {
   const p = DB.people.find((p) => p.id == id);
   if (!confirm('Выселить ' + nm(p) + '?')) return;
-  DB.people = DB.people.filter((x) => x.id != id);
+  uiGone(DB, p);                                   // в архив выселенных — для отчёта за прошедший день
   log('Выселение', `${nm(p)} из ${p.key}`);
   refresh();
 }
@@ -1178,6 +1205,7 @@ async function askMove(p, key) {
   if (DB.people.filter((x) => x.key == key).length >= 2) { toast('В комнате ' + kd(key) + ' уже нет мест'); return false; }
   const from = p.key;
   p.key = key;
+  p.mvFrom = from; p.mvAt = new Date().toISOString();   // для отчёта за день: до 15:00 он ещё в прежней комнате
   delete p.third;
   if (p.mv === key) delete p.mv;                                   // плановый переезд выполнен
   log('Переселение', `${nm(p)}: ${kd(from)} → ${kd(key)}`);
@@ -1217,6 +1245,7 @@ async function doIn(key) {
     log('Заселение поверх брони', `${nm(p)} → ${key}; бронь: ${L.map(nm).join(', ')}`);
   }
   staySet(DB, p, stayRead('in-st'));
+  p.at = new Date().toISOString();                 // время заселения: после 15:00 — в отчёт следующего дня
   DB.people.push(p);
   log('Заселение', `${nm(p)} → ${key}, до ${p.out}${p.rot ? ', ротация ' + p.rot : ''}`);
   // рейтинг, выбранный при заселении
@@ -1234,7 +1263,7 @@ function asgEmp(a, ix) {
   const n = nm(a).toLowerCase();
   const L = n && (ix ? ix.get(n) || [] : DB.people.filter((p) => nm(p).toLowerCase() == n));
   const p = n && (L.find((p) => p.key == a.key) || L[0]);
-  return p ? p.emp || '' : '';
+  return (p && p.emp) || staffFor(a)?.e || '';
 }
 // подставить имя по табельному в форму закрепления: px — префикс полей ('a' — в карточке комнаты, 'p' — на странице)
 function fillAsg(px) {
@@ -1268,8 +1297,130 @@ function delA(id) {
 }
 
 // ───────── ВСЕ СОТРУДНИКИ ─────────
+// ───────── СПРАВОЧНИК СОТРУДНИКОВ И СТРАНИЦА «СОТРУДНИКИ» ─────────
+// Файл «Закрепления»: каждый лист — компания (Kaz Minerals Aktogay, Eurasia Service Solutions …).
+// Колонки: таб. № (или ФИО по-русски), имя, фамилия, блок, комната.
+// В колонке блока вместо комнаты бывает «PERMANENT» / «KEREGE» (живёт в другом ВГ), «декрет», «B3-237», пусто.
+// Хранится в DB.staff (kv 'staff') коротко:
+//   e — таб. №, n — имя, s — фамилия, c — компания, k — закреплённая комната («A3|110»),
+//   w — городок закрепления (id), x — пометка («декрет»), f — ФИО по-русски.
+
+// кириллица, похожая на латиницу, в номерах блоков («А1», «2Е», «5С») → латиница
+const LAT = (x) => String(x || '').replace(/[АаВЕеКкМНОоРрСсТХх]/g, (c) => ({ А: 'A', а: 'A', В: 'B', Е: 'E', е: 'E', К: 'K', к: 'K', М: 'M', Н: 'H', О: 'O', о: 'O', Р: 'P', р: 'P', С: 'C', с: 'C', Т: 'T', Х: 'X', х: 'X' }[c]));
+// ключ имени: слова в нижнем регистре по алфавиту («Ivan Petrov» = «Petrov Ivan»)
+const nmK = (x) => String(x || '').toLowerCase().replace(/ё/g, 'е').split(/[\s-]+/).filter(Boolean).sort().join(' ');
+const compName = (n) => String(n || '').trim().replace(/\s+/g, ' ').replace(/(^|\s)(\S)/g, (m, a, c) => a + c.toUpperCase());
+const campT = (id) => (CAMP_LIST.find((c) => c.id === id) || {}).title || id;
+
+function staffParse(wb) {
+  const L = [];
+  wb.SheetNames.forEach((sn) => {
+    const comp = compName(sn);
+    XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, defval: '' }).forEach((r) => {
+      const c = (i) => String(r[i] ?? '').trim();
+      if (!c(1) && !c(2)) return;
+      if (/закрепл|^имя|^name/i.test(c(1) + ' ' + c(3))) return;                // строка заголовков
+      const e0 = c(0).replace(/\.0$/, ''), emp = /^\d{2,}$/.test(e0) ? e0 : '';
+      const o = { e: emp, n: c(1), s: c(2), c: comp, k: '', w: '', x: '' };
+      if (!emp && e0) o.f = e0;                                                  // ФИО по-русски вместо таб. №
+      const note = (t) => { t = String(t || '').trim(); if (t && !/^#N\/?A$/i.test(t)) o.x = o.x ? o.x + ' ' + t : t; };
+      const raw = c(3).replace(/\s+/g, ' '), b = LAT(raw).toUpperCase(), rm = c(4);
+      const camp = CAMP_LIST.find((x) => b === x.name);
+      // «A3» + 110, «B3-237» + «декрет», «A11-228 декрет»; хвост-пометку берём из исходного текста (без замены букв)
+      const RX = /^([A-Z]?\d+(?:\.\d+)?[A-Z]?)(?:\s*-\s*(\d+))?\s*(.*)$/;
+      const m = RX.exec(b), m2 = RX.exec(LAT(rm).toUpperCase().trim()), m3 = /([A-Z]\d+(?:\.\d+)?)\s*-\s*(\d+)/.exec(b + ' ' + LAT(rm).toUpperCase());
+      if (camp) o.w = camp.id;
+      else if (m && (m[2] || /^\d+$/.test(rm))) {
+        o.k = m[1] + '|' + +(m[2] || rm); o.w = CAMP.id;
+        note(raw.slice(raw.length - m[3].length).toLowerCase()); if (m[2]) note(rm.toLowerCase());
+      } else if (m2 && m2[2]) {                                                   // «Декрет» + «B1-137»
+        o.k = m2[1] + '|' + +m2[2]; o.w = CAMP.id; note(raw.toLowerCase());
+      } else if (m3) {                                                            // «декрет B1-137»
+        o.k = m3[1] + '|' + +m3[2]; o.w = CAMP.id; note((raw + ' ' + rm).replace(/\S*\d+\s*-\s*\d+/, '').trim().toLowerCase());
+      } else if (b && !/^#N\/?A$/.test(b)) {
+        if (/^[^\d]+\s[^\d]+\s/.test(raw) && /[а-яё]/i.test(raw)) o.f = o.f || raw;             // ФИО по-русски не в той колонке
+        else if (!/^[A-Z]{1,3}$/.test(b)) note(raw.toLowerCase());
+      }
+      else if (!b) note(rm);
+      L.push(o);
+    });
+  });
+  return L;
+}
+function importStaff(f) {
+  if (!f) return;
+  const r = new FileReader();
+  r.onload = (ev) => {
+    try {
+      const L = staffParse(XLSX.read(ev.target.result, { type: 'array' }));
+      if (!L.length) return toast('В файле не найдено сотрудников');
+      const old = (DB.staff || []).length;
+      DB.staff = L;
+      const here = L.filter((x) => x.w === CAMP.id).length, other = L.filter((x) => x.w && x.w !== CAMP.id).length;
+      const miss = L.filter((x) => x.k && !DB.rooms[x.k]).length;
+      log('Справочник сотрудников', `${f.name}: ${L.length} (было ${old})`);
+      save(); go(S.page);
+      uiDialog({
+        title: 'Справочник сотрудников загружен', ok: 'Готово', cancel: '',
+        body: `<p>Сотрудников: <b>${L.length}</b> · компаний: <b>${new Set(L.map((x) => x.c)).size}</b> · без таб. №: <b>${L.filter((x) => !x.e).length}</b></p>
+          <p>Закреплены в ${esc(CAMP.title)}: <b>${here}</b> · в других ВГ: <b>${other}</b> · без закрепления: <b>${L.length - here - other}</b></p>
+          ${miss ? `<p class="mu">Комнат из файла нет в проживании: ${miss} (сначала загрузите ADR).</p>` : ''}
+          <p class="mu">Страница «Сотрудники» теперь показывает всех, включая закреплённых, которые сейчас не проживают.</p>`,
+      });
+    } catch (e) { console.error(e); toast('Не удалось прочитать файл: ' + e.message); }
+  };
+  r.readAsArrayBuffer(f);
+}
+
+// сотрудники из справочника + проживающие одним списком: кто где закреплён и где живёт
+function staffRows() {
+  const P = DB.people, byE = new Map(), byN = new Map();
+  P.forEach((p) => {
+    const e = normEmp(p.emp); if (e && !byE.has(e)) byE.set(e, p);
+    const k = nmK(nm(p)); if (k) { if (!byN.has(k)) byN.set(k, []); byN.get(k).push(p); }
+  });
+  const used = new Set(), rows = [];
+  (DB.staff || []).forEach((s) => {
+    let p = s.e ? byE.get(normEmp(s.e)) : null;
+    if (p && used.has(p.id)) p = null;
+    if (!p) {
+      const L = (byN.get(nmK(s.n + ' ' + s.s)) || []).filter((x) => !used.has(x.id) && (!s.e || !x.emp || normEmp(x.emp) === normEmp(s.e)));
+      p = L.find((x) => x.key === s.k) || L[0] || null;
+    }
+    if (p) used.add(p.id);
+    rows.push({ s, p, name: s.n || p?.name || '', sur: s.s || p?.sur || '', emp: s.e || p?.emp || '', comp: s.c || p?.comp || '' });
+  });
+  P.forEach((p) => { if (!used.has(p.id)) rows.push({ s: null, p, name: p.name, sur: p.sur, emp: p.emp || '', comp: p.comp || '' }); });
+  return rows;
+}
+function staffStatus(r) {
+  if (r.p) return 'in';
+  if (r.s && r.s.w && r.s.w !== CAMP.id) return 'other';
+  if (r.s && /декрет/i.test(r.s.x)) return 'leave';
+  return 'out';
+}
+// данные сотрудника из справочника по таб. № (подстановка при заселении, бронях, закреплениях)
+function staffByEmp(emp) {
+  const e = normEmp(emp);
+  const s = e && (DB.staff || []).find((x) => normEmp(x.e) === e);
+  return s ? { name: s.n, sur: s.s, emp: s.e, comp: s.c, staffKey: s.k } : null;
+}
+// сотрудник справочника для закрепления / жильца без таб. № (по имени и комнате)
+function staffFor(a) {
+  const k = nmK(nm(a));
+  if (!k) return null;
+  const L = (DB.staff || []).filter((s) => nmK(s.n + ' ' + s.s) === k);
+  return L.find((s) => s.k === a.key) || (L.length === 1 ? L[0] : null);
+}
+
+// ───────── страница «Сотрудники» ─────────
 function pEmployees() {
-  $('#main').innerHTML = `<div class="bar"><input id="eq" placeholder="ФИО, таб. №, компания…" oninput="listEmp()" style="width:300px">
+  const has = (DB.staff || []).length, comps = [...new Set(staffRows().map((r) => r.comp).filter(Boolean))].sort();
+  $('#main').innerHTML = `${has ? '' : `<div class="card acc tight" style="margin-bottom:14px"><div class="row" style="margin:0"><b>Справочник сотрудников не загружен</b><span class="mu">Сейчас видны только проживающие. Загрузите файл «Закрепления» — появятся все закреплённые с таб. № и компанией.</span>${fileBtn('Загрузить «Закрепления»', '.xlsx', 'importStaff(this.files[0])', true)}</div></div>`}
+  <div id="e-k"></div>
+  <div class="bar"><input id="eq" placeholder="ФИО, таб. №, компания…" oninput="listEmp()" style="width:300px">
+  <select id="est" onchange="listEmp()"><option value="">Все сотрудники</option><option value="in">Проживают</option><option value="out">Закреплены, не проживают</option><option value="other">Живут в другом ВГ</option><option value="leave">Декрет</option><option value="nos">Нет в справочнике</option></select>
+  <select id="ec" onchange="listEmp()" style="max-width:240px">${opts(comps, '', 'Все компании')}</select>
   <select id="eb" onchange="listEmp()">${opts(BL(), '', 'Все блоки')}</select>
   <select id="ed" onchange="listEmp()" style="max-width:280px">${opts(depts(), '', 'Все департаменты')}</select>
   <select id="es" onchange="listEmp()">${opts(['A', 'B'], '', 'Любая вахта')}</select>
@@ -1277,11 +1428,35 @@ function pEmployees() {
   listEmp();
 }
 function listEmp() {
-  const q = $('#eq').value.toLowerCase(), b = $('#eb').value, d = $('#ed').value, s = $('#es').value, w = $('#ew').value;
-  const L = DB.people
-    .filter((p) => (!b || p.key.split('|')[0] == b) && (!d || p.dept == d) && (!s || p.shift == s) && (!w || (w == '-' ? !p.wk : p.wk == w)) && (!q || (nm(p) + ' ' + p.emp + ' ' + p.comp).toLowerCase().includes(q)))
-    .sort((a, c) => (a.sur || '').localeCompare(c.sur || ''));
-  $('#res').innerHTML = `<h3>Найдено <span class="cnt">${L.length}</span></h3>` + peopleTable(L);
+  const q = $('#eq').value.toLowerCase(), b = $('#eb').value, d = $('#ed').value, s = $('#es').value, w = $('#ew').value, st = $('#est').value, co = $('#ec').value;
+  const all = staffRows(), cnt = (f) => all.filter(f).length;
+  $('#e-k').innerHTML = (DB.staff || []).length ? `<div class="kpis">
+    <div class="kpi"><div class="l">Сотрудников</div><div class="v">${all.length}</div><div class="s">справочник + проживающие</div></div>
+    <div class="kpi g"><div class="l">Проживают</div><div class="v">${cnt((r) => r.p)}</div></div>
+    <div class="kpi a"><div class="l">Закреплены, не проживают</div><div class="v">${cnt((r) => staffStatus(r) == 'out')}</div></div>
+    <div class="kpi"><div class="l">Живут в других ВГ</div><div class="v">${cnt((r) => staffStatus(r) == 'other')}</div><div class="s">${CAMP_LIST.filter((c) => c.id !== CAMP.id).map((c) => esc(c.title) + ' ' + cnt((r) => !r.p && r.s?.w === c.id)).join(' · ')}</div></div>
+  </div>` : '';
+  const blk = (r) => (r.p ? r.p.key : r.s?.k || '').split('|')[0];
+  const L = all
+    .filter((r) => (!st || (st == 'nos' ? !r.s : staffStatus(r) == st)) && (!co || r.comp == co) && (!b || blk(r) == b)
+      && (!d || r.p?.dept == d) && (!s || r.p?.shift == s) && (!w || (w == '-' ? !r.p?.wk : r.p?.wk == w))
+      && (!q || (r.name + ' ' + r.sur + ' ' + r.emp + ' ' + r.comp + ' ' + (r.s?.f || '')).toLowerCase().includes(q)))
+    .sort((a, c) => !(a.sur || a.name) - !(c.sur || c.name) || (a.sur || '').localeCompare(c.sur || ''));
+  $('#res').innerHTML = `<h3>Найдено <span class="cnt">${L.length}</span></h3>` + staffTable(L);
+}
+function staffTable(L, limit = 500) {
+  return tw(
+    ['ФИО', 'Таб. №', 'Компания', 'Закреплён', 'Проживает', 'Департамент', 'Вахта', 'Рейтинг', 'До выезда'],
+    L.slice(0, limit).map((r) => {
+      const p = r.p, s = r.s, x = p || { name: r.name, sur: r.sur, emp: r.emp, comp: r.comp }, rt = rOf(x);
+      const to = p ? p.key : s?.k && DB.rooms[s.k] ? s.k : '';
+      const asg = !s ? '<span class="mu">нет в справочнике</span>' : s.k ? kd(s.k) : s.w && s.w !== CAMP.id ? `<span class="c a">${esc(campT(s.w))}</span>` : '<span class="mu">—</span>';
+      const live = p ? `<b>${kd(p.key)}</b>${s?.k && s.k !== p.key ? ' <span class="c y" title="живёт не в закреплённой комнате">не своя</span>' : ''}` : '<span class="mu">не проживает</span>';
+      return `<tr class="${to ? 'k' : ''}"${to ? ` onclick="openRoom('${to}')"` : ''}><td><b>${esc((r.name + ' ' + r.sur).trim())}</b>${p ? dupIcon(p) : ''}<div class="sub">${p ? stayTags(p) : ''}${s?.x ? `<span class="c y">${esc(s.x)}</span>` : ''}${s?.f ? `<span class="mu">${esc(s.f)}</span>` : ''}</div></td>
+        <td>${esc(r.emp) || '<span class="mu">—</span>'}</td><td>${esc(r.comp)}</td><td>${asg}</td><td>${live}</td><td>${esc(p?.dept || '')}</td><td>${p ? shB(p.shift) : ''}</td><td>${stars(rt?.s, rk(x))}</td><td>${p ? chip(p) : ''}</td></tr>`;
+    }).join('') || noRows(9),
+    L.length > limit ? `Показаны первые ${limit} из ${L.length} — уточните фильтр` : ''
+  );
 }
 
 // ───────── РЕЙТИНГ ─────────
@@ -1478,6 +1653,7 @@ function checkInBookGo(id) {
   if (DB.people.filter((p) => p.key == b.key).length >= 2) return toast('Сейчас нет места — сначала выселите соседа');
   const p = { id: newId(), key: b.key, name: b.name, sur: b.sur, emp: b.emp, comp: b.comp, dept: b.dept, shift: b.shift, in: today(), out: b.to };
   staySet(DB, p, stayRead('bk-st'));
+  p.at = new Date().toISOString();
   DB.people.push(p);
   DB.book = bk().filter((x) => x.id != id);
   log('Заселение по брони', `${nm(b)} → ${b.key}, до ${b.to}`);
@@ -1615,6 +1791,9 @@ function pData() {
   <div class="card edit"><h4>${ico('file', 'sm')}Импорт из Excel (ADR)</h4>
     <div class="mu">Читает листы A1…C4: комнаты, проживающих, «Вахта А / Вахта В», департаменты. Перед заменой скачивается резервная копия.</div>
     ${fileBtn('Выбрать файл .xlsx', '.xlsx', 'importXlsx(this.files[0])', true)}</div>
+  <div class="card edit"><h4>${ico('users', 'sm')}Справочник сотрудников («Закрепления»)</h4>
+    <div class="mu">Все закреплённые сотрудники с таб. № и компанией (лист = компания). ${(DB.staff || []).length ? `Сейчас: <b>${DB.staff.length}</b>.` : 'Не загружен.'} Нужен для страницы «Сотрудники» и подстановки по таб. №.</div>
+    ${fileBtn('Выбрать файл .xlsx', '.xlsx', 'importStaff(this.files[0])', true)}</div>
   <div class="card edit"><h4>${ico('file', 'sm')}Импорт JSON (WFM)</h4>
     <div class="mu">Обновляет даты выезда и компании. JSON берётся из DevTools: Network → Copy response.</div>
     ${fileBtn('Выбрать файл .json', '.json', 'importWfmJson(this.files[0])')}</div>
@@ -1924,7 +2103,7 @@ function roRevert() {
   let old = {};
   try { old = JSON.parse(localStorage.getItem(CAMP.ls) || '{}'); } catch (e) {}
   const keep = { comments: DB.comments, msgs: DB.msgs };
-  const changed = ['rooms', 'people', 'assign', 'book', 'enc', 'depts', 'companies', 'rating', 'roles', 'prof'].some((k) => JSON.stringify(DB[k] ?? null) !== JSON.stringify(old[k] ?? null));
+  const changed = ['rooms', 'people', 'assign', 'book', 'enc', 'depts', 'companies', 'rating', 'roles', 'prof', 'staff'].some((k) => JSON.stringify(DB[k] ?? null) !== JSON.stringify(old[k] ?? null));
   Object.assign(DB, old, keep);
   if (changed) { toast('Режим просмотра: изменять данные нельзя'); setTimeout(() => go(S.page)); }
 }
