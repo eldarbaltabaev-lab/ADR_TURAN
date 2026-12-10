@@ -166,7 +166,7 @@ h3 .cnt { background: #e7ebf1; color: var(--tx2); border-radius: 999px; padding:
 .card > h4 + .mu { margin-bottom: 14px }
 .card.acc { border-left: 3px solid var(--ac) }
 .card.warn { border-left: 3px solid var(--yl) }
-.cards2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 16px; align-items: start }
+.cards2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); gap: 16px; align-items: start }
 .cards2 > .card { margin: 0 }
 .cards2 { margin-bottom: 8px }
 .card.tight + h3, .card + h3 { margin-top: 24px }
