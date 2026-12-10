@@ -175,9 +175,9 @@ function deptParse(raw) {
   let wk = '';
   const cm = [];
   const dept = String(raw || '')
-    .replace(/(^|[^а-яёa-z])(день|ночь|обучение|(?:дневная|ночная)\s+смена)(?=$|[^а-яёa-z])/gi, (m, pre, w) => {
+    .replace(/(^|[^а-яёa-z])(д[еe]нь|н[оo]чь|[оo]бучени[еe]|day|night|(?:дн[еe]вн|н[оo]чн)ая(?:\s+смена)?)(?=$|[^а-яёa-z])/gi, (m, pre, w) => {
       const l = w.toLowerCase();
-      if (l.startsWith('д')) wk = 'day'; else if (l.startsWith('н')) wk = 'night'; else if (!cm.includes('обучение')) cm.push('обучение');
+      if (l.startsWith('д') || l.startsWith('day')) wk = 'day'; else if (l.startsWith('н') || l.startsWith('night')) wk = 'night'; else if (!cm.includes('обучение')) cm.push('обучение');
       return pre;
     })
     .replace(/\([\s,;/]*\)/g, ' ').replace(/\s*[,;/]\s*(?=[,;/]|$)/g, '').replace(/^[\s,;/\-–—]+|[\s,;/\-–—]+$/g, '').replace(/\s{2,}/g, ' ').trim();
@@ -187,9 +187,9 @@ function deptParse(raw) {
 function nameTags(raw) {
   let wk = '';
   const notes = [];
-  const s = String(raw || '').replace(/(^|[^а-яёa-z])(день|ночь|ключ)(?=$|[^а-яёa-z])/gi, (m, pre, w) => {
+  const s = String(raw || '').replace(/(^|[^а-яёa-z])(д[еe]нь|н[оo]чь|ключ)(?=$|[^а-яёa-z])/gi, (m, pre, w) => {
     const l = w.toLowerCase();
-    if (l === 'день') wk = 'day'; else if (l === 'ночь') wk = 'night'; else notes.push(l);
+    if (l[0] === 'д') wk = 'day'; else if (l[0] === 'н') wk = 'night'; else notes.push('ключ');
     return pre;
   }).replace(/\s{2,}/g, ' ').trim();
   return [s, wk, notes];
@@ -250,7 +250,7 @@ function importXlsx(f) {
               const dcol = CAMP.posCol == null ? 9 : CAMP.posCol;
               if (!cur.dept && CAMP.posCol == null && c(9)) cur.dept = deptParse(c(9)).dept;
               // пометка вместо жильца («изоляция», «ремонт»): одно слово с маленькой буквы, без фамилии и таб. №
-              if (c(2) && !c(3) && /^[а-яёa-z][а-яёa-z\s.-]*$/.test(c(2))) { if (!cur.dept) cur.dept = c(2); continue; }
+              if (c(2) && !c(3) && /^[а-яёa-z][а-яёa-z\s.-]*$/.test(c(2))) { if (!cur.dept) cur.dept = deptParse(c(2)).dept; continue; }
               if (c(2) || c(3)) {
                 // пометки после фамилии: «over» — овертайм, «А8/1» — переедет в A8, комнату 1, когда она освободится
                 const [sur0, wkS, nS] = nameTags(c(3)), [name0, wkN, nN] = nameTags(c(2));
@@ -322,7 +322,7 @@ function importXlsx(f) {
       DB.depts = [
         ...new Set(
           [
-            ...(DB.depts || []),
+            ...(DB.depts || []).map((d) => deptParse(d).dept),
             ...Object.values(rooms).map((r) => r.dept),
             ...people.map((p) => p.dept),
           ].filter(Boolean)
@@ -2025,10 +2025,34 @@ function usrDel(e) {
 
 // Не забудь про эти две строчки в самом конце файла!
 window.importWfmJson = importWfmJson;
+// уже загруженные данные: «день» / «ночь» / «обучение» в департаментах (жильцы, брони, комнаты, справочник) —
+// переносим в смену и комментарий, справочник департаментов чистим от таких записей
+function fixDepts() {
+  let ch = 0;
+  const fx = (o, person) => {
+    if (!o || !o.dept) return;
+    const d = deptParse(o.dept);
+    if (!d.wk && !d.cmt) return;
+    o.dept = d.dept;
+    if (person) { if (d.wk && !o.wk) o.wk = d.wk; if (d.cmt && !o.cmt) o.cmt = d.cmt; }
+    ch++;
+  };
+  DB.people.forEach((p) => fx(p, true));
+  (DB.book || []).forEach((b) => fx(b, true));
+  Object.values(DB.rooms || {}).forEach((r) => fx(r, false));
+  if (DB.depts) {
+    const n = [...new Set(DB.depts.map((d) => deptParse(d).dept).filter(Boolean))];
+    if (n.length !== DB.depts.length || n.some((d, i) => d !== DB.depts[i])) { DB.depts = n; ch++; }
+  }
+  if (ch && canEdit()) { log('Департаменты', `смена/обучение вынесены из департамента: ${ch}`); save(); }
+  return ch;
+}
 // обновление экрана, когда из облака пришли чужие изменения (sync.js)
 window.onSbData = () => {
+  fixDepts();
   go(S.page);
   if (S.open && DB.rooms[S.open]) openRoom(S.open);
 };
+fixDepts();
 go(location.hash.slice(1) || 'dashboard');
 window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (h && h !== S.page) go(h); });
