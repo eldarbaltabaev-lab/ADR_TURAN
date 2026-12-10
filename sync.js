@@ -415,6 +415,6 @@
     if (data && data.session) signedIn(data.session.user); else showLogin();
   }
   // для тестов
-  window.__sbTest = { stab, rowsOf, applyCloud, boot, onRemote, pushTable, setClient: (c) => { sb = c; }, snap: () => SNAP, setReady: (v) => { ready = v; } };
+  window.__sbTest = { stab, rowsOf, applyCloud, boot, onRemote, pushTable, setClient: (c) => { sb = c; }, snap: () => SNAP, setReady: (v) => { ready = v; }, setEmail: (e) => { email = e; computeRole(); }, flush: () => doPush(), busy: () => !!(pushTimer || pushing) };
   if (!window.__SB_NO_START) start();
 })();

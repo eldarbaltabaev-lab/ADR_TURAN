@@ -196,6 +196,8 @@ function nameTags(raw) {
 }
 // обратно в ADR: смена и комментарий возвращаются в столбец департамента
 const deptOut = (p) => [p.dept, p.wk === 'day' ? 'день' : p.wk === 'night' ? 'ночь' : '', p.cmt || ''].filter(Boolean).join(' ');
+// часть имени из ячейки ADR: без слов с цифрами; заметка из строчных слов («без сменщика») — не имя
+const adrNm = (x) => { const a = String(x || '').split(/\s+/).filter(Boolean), w = a.filter((t) => !/\d/.test(t)); return w.length < a.length && !w.some((t) => /^[A-ZА-ЯЁӘҒҚҢӨҰҮҺІ]/.test(t)) ? '' : w.join(' '); };
 function importXlsx(f) {
   if (!f) return;
   if (DB.people.length && !confirm('Импорт заменит список проживающих (сейчас ' + DB.people.length + ') данными из Excel. Заселённые позже, которых нет в файле, пропадут.\nПеред импортом будет скачана резервная копия. Продолжить?')) return;
@@ -208,7 +210,8 @@ function importXlsx(f) {
         people = [],
         assign = [];
       const old = {};
-      DB.people.forEach((p) => (old[p.key + '|' + nm(p).toLowerCase()] = p));
+      // одинаковые ФИО в одной комнате (места на компанию «ТОО …») — список, каждому свой прежний
+      DB.people.forEach((p) => (old[p.key + '|' + nm(p).toLowerCase()] ||= []).push(p));
       const usedP = new Set();
       let nid = DB.nid;
       // «over» после фамилии — человек на овертайме: убираем из фамилии, ставим отметку
@@ -237,7 +240,9 @@ function importXlsx(f) {
           CAMP.offs.forEach((o, fi) => {
             let cur = null,
               k = 0;
-            for (let i = 6; i < raw.length; i++) {
+            // данные идут после строки-шапки «Room №»: в исходном ADR это 6-я строка, в нашей выгрузке — 3-я
+            const h0 = raw.findIndex((r, i) => i < 15 && /room|комн/i.test(String(r[1 + o] ?? '')));
+            for (let i = h0 >= 0 ? h0 + 1 : 6; i < raw.length; i++) {
               const r = raw[i],
                 rm = String(r[1 + o] ?? '').trim(),
                 c = (x) => String(r[x + o] ?? '').trim();
@@ -263,12 +268,12 @@ function importXlsx(f) {
                 sur = cl(sur);
                 const name = cl(name0);
                 const key = cur.key,
-                  o2 = old[key + '|' + (name + ' ' + sur).trim().toLowerCase()];
+                  o2 = (old[key + '|' + (name + ' ' + sur).trim().toLowerCase()] || []).find((x) => !usedP.has(x.id));
                 const kd = CAMP.dateCol != null ? fwd(xd(r[CAMP.dateCol + o])) : '';
                 const dp = deptParse(c(dcol));
                 people.push({
                   // тот же человек в той же комнате — тот же номер записи (иначе каждый импорт заново создаёт все записи)
-                  id: o2 && !usedP.has(o2.id) ? (usedP.add(o2.id), o2.id) : newId(),
+                  id: o2 ? (usedP.add(o2.id), o2.id) : newId(),
                   key,
                   name,
                   sur,
@@ -289,8 +294,10 @@ function importXlsx(f) {
               }
               CAMP.assign.forEach(([x, s]) => {
                 if (c(x) || c(x + 1))
-                  { const [an, w1] = nameTags(c(x)), [au, w2] = nameTags(c(x + 1));
-                    assign.push({ id: newId(), key: cur.key, shift: s, name: an.replace(/\s+\S*\d\S*/g, ''), sur: ovr(au)[0].replace(/\s+\S*\d\S*/g, ''), ...(w1 || w2 ? { wk: w1 || w2 } : {}) }); }
+                  { const [an0, w1] = nameTags(c(x)), [au0, w2] = nameTags(c(x + 1));
+                    // в ячейках закреплений бывают телефоны и заметки («87758248077», «20/10 без сменщика») — это не имя
+                    const an = adrNm(an0), au = adrNm(ovr(au0)[0]);
+                    if (an || au) assign.push({ id: newId(), key: cur.key, shift: s, name: an, sur: au, ...(w1 || w2 ? { wk: w1 || w2 } : {}) }); }
               });
               // Кереге: Booking Plan — «Имя Фамилия» одной ячейкой
               if (CAMP.planCol != null && c(CAMP.planCol)) {
@@ -570,6 +577,7 @@ function pDashboard() {
     });
     h += `</div>`;
   }
+  { const o = overFull(); if (o.length) h = `<div class="card acc tight" style="margin-bottom:14px"><div class="row" style="margin:0"><b>Переполненные комнаты: ${o.length}</b><span class="mu">больше двух жильцов (не отмечены третьим) — заселяли одновременно с разных компьютеров?</span>${o.slice(0, 12).map(([k, n]) => `<button class="b s" onclick="openRoom('${k}')">${k.replace('|', '-')} · ${n}</button>`).join('')}</div></div>` + h; }
   { const d = dupFind(); if (d.total) h = `<div class="card acc tight" style="margin-bottom:14px"><div class="row" style="margin:0"><b>В базе есть повторяющиеся записи: ${d.total}</b><span class="mu">проживающие ${d.people.length} · закрепления ${d.assign.length} · брони ${d.book.length} · Enclosement ${d.enc.length}</span><button class="b s p edit" style="margin-left:auto" onclick="go('data')">Убрать дубли</button></div></div>` + h; }
   $('#main').innerHTML = h;
   if (S.dashFocus) {
@@ -594,7 +602,7 @@ const adrOrd = (f) => (f == 1 ? '1ST' : f == 2 ? '2ND' : f == 3 ? '3RD' : f + 'T
 // src — какие комнаты выгружать: по умолчанию весь лагерь, при выборе департамента — только его комнаты
 function adrPlan(src = DB) {
   // овертайм возвращается в шаблон как « over» после фамилии
-  src = { ...src, people: src.people.map((p) => ({ ...p, dept: deptOut(p), ...(p.ot || p.mv ? { sur: p.sur + (p.mv ? ' ' + p.mv.replace('|', '/') : '') + (p.ot ? ' over' : '') } : {}) })) };
+  src = { ...src, people: src.people.map((p) => ({ ...p, dept: deptOut(p), ...(p.ot || p.mv || p.note ? { sur: [p.sur, p.note, p.mv && p.mv.replace('|', '/'), p.ot && 'over'].filter(Boolean).join(' ') } : {}) })) };
   const I = idx(src.people), A = idx(src.assign);
   const blocks = [...new Set(Object.values(src.rooms).map((r) => r.b))].sort((a, b) => a.localeCompare(b, 0, { numeric: true }));
   const order = [...ADR_ORDER.filter((b) => blocks.includes(b)), ...blocks.filter((b) => !ADR_ORDER.includes(b))];
@@ -691,7 +699,7 @@ function adrPlan(src = DB) {
 
   // ================= 2. ЛИСТЫ БЛОКОВ =================
   order.forEach((b) => {
-    const m = meta[b], sh = mk(b), isA = b[0] == 'A';
+    const m = meta[b], sh = mk(b), isA = b[0] == 'A', KG = CAMP.posCol != null ? CAMP.posCol + 1 : 0;
     const asg = {};
     m.groups.forEach((g) => g.rooms.forEach((r) => {
       const L = A[r.key] || [];
@@ -706,9 +714,12 @@ function adrPlan(src = DB) {
       const H = (k, t, s) => put(sh, 6, c(k), t, Object.assign({ b: true, al: 'center', wrap: true, bd: 'medium' }, s));
       H(1, 'Resident№'); H(2, 'Room         №'); H(3, 'Name'); H(4, 'Surname'); H(5, CAMP.col5); H(6, 'Company');
       H(7, 'Number for total amount control', { sz: 8 }); H(8, 'Booking Plan', { sz: 8 });
-      H(10, isA ? 'POSITION' : 'Department');
-      box(sh, 6, c(11), 6, c(12), isA ? 'Вахта А' : 'Закрепления', { b: true, fill: ADR_FILL.hdr, bd: 'medium' });
-      box(sh, 6, c(13), 6, c(14), isA ? 'Вахта В' : 'Закрепления', { b: true, fill: ADR_FILL.hdr, bd: 'medium' });
+      if (KG) { H(KG, 'POSITION'); H(CAMP.planCol + 1, 'Booking Plan', { sz: 8 }); }
+      else {
+        H(10, isA ? 'POSITION' : 'Department');
+        box(sh, 6, c(11), 6, c(12), isA ? 'Вахта А' : 'Закрепления', { b: true, fill: ADR_FILL.hdr, bd: 'medium' });
+        box(sh, 6, c(13), 6, c(14), isA ? 'Вахта В' : 'Закрепления', { b: true, fill: ADR_FILL.hdr, bd: 'medium' });
+      }
       sh.heights[6] = 34.5;
       // комнаты
       g.rooms.forEach((r, i) => {
@@ -720,13 +731,21 @@ function adrPlan(src = DB) {
         for (let j = 0; j < 2; j++) {
           const rr = r1 + j, p = res[j], a1 = as.A[j], a2 = as.B[j];
           const T = (v) => (v === undefined || v === null || v === '' ? null : v);
-          put(sh, rr, c(1), F(`IF(${L(9)}${rr}="","",IF(COUNTIFS('${ADR_LIST}'!$A$2:$A$${NL},${L(3)}${rr}&"",'${ADR_LIST}'!$B$2:$B$${NL},${L(4)}${rr}&"",'${ADR_LIST}'!$C$2:$C$${NL},${L(5)}${rr}&"")>1,"❌","✅"))`), { fill: ADR_FILL.blue });
+          put(sh, rr, c(1), F(`IF(${L(KG ? 3 : 9)}${rr}="","",IF(COUNTIFS('${ADR_LIST}'!$A$2:$A$${NL},${L(3)}${rr}&"",'${ADR_LIST}'!$B$2:$B$${NL},${L(4)}${rr}&"",'${ADR_LIST}'!$C$2:$C$${NL},${L(5)}${rr}&"")>1,"❌","✅"))`), { fill: ADR_FILL.blue });
           put(sh, rr, c(3), p ? T(p.name) : null, { fill: bg });
           put(sh, rr, c(4), p ? T(p.sur) : null, { fill: bg });
           // Перманент: в колонке «Ключ» — дата выезда
           put(sh, rr, c(5), p ? T(CAMP.dateCol != null ? (p.out ? p.out.split('-').reverse().join('.') : '') : p.emp) : null, { fill: bg });
           put(sh, rr, c(6), p ? T(p.comp) : null, { fill: bg });
           put(sh, rr, c(7), F(`COUNTA(${L(3)}${rr})`), { al: 'center', fill: ADR_FILL.blue });
+          if (KG) {
+            // Кереге: должность и Booking Plan («Имя Фамилия» одной ячейкой) — как в их шаблоне
+            put(sh, rr, c(KG), T(p && p.dept), { fill: bg });
+            // пометка комнаты («изоляция», «ремонт») — в первой свободной строке, как в их файле
+            if (!p && r.dept && /^[а-яёa-z]/.test(r.dept) && j == res.length) put(sh, rr, c(3), r.dept, { fill: bg });
+            put(sh, rr, c(CAMP.planCol + 1), a1 ? T(nm(a1)) : null, { fill: bg });
+            continue;
+          }
           put(sh, rr, c(9), F(`IF(OR(ISBLANK(${L(3)}${rr}),ISBLANK(${L(4)}${rr})),"",CONCATENATE(${L(3)}${rr}," ",${L(4)}${rr},"",${L(5)}${rr}))`), { fill: ADR_FILL.mid, bd: 'none' });
           put(sh, rr, c(10), T((p && p.dept) || r.dept), { b: true, fill: ADR_FILL.pos });
           put(sh, rr, c(11), a1 ? T(a1.name) : null, { b: true, fill: ADR_FILL.wa });
@@ -2080,8 +2099,19 @@ function fixDepts() {
   return ch;
 }
 // обновление экрана, когда из облака пришли чужие изменения (sync.js)
+// комнаты, где жильцов больше двух (кроме отмеченных «третьим») — бывает, если два компьютера заселили одновременно
+function overFull() {
+  const c = {};
+  DB.people.forEach((p) => { if (!p.third) c[p.key] = (c[p.key] || 0) + 1; });
+  return Object.entries(c).filter(([, n]) => n > 2).sort((a, b) => a[0].localeCompare(b[0]));
+}
+let overSeen = new Set(overFull().map(([k]) => k));
 window.onSbData = () => {
   fixDepts();
+  // после изменений с другого компьютера: новая переполненная комната — сразу предупредить
+  const o = overFull().map(([k]) => k), nw = o.filter((k) => !overSeen.has(k));
+  overSeen = new Set(o);
+  if (nw.length) toast('⚠ Переполнена комната ' + nw.map((k) => k.replace('|', '-')).join(', ') + ': с другого компьютера заселили одновременно. Проверьте.');
   go(S.page);
   if (S.open && DB.rooms[S.open]) openRoom(S.open);
 };
