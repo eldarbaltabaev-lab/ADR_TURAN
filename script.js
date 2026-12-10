@@ -2218,100 +2218,119 @@ function savePerson(id) {
   go(S.page);
   if (wasOpen) openRoom(k);
 }
+// ───────── ИМПОРТ WFM (JSON): даты выезда всем проживающим ─────────
+// Каждого проживающего ищем в WFM: 1) по таб. № (свой или из справочника сотрудников);
+// 2) по ФИО — кириллица = латиница, порядок слов любой («Maira, Uteuova» = «Uteuova Maira»),
+//    небольшие опечатки и лишнее слово (отчество, второе имя) прощаются.
+// Одна строка WFM достаётся только одному человеку; при равных вариантах с разными датами — не угадываем, а показываем.
+const wfmEmp = (e) => { const s = normEmp(e); return /^0*$/.test(s) ? '' : s; };   // «000000» — табельного нет
+const wfmWords = (s) => String(s || '').split(/[\s,.;:()\-\/'"«»]+/).map(uiNrm).filter((w) => w.length > 1);
+const wfmDate = (d) => { const m = /^(\d{1,2})[./](\d{1,2})[./](\d{4})/.exec(String(d || '').trim()); return m ? m[3] + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0') : /^\d{4}-\d\d-\d\d/.test(d) ? String(d).slice(0, 10) : ''; };
+// слово ↔ слово: 2 — одинаковые, 1 — опечатка (1 буква у слов от 5 букв, 2 — от 8), 0 — разные
+function wfmWordEq(a, b) {
+  if (a === b) return 2;
+  const n = Math.min(a.length, b.length), lim = n >= 8 ? 2 : n >= 5 ? 1 : 0;
+  return lim && uiLev(a, b, lim) <= lim ? 1 : 0;
+}
+// ФИО ↔ ФИО: каждое слово более короткого ФИО (минимум 2 слова) нашлось в другом. 0 — не тот человек.
+function wfmNameScore(A, B) {
+  const [S, L] = A.length <= B.length ? [A, B] : [B, A];
+  if (S.length < 2) return 0;
+  const used = new Set();
+  let sc = 0;
+  for (const w of S) {
+    let best = 0, bj = -1;
+    L.forEach((x, j) => { if (!used.has(j)) { const e = wfmWordEq(w, x); if (e > best) { best = e; bj = j; } } });
+    if (!best) return 0;
+    used.add(bj); sc += best;
+  }
+  return sc * 10 - (L.length - S.length);                         // точные слова лучше, лишние слова — чуть хуже
+}
+function wfmMatch(rows, people) {
+  const R = rows.map((r, i) => ({ i, r, e: wfmEmp(r.emp), W: wfmWords(r.fio), out: wfmDate(r.out) }));
+  const byE = new Map(), byP = new Map();
+  R.forEach((x) => {
+    if (x.e) { if (!byE.has(x.e)) byE.set(x.e, []); byE.get(x.e).push(x); }
+    new Set(x.W.map((w) => w.slice(0, 2))).forEach((k) => { if (!byP.has(k)) byP.set(k, []); byP.get(k).push(x); });
+  });
+  const used = new Set(), hit = new Map(), amb = [];
+  // 1. по табельному
+  people.forEach((p) => {
+    const e = wfmEmp(p.emp) || wfmEmp(staffFor(p)?.e);
+    const x = e && (byE.get(e) || []).find((y) => !used.has(y.i));
+    if (x) { used.add(x.i); hit.set(p.id, { x, how: 'emp' }); }
+  });
+  // 2. по ФИО: все пары «человек — строка», лучшие совпадения забирают строку первыми
+  const pairs = [];
+  people.forEach((p) => {
+    if (hit.has(p.id)) return;
+    const W = wfmWords(p.name + ' ' + p.sur), pe = wfmEmp(p.emp) || wfmEmp(staffFor(p)?.e), seen = new Set(), C = [];   // таб. № из ADR или справочника
+    new Set(W.map((w) => w.slice(0, 2))).forEach((k) => (byP.get(k) || []).forEach((x) => {
+      if (seen.has(x.i) || used.has(x.i)) return;
+      seen.add(x.i);
+      if (pe && x.e && pe !== x.e) return;                       // у обоих есть таб. №, и он разный — другой человек
+      const sc = wfmNameScore(W, x.W);
+      if (sc > 0) C.push({ p, x, sc, exact: W.length === x.W.length && sc === 20 * W.length });
+    }));
+    C.sort((a, b) => b.sc - a.sc);
+    if (C[1] && C[1].sc === C[0].sc && C[1].x.out !== C[0].x.out) { amb.push({ p, L: C.filter((c) => c.sc === C[0].sc).map((c) => c.x) }); return; }
+    if (C[0]) pairs.push(C[0], ...C.slice(1, 4));
+  });
+  pairs.sort((a, b) => b.sc - a.sc);
+  pairs.forEach((c) => { if (hit.has(c.p.id) || used.has(c.x.i)) return; used.add(c.x.i); hit.set(c.p.id, { x: c.x, how: c.exact ? 'name' : 'fuzzy' }); });
+  return { hit, amb: amb.filter((a) => !hit.has(a.p.id)), rows: R, used };
+}
 function importWfmJson(file) {
   if (!file) return;
   const reader = new FileReader();
-  
-  reader.onload = function(e) {
+  reader.onload = async (ev) => {
     try {
-      let text = e.target.result;
-      if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
-      
-      const json = JSON.parse(text);
-      const rows = json.data || [];
-      let updated = 0, notFound = 0;
-
-      // Очистка табельного (убираем пробелы и ведущие нули)
-      const normEmp = (e) => {
-        if (!e) return '';
-        let s = String(e).trim().replace(/\s+/g, '');
-        if (/^\d+$/.test(s)) s = String(Number(s)); 
-        return s.toLowerCase();
+      let text = ev.target.result;
+      if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+      const json = JSON.parse(text), rows = Array.isArray(json) ? json : json.data || [];
+      if (!rows.length) return toast('В файле WFM нет записей');
+      const { hit, amb, rows: R, used } = wfmMatch(rows, DB.people);
+      let chg = 0, same = 0, noDate = 0;
+      const fz = [];
+      // применить строку WFM к проживающему: дата выезда; табельный и компания — только если их не было
+      const apply = (p, x) => {
+        if (!x.out) { noDate++; return; }
+        if (p.out !== x.out) { p.out = x.out; chg++; } else same++;
+        if (!p.emp && x.e) p.emp = String(x.r.emp).trim();
+        if (!p.comp && x.r.comp) p.comp = x.e ? 'KAL' : String(x.r.comp).trim();
       };
-
-      // Очистка имени: оставляем только буквы и цифры (убираем запятые, пробелы, дефисы)
-      const cleanName = (s) => String(s || '').toLowerCase().replace(/[^a-zа-я0-9]/g, '');
-
-      const parseDate = (d) => {
-        if (!d) return '';
-        const parts = String(d).split('/');
-        return parts.length === 3 ? `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}` : '';
-      };
-
-      rows.forEach(row => {
-        let person = null;
-        const wfmEmp = normEmp(row.emp);
-
-        // 1. Ищем по табельному номеру
-        if (wfmEmp) {
-          person = DB.people.find(p => normEmp(p.emp) === wfmEmp);
-        }
-        
-        // 2. Если не нашли, ищем по ФИО (разбиваем по запятой)
-        if (!person && row.fio) {
-          const parts = row.fio.split(',');
-          if (parts.length >= 2) {
-            const wfmName1 = cleanName(parts[0]); // То, что до запятой
-            const wfmName2 = cleanName(parts[1]); // То, что после запятой
-            
-            person = (wfmName1.length < 2 || wfmName2.length < 2) ? null : DB.people.find(p => {
-              const dbSur = cleanName(p.sur);   // Фамилия в ADR
-              const dbName = cleanName(p.name); // Имя в ADR
-              
-              // Проверяем оба варианта (Фамилия-Имя и Имя-Фамилия)
-              return (dbSur.includes(wfmName1) && dbName.includes(wfmName2)) || 
-                     (dbName.includes(wfmName1) && dbSur.includes(wfmName2));
-            });
-          }
-        }
-
-        if (person) {
-          const newOut = parseDate(row.out);
-          if (newOut && person.out !== newOut) {
-            person.out = newOut;
-          }
-
-          if (row.emp) {
-            // Обновляем компанию на основе табельного из WFM
-            if (/\d/.test(String(row.emp))) {
-              person.comp = 'KAL';
-            } else if (row.comp) {
-              person.comp = row.comp;
-            }
-            
-            // Если в базе ADR табельного вообще не было — заполним его из WFM
-            if (!person.emp) {
-                person.emp = String(row.emp).trim();
-            }
-          }
-          updated++;
-        } else {
-          notFound++;
-          if (notFound <= 5) console.log('❌ WFM не найден:', row);
-        }
+      hit.forEach(({ x, how }, id) => {
+        const p = DB.people.find((y) => y.id === id);
+        if (how === 'fuzzy') fz.push({ p, x });                        // похожие — только после подтверждения
+        else apply(p, x);
       });
-
-      save(); 
-      toast(`WFM: Обновлено ${updated}, Не найдено ${notFound}`);
-      go(S.page);
-      
-    } catch (err) {
-      console.error("Ошибка:", err);
-      alert(`Ошибка: ${err.message}`);
-    }
+      const nHit = hit.size - fz.length, miss = DB.people.filter((p) => !hit.has(p.id) || fz.some((f) => f.p === p));
+      const cnt = (h) => [...hit.values()].filter((v) => v.how === h).length;
+      log('Импорт WFM', `${file.name}: найдено ${nHit} из ${DB.people.length}, даты изменены ${chg}`);
+      save(); go(S.page);
+      const who = (p) => `<b>${esc(nm(p))}</b> <span class="mu">${kd(p.key)}${p.emp ? ' · таб. № ' + esc(p.emp) : ''}${p.comp ? ' · ' + esc(p.comp) : ''}</span>`;
+      const wf = (x) => `${esc(x.r.fio)}${x.e ? ' · ' + esc(x.r.emp) : ''} · <b>${uiFdy(x.out)}</b>`;
+      const box = (t, L, st = '') => L.length ? `<div class="bkw"${st}><div class="bkw-h">${t}</div><div class="bkw-i" style="max-height:220px;overflow:auto">${L.join('<br>')}</div></div>` : '';
+      const SEL = (window.WFM_SEL = new Set());
+      const ok = await uiDialog({
+        title: 'WFM: даты выезда', ok: fz.length ? 'Применить отмеченные' : 'Готово', cancel: fz.length ? 'Закрыть' : '',
+        body: `<p>Проживающих найдено: <b>${nHit}</b> из <b>${DB.people.length}</b> (по таб. № — ${cnt('emp')}, по ФИО — ${cnt('name')}).</p>
+          <p>Дата выезда изменена: <b>${chg}</b> · уже была верной: ${same}${noDate ? ` · в WFM без даты: ${noDate}` : ''}</p>
+          <p class="mu">Строк в WFM: ${R.length}, из них не проживают здесь: ${R.length - used.size} (живут в других ВГ или уже выехали).</p>
+          ${box(`Похожие ФИО (опечатка или другой человек) — отметьте, кому поставить дату: ${fz.length}`, fz.map((f, i) => `<label style="display:flex;gap:8px;align-items:baseline;cursor:pointer"><input type="checkbox" onchange="WFM_SEL[this.checked?'add':'delete'](${i})"><span>${who(f.p)} ↔ ${wf(f.x)}</span></label>`))}
+          ${box(`${ico('alert', 'sm')}Не найдены в WFM — ${miss.length - fz.length}`, miss.filter((p) => !fz.some((f) => f.p === p)).sort((a, b) => a.key.localeCompare(b.key)).map(who))}
+          ${box('Несколько подходящих строк с разными датами — дата не тронута, проверьте вручную', amb.map((a) => who(a.p) + '<br>&nbsp;&nbsp;↔ ' + a.L.map(wf).join(' / ')))}`,
+      });
+      if (ok && SEL.size) {
+        chg = same = noDate = 0;
+        fz.forEach((f, i) => SEL.has(i) && apply(f.p, f.x));
+        log('Импорт WFM', `подтверждено похожих: ${SEL.size}, даты изменены ${chg}`);
+        save(); go(S.page);
+        toast(`Применено: ${SEL.size}`);
+      }
+    } catch (err) { console.error(err); alert('Ошибка WFM: ' + err.message); }
   };
-  
-  reader.readAsText(file, 'UTF-8'); 
+  reader.readAsText(file, 'UTF-8');
 }
 
 
