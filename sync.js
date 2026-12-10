@@ -9,7 +9,7 @@
   const SHARED = new Set(['rates', 'msgs']);
   const T = (t) => (SHARED.has(t) ? t : CAMP.prefix + t);
   const TABLES = ['rooms', 'people', 'assign', 'book', 'enc', 'kv', 'comments', 'msgs', 'rates'];
-  const KV = ['depts', 'companies', 'hist', 'rating', 'roles', 'prof'];
+  const KV = ['depts', 'companies', 'hist', 'rating', 'roles', 'prof', 'staff'];
   // comments и msgs — новые таблицы (supabase/roles_comments_messages.sql). Пока их нет в базе — сайт работает без них.
   // Их могут менять все, включая аккаунт «только просмотр».
   const SOCIAL = new Set(['comments', 'msgs']);
@@ -84,12 +84,20 @@
     else if (t === 'rates') Object.entries(DB.rating || {}).forEach(([k, v]) => m.set(k, stab(v)));
     else if (t === 'kv') kvKeys().forEach((k) => { if (DB[k] !== undefined) m.set(k, stab({ v: DB[k] })); });
     else (DB[t] || []).forEach((x) => m.set(String(x.id), stab(x)));
+    if (t === 'people') (DB.left || []).forEach((x) => m.set(String(x.id), stab(x)));   // выселенные (архив 10 дней) — та же таблица, с отметкой gone
     return m;
   }
   function dbPut(t, id, data) {
     if (OBJ[t]) (DB[OBJ[t]] = DB[OBJ[t]] || {})[id] = data;
     else if (t === 'kv') { if (id === 'rating' && avail.rates) return; DB[id] = data.v; }
     else {
+      if (t === 'people') {                                         // жилец ↔ архив выселенных
+        const [to, other] = data.gone ? ['left', 'people'] : ['people', 'left'];
+        DB[other] = (DB[other] || []).filter((x) => String(x.id) !== id);
+        const a = (DB[to] = DB[to] || []), i = a.findIndex((x) => String(x.id) === id);
+        if (i >= 0) a[i] = data; else a.push(data);
+        return;
+      }
       const a = (DB[t] = DB[t] || []), i = a.findIndex((x) => String(x.id) === id);
       if (i >= 0) a[i] = data; else a.push(data);
     }
@@ -97,6 +105,7 @@
   function dbRemove(t, id) {
     if (OBJ[t]) { if (DB[OBJ[t]]) delete DB[OBJ[t]][id]; }
     else if (t !== 'kv') DB[t] = (DB[t] || []).filter((x) => String(x.id) !== id);
+    if (t === 'people') DB.left = (DB.left || []).filter((x) => String(x.id) !== id);
   }
 
   // ───────── отправка изменений ─────────
@@ -216,11 +225,11 @@
       SNAP[t] = new Map(raw[t].map((r) => [r.id, stab(r.data)]));
       if (mode === 'replace') {
         if (OBJ[t]) { if (t !== 'rates' || avail.rates) DB[OBJ[t]] = {}; }
-        else if (t !== 'kv') DB[t] = [];
+        else if (t !== 'kv') { DB[t] = []; if (t === 'people') DB.left = []; }
       }
       raw[t].forEach((r) => {
         if (mode === 'merge') {                                   // локальные данные главнее: добавляем только то, чего нет
-          if (OBJ[t] ? (DB[OBJ[t]] || {})[r.id] !== undefined : t === 'kv' ? DB[r.id] !== undefined : (DB[t] || []).some((x) => String(x.id) === r.id)) return;
+          if (OBJ[t] ? (DB[OBJ[t]] || {})[r.id] !== undefined : t === 'kv' ? DB[r.id] !== undefined : ((DB[t] || []).some((x) => String(x.id) === r.id) || (t === 'people' && (DB.left || []).some((x) => String(x.id) === r.id)))) return;
         }
         dbPut(t, r.id, r.data);
       });

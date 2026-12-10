@@ -221,3 +221,40 @@ function staySet(db, p, v) {
   P[k] = { ...(P[k] || {}), ...(v.wk ? { wk: v.wk } : {}), ...(v.rot ? { rot: v.rot } : {}), name: p.name || '', sur: p.sur || '', emp: p.emp || '',
     upd: new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10) };
 }
+
+// ───────── РАБОЧИЙ ДЕНЬ: отчёт закрывается в 15:00 ─────────
+// До 15:00 — это 9-е число, после 15:00 — уже 10-е (заехавшие после 15:00 идут в отчёт следующего дня).
+const UI_CUT = 15;
+const uiIso = (d) => new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+function uiOpDay(d) {
+  const x = d ? new Date(d) : new Date();
+  if (x.getHours() >= UI_CUT) x.setDate(x.getDate() + 1);
+  return uiIso(x);
+}
+// момент закрытия рабочего дня D (D, 15:00 по местному времени) — как ISO-строка для сравнения с отметками времени
+const uiCut = (D) => new Date(D + 'T' + String(UI_CUT).padStart(2, '0') + ':00:00').toISOString();
+// подпись рабочего дня: «09.12 15:00 — 10.12 15:00»
+const uiDayRange = (D) => uiFdy(uiAddDays(D, -1)).slice(0, 5) + ' ' + UI_CUT + ':00 — ' + uiFdy(D).slice(0, 5) + ' ' + UI_CUT + ':00';
+// выселение: человек уходит в архив DB.left (10 дней) — чтобы собрать отчёт за прошедший день
+function uiGone(db, p) {
+  db.people = db.people.filter((x) => x.id !== p.id);
+  const now = new Date(), lim = new Date(now - 10 * 864e5).toISOString();
+  db.left = (db.left || []).filter((x) => x.id !== p.id && x.gone > lim);
+  db.left.push({ ...p, gone: now.toISOString() });
+}
+// отмена выселения: убрать из архива
+function uiUngone(db, id) { db.left = (db.left || []).filter((x) => x.id !== id); }
+// жильцы на момент закрытия дня D: заехавшие позже 15:00 — не входят, выселенные позже 15:00 — ещё живут,
+// переселённые позже 15:00 — в прежней комнате
+function uiAsOf(db, D) {
+  const c = uiCut(D);
+  if (c > new Date().toISOString()) return db.people;                           // день ещё не закрыт — как сейчас
+  return db.people.concat(db.left || [])
+    .filter((p) => (!p.at || p.at <= c) && (!p.gone || p.gone > c))
+    .map((p) => {
+      let q = p;
+      if (p.gone) { q = { ...p }; delete q.gone; }
+      if (p.mvAt && p.mvAt > c && p.mvFrom) q = { ...q, key: p.mvFrom };
+      return q;
+    });
+}

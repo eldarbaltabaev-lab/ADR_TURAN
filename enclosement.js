@@ -11,7 +11,7 @@ function load() {
 const save = () => { if (window.sbRole === 'viewer') { load(); toast('Режим просмотра: изменять данные нельзя'); return; } try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch (e) { alert('⚠ Не удалось сохранить данные (память браузера переполнена). Скачайте резервную копию в «Проживание → Данные».'); } if (window.sbPush) sbPush(); };
 const mut = (fn) => { load(); fn(); save(); render(); }; // всегда берём свежие данные перед изменением
 const iso = (d) => new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
-const today = () => iso(new Date());
+const today = () => uiOpDay();                     // рабочий день: после 15:00 — уже завтрашнее число
 const shiftDay = (s, n) => { const d = new Date(s + 'T00:00:00'); d.setDate(d.getDate() + n); return iso(d); };
 const toast = (m) => { const t = $('#toast'); t.textContent = m; t.style.display = 'block'; setTimeout(() => (t.style.display = 'none'), 2500); };
 const log = (a, d) => { DB.hist.unshift({ t: new Date().toLocaleString('ru-RU'), a, d }); DB.hist = DB.hist.slice(0, 100); };
@@ -19,6 +19,10 @@ const full = (x) => (x.name + ' ' + x.sur).trim();
 const same = (a, b) => full(a).toLowerCase() === full(b).toLowerCase();
 const key = (e) => String(e.block || '').trim().toUpperCase() + '|' + String(e.room || '').trim();
 const S = { date: today(), q: '', tf: today(), tt: shiftDay(today(), 14) };
+// Туран — главный городок: записи, ушедшие в другие ВГ, остаются в его списке (с пометкой «в Перманенте» и т.п.)
+const KEEP_VG = CAMP.id === 'turan';
+const vgOf = (e) => (e.vg && e.vg !== CAMP.id ? e.vg : '');
+const vgT = (id) => (CAMP_LIST.find((c) => c.id === id) || {}).title || id;
 load();
 window.addEventListener('storage', (e) => { if (e.key === KEY) { load(); render(); } });
 
@@ -30,6 +34,7 @@ function roomChip(e) {
   return n >= 2 ? '<span class="c r">комната занята</span>' : n === 1 ? '<span class="c y">1 койка свободна</span>' : '<span class="c g">свободна</span>';
 }
 function row(e) {
+  if (vgOf(e)) return rowVg(e);
   const isIn = e.type === 'in';
   const st = e.done ? `<span class="c g">${isIn ? 'заселён' : 'выехал'}</span>` : isIn ? roomChip(e) : '';
   // отправление: время автобуса из этого городка (если есть в листе), ниже — время поезда
@@ -41,16 +46,26 @@ function row(e) {
   <td class="act"><div class="ea">${e.done ? `<button class="b s ic" title="Отменить отметку" onclick="undo(${e.id})">${ico('undo', 'sm')}</button>` : `<button class="b s p ea-m" onclick="${isIn ? 'arrive' : 'depart'}(${e.id})">${isIn ? 'Приехал' : 'Уехал'}</button>`}
   ${e.done ? '' : `<button class="b s g ic" title="Перевести в другой ВГ" onclick="moveCamp(${e.id})">${ico('extlink', 'sm')}</button>`}<button class="b s g ic" title="Редактировать" onclick="editEnc(${e.id})">${ico('edit', 'sm')}</button><button class="b s g ic" title="Удалить" onclick="del(${e.id})">${ico('x', 'sm')}</button></div></td></tr>`;
 }
+// запись, ушедшая в другой ВГ: видна для сведения, отмечать «приехал/уехал» будут там
+function rowVg(e) {
+  const fio = [e.sur, e.name, e.mid].filter(Boolean).join(' ');
+  return `<tr class="vgr"><td class="mu">${e.n}</td><td style="white-space:nowrap">${esc(e.time) || '—'}</td>
+  <td><b>${esc(e.mid ? fio : full(e))}</b><div class="sub">${[esc(e.emp), esc(e.comp)].filter(Boolean).join(' · ')}</div></td>
+  <td><span class="c a">${ico('extlink', 'sm')}${esc(vgT(e.vg))}</span>${e.vgRoom ? `<div class="sub">${esc(e.vgRoom)}</div>` : ''}</td>
+  <td class="act"><div class="ea"><button class="b s g ic" title="Вернуть в ${esc(CAMP.title)}" onclick="vgBack(${e.id})">${ico('undo', 'sm')}</button><button class="b s g ic" title="Удалить" onclick="del(${e.id})">${ico('x', 'sm')}</button></div></td></tr>`;
+}
+function vgBack(id) { mut(() => { const e = DB.enc.find((x) => x.id == id); if (e) { delete e.vg; delete e.vgRoom; } }); toast('Запись снова в ' + CAMP.title); }
 const fmtD = (d) => d.split('-').reverse().join('.');
 const WD = ['воскресенье', 'понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота'];
 function render() {
   const q = S.q.toLowerCase().trim();
   const all = DB.enc.filter((e) => e.date === S.date && !e.del);
   const ev = all.filter((e) => !q || (full(e) + ' ' + e.emp + ' ' + e.comp + ' ' + e.block + ' ' + e.room).toLowerCase().includes(q)).sort((a, b) => a.n - b.n);
-  const I = all.filter((e) => e.type === 'in'), O = all.filter((e) => e.type === 'out');
+  const own = all.filter((e) => !vgOf(e)), nVg = all.length - own.length;
+  const I = own.filter((e) => e.type === 'in'), O = own.filter((e) => e.type === 'out');
   const di = I.filter((e) => e.done).length, dout = O.filter((e) => e.done).length;
   const tbl = (t, title, ic) => {
-    const L = ev.filter((e) => e.type === t);
+    const L = ev.filter((e) => e.type === t).sort((a, b) => !!vgOf(a) - !!vgOf(b));
     return `<section><h3>${ico(ic, 'sm')}${title} <span class="cnt">${L.length}</span></h3><div class="tw"><table class="enc"><thead><tr><th style="width:42px">№</th><th style="width:76px">Время</th><th>ФИО</th><th>Комната</th><th style="width:108px"></th></tr></thead><tbody>${L.map(row).join('') || `<tr><td colspan="5" class="mu" style="text-align:center;padding:32px">${all.length ? 'Ничего не найдено' : 'Нет записей'}</td></tr>`}</tbody></table></div></section>`;
   };
   const isToday = S.date === today();
@@ -69,6 +84,7 @@ function render() {
   ${all.length ? `<div class="kpis">
     <div class="kpi"><div class="l">Прибытие</div><div class="v">${di} <span class="mu" style="font-size:16px">из ${I.length}</span></div><div class="meter"><i style="width:${I.length ? Math.round(di / I.length * 100) : 0}%"></i></div></div>
     <div class="kpi"><div class="l">Отправление</div><div class="v">${dout} <span class="mu" style="font-size:16px">из ${O.length}</span></div><div class="meter"><i style="width:${O.length ? Math.round(dout / O.length * 100) : 0}%"></i></div></div>
+    ${nVg ? `<div class="kpi"><div class="l">В других ВГ</div><div class="v">${nVg}</div><div class="s">${CAMP_LIST.filter((c) => c.id !== CAMP.id).map((c) => esc(c.title) + ' ' + all.filter((e) => e.vg === c.id).length).join(' · ')}</div></div>` : ''}
   </div>` : ''}
   ${all.length ? `<div class="cols">${tbl('in', 'Прибытие', 'bus')}${tbl('out', 'Отправление', 'out')}</div>`
     : `<div class="card empty">${ico('inbox')}<div class="big" style="color:var(--tx)">На ${fmtD(S.date)} записей нет</div>
@@ -144,7 +160,7 @@ function depart(id) {
     if (p) {
       const [b, r] = p.key.split('|');
       e.snap = p; e.block = b; e.room = r;
-      DB.people = DB.people.filter((x) => x.id !== p.id);
+      uiGone(DB, p);
       log('Выселение (Enclosement)', `${full(e)} из ${p.key}`);
       toast('Выселен из ' + kd(p.key));
     } else toast('Отмечен (в проживании не найден)');
@@ -155,7 +171,7 @@ function undo(id) {
   mut(() => {
     const e = DB.enc.find((x) => x.id == id);
     if (e.type === 'in' && e.pid) DB.people = DB.people.filter((p) => p.id !== e.pid);
-    if (e.type === 'out' && e.snap && !DB.people.some((p) => p.id === e.snap.id)) DB.people.push(e.snap);
+    if (e.type === 'out' && e.snap && !DB.people.some((p) => p.id === e.snap.id)) { uiUngone(DB, e.snap.id); DB.people.push(e.snap); }
     e.done = false; delete e.pid; delete e.snap;
   });
 }
@@ -194,7 +210,7 @@ function mergeEnc(list, recs) {
   recs.forEach((r) => {
     const x = by[idk(r)];
     if (x && x.del) return;                                   // удалён вручную — не возвращаем
-    if (x) { ['time', 'train', 'route', 'bus', 'comp', 'mid'].forEach((k) => { if (r[k]) x[k] = r[k]; }); if (!x.block && r.block) { x.block = r.block; x.room = r.room; } upd++; return; }
+    if (x) { ['time', 'train', 'route', 'bus', 'comp', 'mid', 'vg', 'vgRoom'].forEach((k) => { if (r[k] && !(k[0] === 'v' && x.done)) x[k] = r[k]; }); if (!x.block && r.block) { x.block = r.block; x.room = r.room; } upd++; return; }
     const n = Math.max(0, ...list.filter((e) => e.date === r.date && e.type === r.type).map((e) => e.n || 0)) + 1;
     const e = { ...r, id: newId(), n, out: r.out || '', done: false, src: 'file' };
     list.push(e); by[idk(e)] = e; add++;
@@ -244,24 +260,30 @@ async function importRecs(recs, fname) {
         toast('Проверяю другие городки…');
         otherDB = await Promise.all(CAMP_LIST.filter((c) => c.id !== CAMP.id).map(async (c) => {
           try {
-            const [people, assign] = await Promise.all(['people', 'assign'].map((t) => sbCamp.fetch(c.prefix, t).then((R) => R.map((x) => x.data))));
+            const [people, assign] = await Promise.all(['people', 'assign'].map((t) => sbCamp.fetch(c.prefix, t).then((R) => R.map((x) => x.data).filter((d) => d && !d.gone))));
             return { c, db: { people, assign } };
           } catch (e) { return { c, db: null, err: e.message || String(e) }; }
         }));
       }
+      // справочник сотрудников: «живёт в Перманенте / Кереге» — если в базах городков человека не нашли
+      const staffVg = (r) => { const s = (DB.staff || []).find((x) => x.w && x.w !== CAMP.id && samePerson(r, { name: x.n, sur: x.s, emp: x.e })); return s && otherDB.find((o) => o.c.id === s.w && o.db); };
       recs.forEach((r) => {
         const k = whereIn(DB, r);
         if (k) { const [b, n] = k.split('|'); return mine.push({ ...r, block: b, room: n }); }
-        const o = otherDB.find((x) => x.db && whereIn(x.db, r));
+        const o = otherDB.find((x) => x.db && whereIn(x.db, r)) || staffVg(r);
         if (o) o.hit = (o.hit || 0) + 1;
-        if (o) { const [b, n] = whereIn(o.db, r).split('|'); (others[o.c.id] = others[o.c.id] || { c: o.c, L: [] }).L.push({ ...r, block: b, room: n, from: CAMP.id }); }
+        if (o) {
+          const w = whereIn(o.db, r), [b, n] = w ? w.split('|') : ['', ''];
+          (others[o.c.id] = others[o.c.id] || { c: o.c, L: [] }).L.push({ ...r, block: b, room: n, from: CAMP.id });
+          if (KEEP_VG) mine.push({ ...r, vg: o.c.id, vgRoom: b ? b + '-' + n : '' });
+        }
         else mine.push(r);
       });
       let res;
       const away = new Set(Object.values(others).flatMap((o) => o.L.map(idk)));
       let moved = 0;
-      mut(() => {                                                // ранее загруженные сюда, но живущие в другом ВГ — убираем отсюда (там они появятся)
-        for (let i = DB.enc.length - 1; i >= 0; i--) { const e = DB.enc[i]; if (!e.done && !e.del && away.has(idk(e))) { DB.enc.splice(i, 1); moved++; } }
+      mut(() => {                                                // ранее загруженные сюда, но живущие в другом ВГ — убираем отсюда (там они появятся); в Туране — остаются с пометкой
+        if (!KEEP_VG) for (let i = DB.enc.length - 1; i >= 0; i--) { const e = DB.enc[i]; if (!e.done && !e.del && away.has(idk(e))) { DB.enc.splice(i, 1); moved++; } }
         res = mergeEnc(DB.enc, mine); log('Импорт Enclosement', `${fname}: +${res.add}, обновлено ${res.upd}`); });
       const sent = [];
       for (const id in others) sent.push(await sendToCamp(others[id].c, others[id].L));
@@ -271,7 +293,7 @@ async function importRecs(recs, fname) {
         title: 'Импорт завершён', ok: 'Готово', cancel: '',
         body: `<p>Даты в файле: <b>${dates.map(fmtD).join(', ')}</b></p>
           <div class="bkw" style="background:var(--gr-s,#e9f8f1);border-color:#bfe8d4"><div class="bkw-h" style="color:#1e7a50">${ico('check', 'sm')}${CAMP.title}</div>
-          <div class="bkw-i">Новых записей: <b>${res.add}</b>${res.upd ? ` · уже в списке: <b>${res.upd}</b>` : ''}${moved ? ` · перенесено в другие ВГ из списка: <b>${moved}</b>` : ''}</div></div>
+          <div class="bkw-i">Новых записей: <b>${res.add}</b>${res.upd ? ` · уже в списке: <b>${res.upd}</b>` : ''}${moved ? ` · перенесено в другие ВГ из списка: <b>${moved}</b>` : ''}${KEEP_VG && away.size ? ` · из них в других ВГ (остаются в списке с пометкой): <b>${mine.filter((r) => r.vg).length}</b>` : ''}</div></div>
           ${sent.map((x) => `<div class="bkw"><div class="bkw-h">${ico('right', 'sm')}Отправлено в ${esc(x.c.title)}</div><div class="bkw-i">${x.err ? `<span style="color:var(--rd)">Не удалось: ${esc(x.err)}</span>` : `новых: <b>${x.add}</b>${x.upd ? `, уже в списке: <b>${x.upd}</b>` : ''} — живут или закреплены там`}</div></div>`).join('')}
           ${otherDB.length ? `<div class="mu" style="margin-top:6px"><b>Проверка других городков:</b><br>${otherDB.map((x) => x.err ? `${esc(x.c.title)}: ошибка чтения — ${esc(x.err)}`
             : `${esc(x.c.title)}: в базе ${x.db.people.length} жильцов и ${x.db.assign.length} закреплений, найдено ${x.hit || 0}` + (!x.db.people.length && !x.db.assign.length ? ' — <b>пусто: загрузите ADR на сайте этого городка</b>' : '')).join('<br>')}</div>` : ''}
@@ -283,7 +305,7 @@ async function sendToCamp(c, recs) {
   try {
     const rows = (await sbCamp.fetch(c.prefix, 'enc')).map((x) => x.data);
     if (recs.some((r) => !r.block)) {                          // комната в том городке: где живёт / закреплён
-      const [people, assign] = await Promise.all(['people', 'assign'].map((t) => sbCamp.fetch(c.prefix, t).then((R) => R.map((x) => x.data))));
+      const [people, assign] = await Promise.all(['people', 'assign'].map((t) => sbCamp.fetch(c.prefix, t).then((R) => R.map((x) => x.data).filter((d) => d && !d.gone))));
       recs = recs.map((r) => { if (r.block) return r; const k = whereIn({ people, assign }, r); return k ? { ...r, block: k.split('|')[0], room: k.split('|')[1] } : r; });
     }
     const before = new Map(rows.map((e) => [e.id, JSON.stringify(e)]));
@@ -302,7 +324,7 @@ function moveCamp(id) {
   const L = CAMP_LIST.filter((c) => c.id !== CAMP.id);
   pkShow(`<div class="pkb" style="max-width:440px"><div class="mh"><div><h2>Перевести в другой ВГ</h2><div class="mu">${esc(full(e))} · ${e.type === 'in' ? 'прибытие' : 'отправление'} ${fmtD(e.date)}</div></div>
     <button class="b g ic x" onclick="closePicker()">${ico('x')}</button></div>
-    <div class="mu" style="margin-bottom:12px">Запись уйдёт в Enclosement выбранного городка и исчезнет отсюда.</div>
+    <div class="mu" style="margin-bottom:12px">Запись уйдёт в Enclosement выбранного городка${KEEP_VG ? ' и останется здесь с пометкой' : ' и исчезнет отсюда'}.</div>
     <div class="row">${L.map((c) => `<button class="b p" onclick="moveCampGo(${id},'${c.id}')">${ico('right', 'sm')}${esc(c.title)}</button>`).join('')}</div></div>`);
 }
 async function moveCampGo(id, cid) {
@@ -313,7 +335,7 @@ async function moveCampGo(id, cid) {
   const { id: _i, n: _n, done: _d, block: _b, room: _r, pid: _p, snap: _s, ...rest } = e;
   const r = await sendToCamp(c, [{ ...rest, from: CAMP.id }]);
   if (r.err) return uiDialog({ title: 'Не удалось перевести', body: `<p>${esc(r.err)}</p><div class="mu">Возможно, нет прав на запись в ${esc(c.title)} — выполните SQL из supabase/enc_cross_camp.sql.</div>`, ok: 'Понятно', cancel: '' });
-  mut(() => { DB.enc = DB.enc.filter((x) => x.id != id); log('Перевод в ' + c.title, `${full(e)} (${e.type === 'in' ? 'прибытие' : 'отправление'} ${e.date})`); });
+  mut(() => { if (KEEP_VG) { const x = DB.enc.find((y) => y.id == id); x.vg = cid; x.vgRoom = ''; } else DB.enc = DB.enc.filter((x) => x.id != id); log('Перевод в ' + c.title, `${full(e)} (${e.type === 'in' ? 'прибытие' : 'отправление'} ${e.date})`); });
   toast('Переведён в ' + c.title);
 }
 // полная очистка дня: убрать все записи выбранной даты
@@ -332,7 +354,7 @@ async function clearDay() {
 }
 function report() {
   const rows = DB.enc.filter((e) => e.date === S.date && !e.del).sort((a, b) => a.type.localeCompare(b.type) || a.n - b.n)
-    .map((e) => ({ 'Тип': e.type === 'in' ? 'Прибытие' : 'Отправление', '№': e.n, 'Время': e.time, 'Имя': e.name, 'Фамилия': e.sur, 'Таб. №': e.emp, 'Компания': e.comp, 'Блок': e.block, 'Комната': e.room, 'Отмечен': e.done ? 'да' : 'нет' }));
+    .map((e) => ({ 'Тип': e.type === 'in' ? 'Прибытие' : 'Отправление', '№': e.n, 'Время': e.time, 'Имя': e.name, 'Фамилия': e.sur, 'Таб. №': e.emp, 'Компания': e.comp, 'Блок': e.block, 'Комната': e.room, 'ВГ': vgOf(e) ? vgT(e.vg) + (e.vgRoom ? ' ' + e.vgRoom : '') : CAMP.title, 'Отмечен': e.done ? 'да' : 'нет' }));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'Enclosement');
   XLSX.writeFile(wb, 'enclosement_' + S.date + '.xlsx');
@@ -466,6 +488,7 @@ function pick(k) {
 // «Приехал»
 function arrive(id) {
   load();
+  if (vgOf(DB.enc.find((x) => x.id == id) || {})) return toast('Эта запись в другом ВГ — отмечается там');
   const e = DB.enc.find((x) => x.id == id), ar = assignedFor(e), k = e.room || e.block ? key(e) : '';
   if (!k) return ar ? askRoom(id, ar) : (toast('Выберите комнату'), pickFor(id));      // комнаты нет — спрашиваем / открываем выбор
   if (ar && k === ar.key && DB.people.filter((p) => p.key === k).length >= 2) return askRoom(id, ar); // закреплённая полная
@@ -525,6 +548,7 @@ function doArriveNow(id, k, third, v, st, out) {
     if (n >= 2 && !(ar && ar.key === k)) return toast('Третьим можно заселять только в закреплённую комнату');
     const p = { id: newId(), key: k, name: e.name, sur: e.sur, emp: e.emp, comp: e.comp, dept: r.dept || '', shift: ar ? ar.shift : '', in: e.date, out: out || e.out || '', third: n >= 2 };
     staySet(DB, p, st);
+    p.at = new Date().toISOString();
     if (out) e.out = out;
     DB.people.push(p); e.pid = p.id; e.block = r.b; e.room = String(r.n); e.done = true;
     if (ar && e.emp && !ar.a.emp) ar.a.emp = e.emp;                         // запоминаем табельный № в закреплении
