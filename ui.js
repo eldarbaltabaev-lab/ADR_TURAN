@@ -459,3 +459,194 @@ async function uiEncReport(db, D) {
   uiSaveFile(await wb.xlsx.writeBuffer(), D.split('-').reverse().join('_') + '_Enclosement_' + (camp.name || camp.id) + '.xlsx');
   return true;
 }
+
+// ───────── История изменений ─────────
+// Каждое событие — отдельная запись { id, at — время (ISO), u — почта аккаунта, a — действие, d — подробности }.
+// В облаке — таблица <городок>hist (supabase/history_rows.sql): записи только добавляются, править и удалять их нельзя.
+// На компьютере — последние HIST_KEEP событий; более ранние «Данные → История изменений» догружает из облака.
+const HIST_KEEP = 2000;
+const uiHistHash = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); };
+// старые записи ({ t: '10.12.2026, 15:17:26', a, d } без номера) → новый вид; номер — из содержания, одинаковый на всех компьютерах
+function uiHistOld(h) {
+  if (h && h.id && h.at) return h;
+  const t = String((h && h.t) || ''), m = t.match(/(\d{1,2})\.(\d{1,2})\.(\d{4}),?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+  const at = m ? new Date(+m[3], m[2] - 1, +m[1], +m[4], +m[5], +(m[6] || 0)).toISOString() : '';
+  return { id: 'h' + uiHistHash([t, h && h.a, h && h.d].join('|')), at, u: (h && h.u) || '', a: (h && h.a) || '', d: (h && h.d) || '' };
+}
+function uiHistFix(D) {
+  const H = Array.isArray(D.hist) ? D.hist : [];
+  if (H.length && H.every((h) => h && h.id && h.at) && H.length <= HIST_KEEP + 200) return D.hist;
+  const seen = new Set();
+  D.hist = H.filter(Boolean).map(uiHistOld).filter((h) => !seen.has(h.id) && seen.add(h.id))
+    .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)).slice(0, HIST_KEEP);
+  return D.hist;
+}
+// добавить события (из облака, из соседней вкладки): без повторов, по времени, не больше HIST_KEEP
+function uiHistMerge(D, list) {
+  const H = uiHistFix(D), ids = new Set(H.map((h) => h.id));
+  const add = (list || []).filter(Boolean).map(uiHistOld).filter((h) => !ids.has(h.id) && ids.add(h.id));
+  if (!add.length) return H;
+  D.hist = H.concat(add).sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)).slice(0, HIST_KEEP);
+  return D.hist;
+}
+// записать событие. soc — действие, разрешённое и «только просмотру» (комментарии)
+function uiLog(a, d, soc) {
+  if (typeof DB === 'undefined' || !DB) return;
+  if (window.sbRole === 'viewer' && !soc) return;              // просмотр: правка всё равно будет отменена
+  const H = Array.isArray(DB.hist) ? DB.hist : (DB.hist = []);
+  H.unshift({ id: 'h' + (window.newId ? newId() : Date.now() * 1000 + Math.floor(Math.random() * 1000)), at: new Date().toISOString(), u: window.sbEmail || '', a: String(a || ''), d: d == null ? '' : String(d) });
+  if (H.length > HIST_KEEP + 200) H.length = HIST_KEEP;
+  window.__histMark = true;                                    // действие описано — автоописание для этих правок не нужно
+  setTimeout(uiHistCheck, 1500);                               // набралось на архив — предложить скачать
+}
+
+// Автоописание: правка, для которой у действия нет своей записи в истории, всё равно попадает в историю —
+// sync.js передаёт сюда изменённые записи (таблица, номер, было, стало).
+const HIST_T = { rooms: 'комната', people: 'проживающий', assign: 'закрепление', book: 'бронь', enc: 'Enclosement', rates: 'оценка рейтинга' };
+const HIST_TM = { rooms: 'комнаты', people: 'проживающие', assign: 'закрепления', book: 'брони', enc: 'Enclosement', rates: 'рейтинг' };
+const HIST_ADD = { rooms: 'добавлена комната', people: 'добавлен проживающий', assign: 'добавлено закрепление:', book: 'добавлена бронь:', enc: 'добавлена запись Enclosement:', rates: 'поставлена оценка:' };
+const HIST_DEL = { rooms: 'удалена комната', people: 'удалён проживающий', assign: 'удалено закрепление:', book: 'удалена бронь:', enc: 'удалена запись Enclosement:', rates: 'сброшена оценка:' };
+const HIST_KV = { depts: 'Департаменты', companies: 'Компании', rating: 'Рейтинг', roles: 'Пользователи и доступ', prof: 'Ротация и смена сотрудников', staff: 'Справочник сотрудников', repDay: 'Рабочий день (закрытие отчёта)', histCut: 'Архив истории' };
+const HIST_F = { key: 'комната', name: 'имя', sur: 'фамилия', emp: 'таб. №', comp: 'компания', dept: 'департамент', wk: 'смена', shift: 'вахта', in: 'заезд', out: 'выезд', rot: 'ротация', cmt: 'комментарий', gone: 'выселен', from: 'с', to: 'по', done: 'отмечен', time: 'время', block: 'блок', room: 'комната', vg: 'ВГ', vgRoom: 'комната в ВГ', s: 'оценка', note: 'примечание', type: 'тип', date: 'дата', n: '№', third: 'третьим', b: 'блок', f: 'этаж', cap: 'мест', st: 'состояние' };
+const HIST_SKIP = new Set(['id', 'at', 'upd', 'ts', 'snap', 'src', 'by', 'doneBy', 'mvFrom', 'mvAt']);
+function uiHistVal(v) {
+  if (v === undefined || v === null || v === '') return '—';
+  if (v === true) return 'да';
+  if (v === false) return 'нет';
+  if (typeof v === 'string') { const m = v.match(/^(\d{4})-(\d{2})-(\d{2})$/); const s = m ? `${m[3]}.${m[2]}.${m[1]}` : v.replace(/\|/g, '-'); return s.length > 60 ? s.slice(0, 57) + '…' : s; }
+  if (typeof v === 'object') { const s = JSON.stringify(v); return s.length > 60 ? s.slice(0, 57) + '…' : s; }
+  return String(v);
+}
+function uiHistWho(t, x) {
+  if (!x) return '';
+  if (t === 'rooms') return uiHistVal(x.key || '');
+  const n = [x.sur, x.name].filter(Boolean).join(' ').trim() || (x.emp ? 'таб. № ' + x.emp : '');
+  const r = x.key ? uiHistVal(x.key) : x.room ? [x.block, x.room].filter(Boolean).join('-') : '';
+  return (n || 'без имени') + (r && r !== '—' ? ` (${r})` : '');
+}
+function uiHistFields(o, n) {
+  const ks = [...new Set([...Object.keys(o || {}), ...Object.keys(n || {})])].filter((k) => !HIST_SKIP.has(k) && JSON.stringify(o[k] ?? null) !== JSON.stringify(n[k] ?? null));
+  if (!ks.length) return '';
+  if (ks.length > 6) return `изменено полей: ${ks.length}`;
+  return ks.map((k) => `${HIST_F[k] || k}: ${uiHistVal(o[k])} → ${uiHistVal(n[k])}`).join(', ');
+}
+function uiHistKv(id, o, n) {
+  const L = HIST_KV[id] || id, a = o && o.v, b = n && n.v;
+  if (b === undefined) return `${L}: очищено`;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    const A = Array.isArray(a) ? a : [], B = Array.isArray(b) ? b : [];
+    if (B.length && typeof B[0] === 'object') return `${L}: ${A.length} → ${B.length} записей`;
+    const add = B.filter((x) => !A.includes(x)), del = A.filter((x) => !B.includes(x));
+    return `${L}: ` + [add.length ? 'добавлено ' + add.slice(0, 5).map((x) => `«${x}»`).join(', ') + (add.length > 5 ? ` и ещё ${add.length - 5}` : '') : '', del.length ? 'убрано ' + del.slice(0, 5).map((x) => `«${x}»`).join(', ') + (del.length > 5 ? ` и ещё ${del.length - 5}` : '') : ''].filter(Boolean).join('; ');
+  }
+  if (b && typeof b === 'object') {
+    const A = (a && typeof a === 'object') ? a : {}, ks = [...new Set([...Object.keys(A), ...Object.keys(b)])].filter((k) => JSON.stringify(A[k] ?? null) !== JSON.stringify(b[k] ?? null));
+    if (id === 'repDay') return `${L}: рабочий день ${uiHistVal(b.d)}`;
+    if (ks.length > 5) return `${L}: изменено записей ${ks.length}`;
+    return `${L}: ` + ks.map((k) => (A[k] === undefined ? `добавлено ${k}` : b[k] === undefined ? `убрано ${k}` : `${k}: ${uiHistFields(A[k] || {}, b[k] || {}) || 'изменено'}`)).join('; ');
+  }
+  return `${L}: ${uiHistVal(a)} → ${uiHistVal(b)}`;
+}
+// list: [[таблица, номер, было (JSON или undefined), стало (JSON или null)]] → { a, d } или null
+function uiHistAuto(list) {
+  const P = (j) => { try { return j == null ? undefined : JSON.parse(j); } catch (e) { return undefined; } };
+  const rec = list.filter(([t]) => t !== 'kv'), kv = list.filter(([t]) => t === 'kv');
+  const parts = kv.map(([, id, o, n]) => uiHistKv(id, P(o), P(n)));
+  if (rec.length <= 5) {
+    rec.forEach(([t, id, o, n]) => {
+      const A = P(o), B = P(n), T = HIST_T[t] || t;
+      if (!A && B) parts.push(`${(HIST_ADD[t] || 'добавлено: ' + T)} ${uiHistWho(t, B)}`);
+      else if (A && !B) parts.push(`${(HIST_DEL[t] || 'удалено: ' + T)} ${uiHistWho(t, A)}`);
+      else if (A && B) { const f = uiHistFields(A, B); if (f) parts.push(`${T} ${uiHistWho(t, B)}: ${f}`); }
+    });
+  } else {
+    const by = {};
+    rec.forEach(([t, , o, n]) => { const c = (by[t] = by[t] || [0, 0, 0]); c[o === undefined ? 0 : n === null ? 2 : 1]++; });
+    Object.entries(by).forEach(([t, [a, u, d]]) => parts.push(`${HIST_TM[t] || t}: ` + [a && `добавлено ${a}`, u && `изменено ${u}`, d && `удалено ${d}`].filter(Boolean).join(', ')));
+  }
+  if (!parts.length) return null;
+  return { a: rec.length > 5 ? 'Массовое изменение данных' : 'Изменение данных', d: parts.join('; ') };
+}
+
+// ───────── Архив истории ─────────
+// Набралось HIST_LIM событий — компьютер, на котором это случилось, предлагает скачать архив (Excel) и начать
+// историю заново. На сайте архивные события больше не показываются (DB.histCut — общий для всех компьютеров);
+// в облаке они остаются (их нельзя удалить) — запасная копия на случай потери файла.
+const HIST_LIM = 300;
+let uiHistCutC = null, uiHistCutS = null;
+function uiHistHidden(h) {
+  const c = typeof DB !== 'undefined' && DB && DB.histCut;
+  if (!c || !c.at || !h || (h.at || '') > c.at) return false;
+  if (uiHistCutC !== c) { uiHistCutC = c; uiHistCutS = new Set(c.ids || []); }
+  return uiHistCutS.has(h.id) || (h.at || '') <= (c.old || '');
+}
+const uiHistNow = (D) => uiHistFix(D).filter((h) => !uiHistHidden(h));
+let uiHistAsked = 0;
+function uiHistCheck() {
+  if (window.sbRole === 'viewer' || typeof DB === 'undefined' || !DB) return;
+  const n = uiHistNow(DB).length;
+  if (n < HIST_LIM || Date.now() - uiHistAsked < 30 * 60e3) return;
+  const d = document.getElementById('uidlg');
+  if (d && d.style.display === 'block') return;
+  uiHistAsked = Date.now();
+  uiDialog({
+    title: 'История изменений заполнена',
+    body: `<p>В истории <b>${n}</b> событий. Скачайте архив в Excel: в нём всё, что было (когда, кто, что сделал). После этого история на сайте начнётся заново.</p><p class="mu">Файл сохраните — это и есть архив. Если нажать «Позже», напомню через 30 минут; история при этом не теряется.</p>`,
+    ok: 'Скачать архив и начать заново', cancel: 'Позже',
+  }).then((ok) => { if (ok) uiHistArchive(); });
+}
+// красиво оформленная история: лист «История» и лист «Итоги» (кто сколько, какие действия)
+async function uiHistXlsx(L, title, fname) {
+  try { await uiNeedExcelJS(); } catch (e) { alert('История: ' + e.message); return false; }
+  const nm = (u) => (u ? (DB.roles || {})[u]?.name || u : '—');
+  const wb = new ExcelJS.Workbook(), F = 'Arial', NAVY = 'FF1F3A5F';
+  const ws = wb.addWorksheet('История', { views: [{ state: 'frozen', ySplit: 4 }], pageSetup: { orientation: 'landscape', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });
+  ws.columns = [12, 8, 20, 28, 26, 90].map((width) => ({ width }));
+  ws.mergeCells('A1:F1'); Object.assign(ws.getCell('A1'), { value: title, font: { name: F, size: 15, bold: true, color: { argb: NAVY } } });
+  const at = L.map((h) => h.at).filter(Boolean).sort(), dt = (s) => new Date(s).toLocaleString('ru-RU');
+  ws.mergeCells('A2:F2'); Object.assign(ws.getCell('A2'), { value: `${CAMP.title || CAMP.name || ''} · событий: ${L.length}${at.length ? ` · с ${dt(at[0])} по ${dt(at[at.length - 1])}` : ''} · выгружено ${dt(new Date().toISOString())}`, font: { name: F, size: 10, color: { argb: 'FF6B7280' } } });
+  const hr = ws.getRow(4); hr.values = ['Дата', 'Время', 'Кто', 'Почта', 'Действие', 'Подробности']; hr.height = 22;
+  hr.eachCell((c) => { c.font = { name: F, bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: NAVY } }; c.alignment = { vertical: 'middle', horizontal: 'center' }; });
+  const box = { top: { style: 'thin', color: { argb: 'FFD9DEE7' } }, bottom: { style: 'thin', color: { argb: 'FFD9DEE7' } }, left: { style: 'thin', color: { argb: 'FFD9DEE7' } }, right: { style: 'thin', color: { argb: 'FFD9DEE7' } } };
+  L.forEach((h, i) => {
+    const d = new Date(h.at), ok = h.at && !isNaN(d);
+    const r = ws.addRow([ok ? d.toLocaleDateString('ru-RU') : '', ok ? d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) : '', nm(h.u), h.u || '', h.a, h.d]);
+    r.eachCell({ includeEmpty: true }, (c, k) => { c.font = { name: F, size: 10, bold: k === 3 || k === 5 }; c.border = box; c.alignment = { vertical: 'top', wrapText: k === 6, horizontal: k <= 2 ? 'center' : 'left' }; if (i % 2) c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF5F7FA' } }; });
+  });
+  ws.autoFilter = { from: 'A4', to: { row: 4 + L.length, column: 6 } };
+  // итоги
+  const s = wb.addWorksheet('Итоги');
+  s.columns = [34, 14].map((width) => ({ width }));
+  const block = (r, head, M) => {
+    const h = s.getRow(r); h.values = [head, 'Событий']; h.eachCell((c) => { c.font = { name: F, bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: NAVY } }; });
+    [...M.entries()].sort((a, b) => b[1] - a[1]).forEach(([k, v], i) => { const x = s.getRow(r + 1 + i); x.values = [k, v]; x.eachCell((c) => { c.font = { name: F, size: 10 }; c.border = box; }); });
+    return r + M.size + 3;
+  };
+  const cnt = (f) => L.reduce((m, h) => m.set(f(h), (m.get(f(h)) || 0) + 1), new Map());
+  Object.assign(s.getCell('A1'), { value: 'Итоги', font: { name: F, size: 15, bold: true, color: { argb: NAVY } } });
+  block(block(3, 'Кто', cnt((h) => nm(h.u))), 'Действие', cnt((h) => h.a));
+  uiSaveFile(await wb.xlsx.writeBuffer(), fname);
+  return true;
+}
+async function uiHistArchive() {
+  const L = uiHistNow(DB);
+  if (!L.length) return;
+  const day = (s) => (s || '').slice(0, 10), from = day(L[L.length - 1].at), to = day(L[0].at);
+  if (!(await uiHistXlsx(L, 'Архив истории изменений', `History_${CAMP.name || CAMP.id}_${from}_${to}.xlsx`))) return;
+  const prev = DB.histCut || {};
+  DB.histCut = { at: L[0].at, old: prev.at || '', ids: L.map((h) => h.id), n: L.length, by: window.sbEmail || '', when: new Date().toISOString() };
+  DB.hist = uiHistFix(DB).filter((h) => !uiHistHidden(h));          // на компьютере архивное больше не держим
+  uiLog('Архив истории', `скачан архив: ${L.length} событий с ${from.split('-').reverse().join('.')} по ${to.split('-').reverse().join('.')}; история начата заново`);
+  save();
+  if (typeof go === 'function' && typeof S !== 'undefined') go(S.page); else if (typeof render === 'function') render();
+  toast('Архив скачан, история начата заново');
+}
+
+// ───────── Подсказка «?» ─────────
+// Длинные пояснения не занимают место: значок «?», текст — при наведении мыши или нажатии (на телефоне)
+function uiTip(text, label) {
+  return `<span class="tip" tabindex="0" onclick="event.stopPropagation();event.preventDefault()"><span class="tip-i">?</span>${label ? `<span class="tip-l">${label}</span>` : ''}<span class="tip-b" role="tooltip">${text}</span></span>`;
+}
+// подсказка не должна уходить за край экрана: открываем влево, если справа мало места
+document.addEventListener('mouseover', (e) => { const t = e.target.closest && e.target.closest('.tip'); if (t) t.classList.toggle('l', t.getBoundingClientRect().left > window.innerWidth - 340); });
+document.addEventListener('focusin', (e) => { const t = e.target.closest && e.target.closest('.tip'); if (t) t.classList.toggle('l', t.getBoundingClientRect().left > window.innerWidth - 340); });
