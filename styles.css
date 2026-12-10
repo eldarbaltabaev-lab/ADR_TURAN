@@ -240,6 +240,11 @@ h3 .cnt { background: #e7ebf1; color: var(--tx2); border-radius: 999px; padding:
 .stars.ed svg:hover { transform: scale(1.18) }
 .stars.ed:hover svg { fill: var(--star) }
 .stars.ed svg:hover ~ svg { fill: #dde2ea }
+.stars i { font-style: normal; font-size: 17px; line-height: 16px; color: #dde2ea }
+.stars i.on { color: var(--star) }
+.stars.ed i { cursor: pointer }
+.stars.ed:hover i { color: var(--star) }
+.stars.ed i:hover ~ i { color: #dde2ea }
 .rt-n { font-weight: 500; margin-left: 6px; font-size: 13px }
 .rt-note { color: var(--mu); font-size: 13px; max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 
