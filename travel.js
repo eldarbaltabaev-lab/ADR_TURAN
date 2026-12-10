@@ -121,7 +121,7 @@ function trParseSheet(ws, type, from, to) {
     // Если в колонке B (индекс 1) есть имя (и это не машина/служебная строка)
     const nameLeft = String(r[1] || '').trim();
     if (nameLeft && !nameLeft.includes('Көлік') && !nameLeft.includes('Вахта') && !nameLeft.includes('Шығу') && !nameLeft.includes('Без пассажира')) {
-      if (currentDateOut >= from && currentDateOut <= to) {
+      if (currentDateOut) {
         const { name, sur } = parseFio(nameLeft);
         const { emp, comp } = trCompany(r[2]);
         out.push({ 
@@ -137,7 +137,7 @@ function trParseSheet(ws, type, from, to) {
     // Если в колонке J (индекс 9) есть имя
     const nameRight = String(r[9] || '').trim();
     if (nameRight && !nameRight.includes('Көлік') && !nameRight.includes('Вахта') && !nameRight.includes('Шығу') && !nameRight.includes('Без пассажира')) {
-      if (currentDateIn >= from && currentDateIn <= to) {
+      if (currentDateIn) {
         const { name, sur } = parseFio(nameRight);
         const { emp, comp } = trCompany(r[10]);
         out.push({ 
@@ -173,8 +173,20 @@ function importTravel(file) {
       // Парсим данные на весь диапазон
       const rows = trParseSheet(ws, 'all', from, to);
       
-      if (!rows.length) return toast('В файле нет прибытий и отправлений за этот период');
-      importRecs(rows, file.name + ' (Travel)').catch((err) => { console.error(err); alert('Ошибка импорта: ' + err.message); });
+      if (!rows.length) return toast('В файле нет прибытий и отправлений');
+      // дата — та, что указана на сайте, а не в файле: файл «с 9-го по 10-е», на сайте «9-е» → всё на 9-е.
+      // Даты за пределами периода переносятся на ближайший край периода.
+      const map = {};
+      rows.forEach((r) => { const d = r.date < from ? from : r.date > to ? to : r.date; if (d !== r.date) { r.fd = r.date; (map[r.fd] = map[r.fd] || { to: d, n: 0 }).n++; } r.date = d; });
+      const go = () => importRecs(rows, file.name + ' (Travel)').catch((err) => { console.error(err); alert('Ошибка импорта: ' + err.message); });
+      const moved = Object.entries(map).sort();
+      if (!moved.length) return go();
+      uiDialog({
+        title: 'Загрузить на ' + (from === to ? uiFdy(from) : uiFdy(from) + ' – ' + uiFdy(to)) + '?', ok: 'Загрузить',
+        body: `<p>В файле есть записи на другие даты — они будут загружены так:</p>
+          <div class="bkw"><div class="bkw-i">${moved.map(([d, x]) => `${uiFdy(d)} в файле — <b>${x.n}</b> зап. → на <b>${uiFdy(x.to)}</b>`).join('<br>')}</div></div>
+          <p class="mu">Всего записей: ${rows.length}. Если нужен другой день — нажмите «Отмена» и поменяйте даты.</p>`,
+      }).then((ok) => ok && go());
     } catch (err) { 
       alert('Ошибка импорта: ' + err.message); 
       console.error(err);

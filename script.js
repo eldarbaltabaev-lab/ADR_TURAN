@@ -509,16 +509,44 @@ const pastDay = () => (S.day && S.day < today() ? S.day : '');
 function setDay(v) { S.day = v && v < today() ? v : ''; pDashboard(); }
 function dayBar() {
   const D = pastDay(), T = today(), d = D || T;
-  const lim = uiAddDays(T, -10);
+  const lim = uiAddDays(T, -10), ck = uiClockDay(), lag = DB.repDay && ck > T ? ck : '';
   return `<div class="card tight daybar${D ? ' past' : ''}"><div class="row" style="margin:0">
     <b>Рабочий день</b>
     <button class="b g s ic ro-ok" title="Предыдущий день" onclick="setDay(uiAddDays('${d}',-1))" ${d <= lim ? 'disabled' : ''}>${ico('left', 'sm')}</button>
     <input type="date" class="ro-ok" value="${d}" min="${lim}" max="${T}" onchange="setDay(this.value)">
     <button class="b g s ic ro-ok" title="Следующий день" onclick="setDay(uiAddDays('${d}',1))" ${D ? '' : 'disabled'}>${ico('right', 'sm')}</button>
     <span class="mu">${uiDayRange(d)}</span>
-    ${D ? `<span class="c y">Данные на ${uiFdy(D).slice(0, 5)} ${UI_CUT}:00 — заехавшие позже не учтены</span><button class="b s ro-ok" onclick="setDay('')">Сегодня</button>` : `<span class="c g">текущий — отчёт закрывается в ${UI_CUT}:00</span>`}
-    <button class="b s p ro-ok" style="margin-left:auto" onclick="exportDashboard()">${ico('down', 'sm')}ADR за ${uiFdy(d).slice(0, 5)}</button>
+    ${D ? `<span class="c y">Данные на ${uiHm(uiCut(D))} — заехавшие позже не учтены</span><button class="b s ro-ok" onclick="setDay('')">Сегодня</button>`
+      : lag ? `<span class="c r" title="Рабочий день меняется кнопкой «Закрыть отчёт»">Отчёт за ${uiFdy(T).slice(0, 5)} не закрыт — по часам уже ${uiFdy(lag).slice(0, 5)}</span>`
+      : `<span class="c g">текущий</span>`}
+    <button class="b s ro-ok" style="margin-left:auto" onclick="exportDashboard()">${ico('down', 'sm')}ADR за ${uiFdy(d).slice(0, 5)}</button>
+    ${D ? '' : `<button class="b s p" onclick="closeReport()" title="Скачать ADR и Enclosement за день и перейти на следующий рабочий день у всех в городке">${ico('check', 'sm')}Закрыть отчёт за ${uiFdy(T).slice(0, 5)}</button>`}
   </div></div>`;
+}
+// «Закрыть отчёт»: у ответственного скачиваются ADR и Enclosement за рабочий день, затем рабочий день
+// становится следующим — у всех компьютеров городка сразу (kv 'repDay'), без скачивания файлов у них.
+async function closeReport() {
+  if (window.sbRole === 'viewer') return toast('Режим просмотра: закрыть отчёт нельзя');
+  const D = today(), N = uiAddDays(D, 1), E = (DB.enc || []).filter((e) => e.date === D && !e.del && !(e.vg && e.vg !== CAMP.id));
+  const wi = E.filter((e) => e.type === 'in' && !e.done).length, wo = E.filter((e) => e.type === 'out' && !e.done).length;
+  const ok = await uiDialog({
+    title: 'Закрыть отчёт за ' + uiFdy(D) + '?', ok: 'Закрыть отчёт',
+    body: `<p>Скачаются два файла за <b>${uiFdy(D)}</b>: <b>ADR</b> (проживание сейчас) и <b>Enclosement</b> (прибытия и отправления).</p>
+      <p>Затем рабочий день станет <b>${uiFdy(N)}</b> — сразу у всех в ${esc(CAMP.title)}. У остальных меняется только дата, файлы скачиваются только у вас.</p>
+      ${wi || wo ? `<div class="bkw"><div class="bkw-h">${ico('alert', 'sm')}Не отмечены в Enclosement</div><div class="bkw-i">${wi ? `прибытий: <b>${wi}</b>` : ''}${wi && wo ? ' · ' : ''}${wo ? `отправлений: <b>${wo}</b>` : ''} — в отчёте будут как «Ожидается».</div></div>` : ''}`,
+  });
+  if (!ok) return;
+  const R = DB.repDay || {}, closed = { ...(R.closed || {}), [D]: new Date().toISOString() };
+  DB.repDay = { ...R, d: D, closed };                                                // время закрытия — уже в шапке отчёта
+  await exportADR(null, '', D);
+  await uiEncReport(DB, D);
+  Object.keys(closed).sort().slice(0, -30).forEach((k) => delete closed[k]);        // храним последние 30 закрытий
+  DB.repDay = { d: N, closed, by: (DB.roles || {})[window.sbEmail]?.name || window.sbEmail || '' };
+  log('Отчёт закрыт', `${uiFdy(D)} → рабочий день ${uiFdy(N)}`);
+  S.day = '';
+  save();
+  go(S.page);
+  toast('Отчёт за ' + uiFdy(D) + ' закрыт · рабочий день ' + uiFdy(N));
 }
 function pDashboard() {
   const D = pastDay(), real = DB.people;

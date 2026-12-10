@@ -222,19 +222,33 @@ function staySet(db, p, v) {
     upd: new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10) };
 }
 
-// ───────── РАБОЧИЙ ДЕНЬ: отчёт закрывается в 15:00 ─────────
-// До 15:00 — это 9-е число, после 15:00 — уже 10-е (заехавшие после 15:00 идут в отчёт следующего дня).
+// ───────── РАБОЧИЙ ДЕНЬ ─────────
+// Рабочий день меняет ответственный кнопкой «Закрыть отчёт» на дашборде: DB.repDay = { d — текущий рабочий день,
+// closed — { день: когда закрыт } }. Изменение сразу приходит всем компьютерам городка (kv 'repDay').
+// Пока отчёт ни разу не закрывали — по часам: до 15:00 это 9-е число, после 15:00 — уже 10-е.
 const UI_CUT = 15;
 const uiIso = (d) => new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
-function uiOpDay(d) {
+const uiRep = () => (typeof DB !== 'undefined' && DB && DB.repDay) || null;
+function uiClockDay(d) {
   const x = d ? new Date(d) : new Date();
   if (x.getHours() >= UI_CUT) x.setDate(x.getDate() + 1);
   return uiIso(x);
 }
-// момент закрытия рабочего дня D (D, 15:00 по местному времени) — как ISO-строка для сравнения с отметками времени
-const uiCut = (D) => new Date(D + 'T' + String(UI_CUT).padStart(2, '0') + ':00:00').toISOString();
-// подпись рабочего дня: «09.12 15:00 — 10.12 15:00»
-const uiDayRange = (D) => uiFdy(uiAddDays(D, -1)).slice(0, 5) + ' ' + UI_CUT + ':00 — ' + uiFdy(D).slice(0, 5) + ' ' + UI_CUT + ':00';
+function uiOpDay(d) {
+  const r = !d && uiRep();
+  return r && r.d ? r.d : uiClockDay(d);
+}
+// момент закрытия рабочего дня D — как ISO-строка для сравнения с отметками времени:
+// когда отчёт закрыли кнопкой, иначе D 15:00 по местному времени
+const uiCut = (D) => { const r = uiRep(); return (r && r.closed && r.closed[D]) || new Date(D + 'T' + String(UI_CUT).padStart(2, '0') + ':00:00').toISOString(); };
+const uiHm = (iso) => { const d = new Date(iso); return String(d.getDate()).padStart(2, '0') + '.' + String(d.getMonth() + 1).padStart(2, '0') + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+// подпись рабочего дня: «09.12 15:00 — 10.12 15:00» / «с 09.12 16:20 — до закрытия отчёта»
+function uiDayRange(D) {
+  const r = uiRep(), c = r && r.closed;
+  if (!c) return uiFdy(uiAddDays(D, -1)).slice(0, 5) + ' ' + UI_CUT + ':00 — ' + uiFdy(D).slice(0, 5) + ' ' + UI_CUT + ':00';
+  const a = c[uiAddDays(D, -1)], b = c[D];
+  return (a ? 'с ' + uiHm(a) : 'с ' + uiFdy(uiAddDays(D, -1)).slice(0, 5) + ' ' + UI_CUT + ':00') + ' — ' + (b ? uiHm(b) : 'до закрытия отчёта');
+}
 // выселение: человек уходит в архив DB.left (10 дней) — чтобы собрать отчёт за прошедший день
 function uiGone(db, p) {
   db.people = db.people.filter((x) => x.id !== p.id);
@@ -315,4 +329,119 @@ function uiFind(q, text) {
     score += best;
   }
   return score;
+}
+
+// ───────── ОТЧЁТ ENCLOSEMENT (Excel, оформленный) ─────────
+// ExcelJS есть не на всех страницах — подгружаем при первом отчёте
+function uiNeedExcelJS() {
+  if (window.ExcelJS) return Promise.resolve();
+  return new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js';
+    s.onload = res; s.onerror = () => rej(new Error('библиотека ExcelJS не загрузилась (нужен интернет)'));
+    document.head.appendChild(s);
+  });
+}
+function uiSaveFile(buf, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+}
+const UI_WDAY = ['воскресенье', 'понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота'];
+// db — данные городка, D — рабочий день. Возвращает false, если не получилось.
+async function uiEncReport(db, D) {
+  try { await uiNeedExcelJS(); } catch (e) { alert('Отчёт Enclosement: ' + e.message); return false; }
+  const camp = (typeof CAMP !== 'undefined' && CAMP) || { id: '', title: '', name: 'camp' };
+  const vgT = (id) => ((typeof CAMP_LIST !== 'undefined' ? CAMP_LIST : []).find((c) => c.id === id) || {}).title || id;
+  const L = (db.enc || []).filter((e) => e.date === D && !e.del);
+  const fio = (e) => [e.sur, e.name, e.mid].filter(Boolean).join(' ');
+  const other = (e) => e.vg && e.vg !== camp.id;
+  const part = (t) => L.filter((e) => e.type === t).sort((a, b) => !!other(a) - !!other(b) || (a.n || 0) - (b.n || 0));
+  const I = part('in'), O = part('out');
+  const own = (A) => A.filter((e) => !other(e)), done = (A) => own(A).filter((e) => e.done).length;
+
+  const C = { navy: '1F3A5F', ink: '1F2937', mu: '6B7280', line: 'D9DEE7', zebra: 'F6F8FB', gr: '1E7A50', grS: 'E7F6EE', am: '9A6700', amS: 'FFF4D6', bl: '2B59C3', blS: 'E8EEFC', or: 'B54708', orS: 'FDEBDD', vg: '5B5F97', vgS: 'ECEBFA' };
+  const fill = (c) => ({ type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF' + c } });
+  const font = (o = {}) => ({ name: 'Calibri', size: o.s || 11, color: { argb: 'FF' + (o.c || C.ink) }, bold: !!o.b, italic: !!o.i });
+  const bd = { style: 'thin', color: { argb: 'FF' + C.line } }, box = { top: bd, left: bd, bottom: bd, right: bd };
+  const COLS = [['№', 5], ['Время', 10], ['Фамилия Имя', 30], ['Таб. №', 11], ['Компания', 30], ['Комната', 11], ['ВГ', 16], ['Выезд до', 11], ['Статус', 15]];
+  const N = COLS.length, last = String.fromCharCode(64 + N);
+
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'ADR'; wb.created = new Date();
+  const ws = wb.addWorksheet('Enclosement', { views: [{ showGridLines: false }],
+    pageSetup: { orientation: 'portrait', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0, margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.2, footer: 0.2 } } });
+  ws.columns = COLS.map(([, w]) => ({ width: w }));
+  ws.headerFooter.oddFooter = '&L&8' + camp.title + ' · Enclosement ' + uiFdy(D) + '&R&8стр. &P из &N';
+
+  // шапка
+  ws.mergeCells(`A1:${last}1`);
+  Object.assign(ws.getCell('A1'), { value: 'ENCLOSEMENT · ' + String(camp.title).toUpperCase(), font: font({ s: 18, b: true, c: 'FFFFFF' }), fill: fill(C.navy), alignment: { vertical: 'middle', indent: 1 } });
+  ws.getRow(1).height = 34;
+  ws.mergeCells(`A2:${last}2`);
+  const wd = UI_WDAY[new Date(D + 'T00:00:00').getDay()];
+  Object.assign(ws.getCell('A2'), { value: `Рабочий день ${uiFdy(D)} (${wd}) · ${uiDayRange(D)} · сформирован ${uiHm(new Date().toISOString())}`, font: font({ c: 'FFFFFF', s: 10 }), fill: fill(C.navy), alignment: { vertical: 'middle', indent: 1 } });
+  ws.getRow(2).height = 20;
+
+  // плитки-итоги
+  const nVg = L.filter(other).length;
+  const tiles = [
+    ['ПРИБЫТИЕ', `${done(I)} из ${own(I).length}`, 'заселены', C.gr, C.grS, 1, 3],
+    ['ОТПРАВЛЕНИЕ', `${done(O)} из ${own(O).length}`, 'выехали', C.or, C.orS, 4, 6],
+    ['В ДРУГИХ ВГ', String(nVg), nVg ? [...new Set(L.filter(other).map((e) => vgT(e.vg)))].join(', ') : 'нет', C.vg, C.vgS, 7, 9],
+  ];
+  ws.getRow(4).height = 16; ws.getRow(5).height = 30; ws.getRow(6).height = 16;
+  tiles.forEach(([t, v, sub, c, cs, a, b]) => {
+    [4, 5, 6].forEach((r) => ws.mergeCells(r, a, r, b));
+    const set = (r, val, f) => { const x = ws.getCell(r, a); x.value = val; x.font = f; x.fill = fill(cs); x.alignment = { vertical: 'middle', horizontal: 'center' }; };
+    set(4, t, font({ s: 9, b: true, c })); set(5, v, font({ s: 20, b: true, c })); set(6, sub, font({ s: 9, c: C.mu }));
+    for (let col = a; col <= b; col++) { ws.getCell(4, col).border = { top: { style: 'medium', color: { argb: 'FF' + c } } }; ws.getCell(4, col).fill = fill(cs); ws.getCell(6, col).fill = fill(cs); ws.getCell(5, col).fill = fill(cs); }
+  });
+
+  let r = 8;
+  const section = (title, A, c, cs, isIn) => {
+    ws.mergeCells(r, 1, r, N);
+    Object.assign(ws.getCell(r, 1), { value: `${title} — ${A.length}`, font: font({ s: 13, b: true, c: 'FFFFFF' }), fill: fill(c), alignment: { vertical: 'middle', indent: 1 } });
+    ws.getRow(r).height = 24; r++;
+    COLS.forEach(([h], i) => Object.assign(ws.getCell(r, i + 1), { value: h, font: font({ s: 10, b: true, c }), fill: fill(cs), border: box, alignment: { vertical: 'middle', horizontal: i === 2 || i === 4 ? 'left' : 'center' } }));
+    ws.getRow(r).height = 20; r++;
+    if (!A.length) {
+      ws.mergeCells(r, 1, r, N);
+      Object.assign(ws.getCell(r, 1), { value: 'Записей нет', font: font({ i: true, c: C.mu }), alignment: { horizontal: 'center' }, border: box });
+      r++;
+    }
+    A.forEach((e, j) => {
+      const ov = other(e), bus = !isIn && e.bus && e.bus[camp.id];
+      const st = ov ? ['→ ' + vgT(e.vg), C.vg, C.vgS] : e.done ? [isIn ? '✓ Заселён' : '✓ Выехал', C.gr, C.grS] : ['Ожидается', C.am, C.amS];
+      const room = ov ? e.vgRoom || '' : e.block ? e.block + (e.room ? '-' + e.room : '') : '';
+      const vals = [e.n || j + 1, bus ? bus + (e.time ? ' (поезд ' + e.time + ')' : '') : e.time || '', fio(e), e.emp || '', e.comp || '', room, ov ? vgT(e.vg) : camp.title, e.out ? uiFdy(e.out) : '', st[0]];
+      vals.forEach((v, i) => {
+        const x = ws.getCell(r, i + 1);
+        x.value = v; x.border = box;
+        x.font = font({ s: 10, b: i === 2, c: ov && i < N - 1 ? C.mu : C.ink });
+        x.alignment = { vertical: 'middle', horizontal: i === 2 || i === 4 ? 'left' : 'center', shrinkToFit: i === 4 };
+        if (j % 2) x.fill = fill(C.zebra);
+      });
+      const s = ws.getCell(r, N); s.font = font({ s: 10, b: true, c: st[1] }); s.fill = fill(st[2]);
+      ws.getRow(r).height = 18; r++;
+    });
+    r++;
+  };
+  section('ПРИБЫТИЕ', I, C.gr, C.grS, true);
+  section('ОТПРАВЛЕНИЕ', O, C.or, C.orS, false);
+  ws.getCell(r, 1).value = `Итого записей: ${L.length} · прибытие ${I.length}, отправление ${O.length}` + (nVg ? ` · в других ВГ ${nVg}` : '');
+  ws.getCell(r, 1).font = font({ s: 9, i: true, c: C.mu });
+
+  // второй лист — плоская таблица с фильтрами (для сортировки и поиска)
+  const ws2 = wb.addWorksheet('Таблица', { views: [{ state: 'frozen', ySplit: 1 }], pageSetup: { orientation: 'landscape', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });
+  const H2 = ['Тип', '№', 'Время', 'Фамилия', 'Имя', 'Таб. №', 'Компания', 'Блок', 'Комната', 'ВГ', 'Выезд до', 'Отмечен'];
+  ws2.columns = [12, 5, 10, 18, 16, 11, 26, 8, 9, 16, 11, 10].map((w) => ({ width: w }));
+  ws2.addRow(H2).eachCell((x) => { x.font = font({ b: true, c: 'FFFFFF', s: 10 }); x.fill = fill(C.navy); x.alignment = { horizontal: 'center', vertical: 'middle' }; });
+  [...I, ...O].forEach((e) => ws2.addRow([e.type === 'in' ? 'Прибытие' : 'Отправление', e.n || '', e.time || '', e.sur || '', e.name || '', e.emp || '', e.comp || '', e.block || '', e.room || '',
+    other(e) ? vgT(e.vg) + (e.vgRoom ? ' ' + e.vgRoom : '') : camp.title, e.out ? uiFdy(e.out) : '', e.done ? 'да' : 'нет']).eachCell((x) => { x.font = font({ s: 10 }); x.border = box; }));
+  ws2.autoFilter = { from: 'A1', to: { row: 1, column: H2.length } };
+
+  uiSaveFile(await wb.xlsx.writeBuffer(), D.split('-').reverse().join('_') + '_Enclosement_' + (camp.name || camp.id) + '.xlsx');
+  return true;
 }
