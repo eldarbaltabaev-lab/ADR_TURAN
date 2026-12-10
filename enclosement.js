@@ -485,6 +485,11 @@ function askRoom(id, ar) {
 const qGo = (id, k, third) => { closePicker(); doArrive(id, k, third); };
 const qOther = (id) => { closePicker(); pickFor(id); };
 // перед заселением — окно с выбором рейтинга (необязательно)
+// запомненные смена и ротация человека: по табельному / имени, иначе — тем же сравнением имён, что и для закреплений
+function encProf(e) {
+  const P = DB.prof || {};
+  return profGet(DB, e) || Object.values(P).find((x) => samePerson(e, x)) || null;
+}
 function doArrive(id, k, third) {
   load();
   const e = DB.enc.find((x) => x.id == id);
@@ -495,31 +500,37 @@ function doArrive(id, k, third) {
   const L = uiBooks(DB, k, f, t, (b) => same(b, e));
   const live = DB.people.filter((p) => p.key === k && (!p.out || p.out >= f)).length;
   const bad = !third && live + L.length >= 2;
+  const pr = encProf(e), rot0 = e.rot || pr?.rot || '';               // прошлая ротация человека — уже выбрана
+  const ep = { ...e, wk: e.wk || pr?.wk || assignedFor(e)?.a?.wk || '', rot: rot0 };   // смена: прошлая или из закрепления в ADR
   pkShow(`<div class="pkb" style="max-width:620px"><div class="mh"><div><h2>Заселение: ${esc(full(e))}</h2><div class="mu">${e.emp ? 'таб. № ' + esc(e.emp) + ' · ' : ''}комната ${kd(k)}${third ? ' (третьим)' : ''}</div></div>
     <button class="b g ic x" onclick="closePicker()">${ico('x')}</button></div>
     ${uiBookBox(DB, L, bad, bad ? 'Места на эти даты забронированы' : '')}
     ${bad ? '<div class="mu" style="margin:-6px 0 12px">Если заселить, человек займёт забронированное место — предупредите того, кто бронировал.</div>' : ''}
+    ${stayField('ar-st', ep, DB, { id: 'ar-out', from: f })}
+    <div class="grid2" style="margin-top:12px"><label class="fld"><span>Дата выезда${rot0 ? ` <span class="mu">· по ротации ${esc(rot0)}</span>` : ''}</span><input type="date" id="ar-out" value="${e.out || (rot0 ? uiAddDays(f, uiRotDays(rot0)) : '')}"></label></div>
     ${rtField('ar-rt', rtGet(DB, e))}
     <div class="mf"><button class="b" onclick="closePicker()">Отмена</button><button class="b ${bad ? 'd' : 'p'}" onclick="arriveGo(${id},'${k}',${!!third})">${ico('check', 'sm')}${bad ? 'Всё равно заселить' : 'Заселить'}</button></div></div>`);
 }
 function arriveGo(id, k, third) {
-  const v = rtRead('ar-rt');
+  const v = rtRead('ar-rt'), st = stayRead('ar-st'), out = ($('#ar-out') || {}).value || '';
   closePicker();
-  doArriveNow(id, k, third, v);
+  doArriveNow(id, k, third, v, st, out);
 }
-function doArriveNow(id, k, third, v) {
+function doArriveNow(id, k, third, v, st, out) {
   mut(() => {
     const e = DB.enc.find((x) => x.id == id), r = DB.rooms[k];
     if (!r) { e.done = true; return toast('Отмечен (комнаты нет в проживании: ' + (e.block || '—') + ')'); }
     const n = DB.people.filter((p) => p.key === k).length, ar = assignedFor(e);
     if (n >= 2 && !third) return toast('Комната ' + kd(k) + ' занята — выберите другую');
     if (n >= 2 && !(ar && ar.key === k)) return toast('Третьим можно заселять только в закреплённую комнату');
-    const p = { id: newId(), key: k, name: e.name, sur: e.sur, emp: e.emp, comp: e.comp, dept: r.dept || '', shift: ar ? ar.shift : '', in: e.date, out: e.out || '', third: n >= 2 };
+    const p = { id: newId(), key: k, name: e.name, sur: e.sur, emp: e.emp, comp: e.comp, dept: r.dept || '', shift: ar ? ar.shift : '', in: e.date, out: out || e.out || '', third: n >= 2 };
+    staySet(DB, p, st);
+    if (out) e.out = out;
     DB.people.push(p); e.pid = p.id; e.block = r.b; e.room = String(r.n); e.done = true;
     if (ar && e.emp && !ar.a.emp) ar.a.emp = e.emp;                         // запоминаем табельный № в закреплении
     DB.book = DB.book.filter((b) => !(b.key === k && same(b, e)));
     if (rtSet(DB, p, v)) log('Рейтинг', `${full(p)}: ${v.s}/5 (при заселении)`);
-    log('Заселение (Enclosement)', `${full(e)} → ${k}${p.third ? ' (третьим)' : ''}`);
+    log('Заселение (Enclosement)', `${full(e)} → ${k}${p.third ? ' (третьим)' : ''}${p.rot ? ', ротация ' + p.rot : ''}`);
     toast('Заселён в ' + kd(k) + (p.third ? ' третьим' : ''));
   });
 }
