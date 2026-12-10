@@ -454,3 +454,16 @@ table.enc td:first-child, table.enc td:nth-child(2) { overflow-wrap: normal; whi
 .hist-f .fld.sm { flex: 0 0 160px }
 td.nw { white-space: nowrap }
 td.hist-d { white-space: normal; overflow-wrap: anywhere; min-width: 260px; color: var(--tx2) }
+/* подсказка «?» */
+.tip { position: relative; display: inline-flex; align-items: center; gap: 6px; cursor: help; vertical-align: middle; outline: none; font-weight: 400 }
+.tip-i { width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--bd2, #cfd6df); color: var(--mu); font-size: 11px; font-weight: 600; display: inline-grid; place-items: center; background: var(--sf, #fff); flex-shrink: 0; line-height: 1 }
+.tip:hover .tip-i, .tip:focus .tip-i { color: var(--ac); border-color: var(--ac) }
+.tip-l { color: var(--mu); font-size: 12px; text-transform: none; letter-spacing: 0 }
+.tip-b { display: none; position: absolute; z-index: 80; left: 0; top: calc(100% + 6px); width: max-content; max-width: min(320px, 82vw); background: #1f2937; color: #fff; font-size: 12.5px; line-height: 1.45; font-weight: 400; padding: 9px 12px; border-radius: 8px; box-shadow: 0 6px 20px rgba(0, 0, 0, .18); white-space: normal; text-transform: none; letter-spacing: 0; text-align: left }
+.tip.l .tip-b { left: auto; right: 0 }
+.tip:hover .tip-b, .tip:focus .tip-b, .tip:focus-within .tip-b { display: block }
+.hint-q { margin: -6px 0 14px }
+/* «Данные»: вкладки */
+.dt-bar { margin-bottom: 18px }
+.dt-bar .pill .n { margin-left: 4px; background: var(--ac); color: #fff; border-radius: 999px; padding: 0 6px; font-size: 11px }
+.card > h4 .tip { margin-left: 2px }

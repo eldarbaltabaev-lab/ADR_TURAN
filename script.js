@@ -1131,7 +1131,7 @@ function namePick(f, i) {
 }
 function roomTabIn(r, key, res) {
   if (res.length >= 2) return '<div class="empty" style="padding:30px">Мест нет — сначала выселите жильца.</div>';
-  return `${bookWarn(key)}<div class="hint" style="margin:0 0 14px">Введите табельный номер и нажмите Enter — данные подставятся автоматически. Нет таб. № (подрядчик) — найдите по ФИО.</div>
+  return `${bookWarn(key)}<div class="hint-q" style="margin:0 0 12px">${uiTip('Введите табельный номер и нажмите Enter — данные подставятся автоматически. Нет таб. № (подрядчик) — найдите по ФИО.', 'Как заселить')}</div>
   ${nameFinder('in')}
   <div class="grid3">
     ${fld('Табельный номер', `<input id="fe" placeholder="Например, 12345" onkeydown="lookupEmp(event)">`)}
@@ -1753,7 +1753,7 @@ function pRating() {
     <select onchange="S.rt.who=this.value;listRating()">${[['all', 'Проживающие и выехавшие'], ['in', 'Только проживающие'], ['gone', 'Только выехавшие']].map(([v, t]) => `<option value="${v}" ${S.rt.who == v ? 'selected' : ''}>${t}</option>`).join('')}</select>
     <select onchange="S.rt.sort=this.value;listRating()">${[['desc', 'Сначала лучшие'], ['asc', 'Сначала худшие'], ['name', 'По фамилии'], ['upd', 'Недавно оценённые']].map(([v, t]) => `<option value="${v}" ${S.rt.sort == v ? 'selected' : ''}>${t}</option>`).join('')}</select>
   </div>
-  <div class="hint">Нажмите на звёзды, чтобы поставить оценку. Комментарий — кнопкой справа. Оценка привязана к табельному номеру и сохраняется после выезда: при новом заселении низкий рейтинг будет виден.</div>
+  <div class="hint-q">${uiTip('Нажмите на звёзды, чтобы поставить оценку. Комментарий — кнопкой справа. Оценка привязана к табельному номеру и сохраняется после выезда: при новом заселении низкий рейтинг будет виден.', 'Как работает рейтинг')}</div>
   <div id="res"></div>`;
   listRating();
 }
@@ -1952,7 +1952,7 @@ function checkInBookGo(id) {
 function pBook() {
   const L = [...bk()].sort((a, b) => a.from.localeCompare(b.from));
   $('#main').innerHTML =
-    `<div class="hint" style="margin-top:0">Новую бронь можно создать в карточке комнаты (вкладка «Брони»).</div>` +
+    `<div class="hint-q" style="margin-top:0">${uiTip('Новую бронь можно создать в карточке комнаты (вкладка «Брони»).', 'Как создать бронь')}</div>` +
     tw(['ФИО', 'Таб. №', 'Комната', 'Вахта', 'Период', 'Заезд', ''],
       L.map((b) => `<tr class="k" onclick="openRoom('${b.key}','book')"><td><b>${esc(nm(b))}</b><div class="sub">${esc(b.comp || '')}</div></td><td>${esc(b.emp) || '<span class="mu">—</span>'}</td>
         <td>${kd(b.key)}</td><td>${shB(b.shift)}</td><td>${fd(b.from)} → ${fd(b.to)}</td><td>${fromChip(b)}</td>
@@ -2070,31 +2070,44 @@ function pOut() {
 }
 
 // ───────── ДАННЫЕ ─────────
+// ───────── ДАННЫЕ ─────────
+// вкладки: импорт файлов · отчёт и копии (с дублями) · пользователи · история
+const DT = [['files', 'Импорт файлов'], ['out', 'Отчёт и копии'], ['users', 'Пользователи'], ['hist', 'История']];
 function pData() {
-  $('#main').innerHTML = `<div class="cards2">
-  ${usersCard()}
-  <div class="card edit"><h4>${ico('file', 'sm')}Импорт из Excel (ADR)</h4>
-    <div class="mu">Читает листы A1…C4: комнаты, проживающих, «Вахта А / Вахта В», департаменты. Перед заменой скачивается резервная копия.</div>
+  const ed = canEdit(), tabs = DT.filter(([k]) => ed || (k !== 'files' && k !== 'users'));
+  if (!tabs.some(([k]) => k === S.dt)) S.dt = ed ? 'files' : 'hist';
+  const dup = dupFind();
+  const bar = `<div class="bar dt-bar">${tabs.map(([k, t]) => `<button class="pill ${S.dt === k ? 'on' : ''}" onclick="S.dt='${k}';pData()">${t}${k === 'out' && dup.total ? `<span class="n">${dup.total}</span>` : ''}</button>`).join('')}</div>`;
+  const P = DB.people || [], R = Object.keys(DB.rooms || {}).length;
+  const body = {
+    files: `<div class="cards2">
+  <div class="card edit"><h4>${ico('file', 'sm')}Импорт из Excel (ADR) ${uiTip('Читает листы блоков (A1…C4): комнаты, проживающих, «Вахта А / Вахта В», департаменты. Заменяет данные проживания — перед заменой покажет, сколько сейчас и сколько в файле, и скачает резервную копию.')}</h4>
+    <div class="mu">${R ? `Сейчас: <b>${R}</b> комнат, <b>${P.length}</b> проживающих.` : 'Данных пока нет.'}</div>
     ${fileBtn('Выбрать файл .xlsx', '.xlsx', 'importXlsx(this.files[0])', true)}</div>
-  <div class="card edit"><h4>${ico('users', 'sm')}Справочник сотрудников («Закрепления»)</h4>
-    <div class="mu">Все закреплённые сотрудники с таб. № и компанией (лист = компания). ${(DB.staff || []).length ? `Сейчас: <b>${DB.staff.length}</b>.` : 'Не загружен.'} Нужен для страницы «Сотрудники» и подстановки по таб. №.</div>
+  <div class="card edit"><h4>${ico('users', 'sm')}Справочник сотрудников ${uiTip('Файл «Закрепления»: все закреплённые сотрудники с таб. № и компанией (лист = компания). Нужен для страницы «Сотрудники» и подстановки данных по таб. № при заселении.')}</h4>
+    <div class="mu">${(DB.staff || []).length ? `Сейчас: <b>${DB.staff.length}</b> сотрудников.` : 'Не загружен.'}</div>
     ${fileBtn('Выбрать файл .xlsx', '.xlsx', 'importStaff(this.files[0])', true)}</div>
-  <div class="card edit"><h4>${ico('file', 'sm')}Импорт JSON (WFM)</h4>
-    <div class="mu">Ставит даты выезда всем найденным проживающим (по таб. № и ФИО). Подходит и общий файл на все 3 городка — берутся строки этого городка. JSON берётся из DevTools: Network → Copy response.</div>
+  <div class="card edit"><h4>${ico('file', 'sm')}Даты выезда из WFM ${uiTip('Ставит даты выезда всем найденным проживающим (по таб. № и ФИО). Подходит и общий файл на все 3 городка — берутся строки этого городка. JSON берётся из DevTools: Network → Copy response.')}</h4>
+    <div class="mu">Файл JSON из WFM.</div>
     ${fileBtn('Выбрать файл .json', '.json', 'importWfmJson(this.files[0])')}</div>
-  <div class="card"><h4>${ico('down', 'sm')}Отчёт в Excel (формат ADR)</h4>
-    <div class="mu">Весь лагерь. Чтобы выгрузить один департамент — выберите его на дашборде.</div>
+  </div>`,
+    out: `<div class="cards2">
+  <div class="card"><h4>${ico('down', 'sm')}Отчёт в Excel (формат ADR) ${uiTip('Весь лагерь в формате ADR. Чтобы выгрузить один департамент или компанию — выберите их на дашборде.')}</h4>
+    <div class="mu">Весь лагерь.</div>
     <button class="b p ro-ok" onclick="report()">${ico('down', 'sm')}Скачать отчёт</button></div>
-  ${(() => { const d = dupFind(); return `<div class="card edit${d.total ? ' acc' : ''}"><h4>${ico('users', 'sm')}Дубли</h4>
-    <div class="mu">${d.total ? `Найдено повторов: <b>${d.total}</b> — проживающие ${d.people.length}, закрепления ${d.assign.length}, брони ${d.book.length}, Enclosement ${d.enc.length}. Из каждой группы остаётся одна запись, пустые поля дополняются из удаляемых.` : 'Повторов не найдено.'}</div>
-    ${d.total ? `<button class="b p" onclick="dupClean()">Убрать дубли</button>` : ''}</div>`; })()}
-  <div class="card"><h4>${ico('db', 'sm')}Резервная копия</h4>
-    <div class="mu">Полная копия базы в JSON. Восстановление заменит текущие данные.</div>
+  <div class="card"><h4>${ico('db', 'sm')}Резервная копия ${uiTip('Полная копия базы в файле JSON. Восстановление из файла заменит текущие данные; история изменений при этом сохраняется.')}</h4>
+    <div class="mu">Копия всей базы в JSON.</div>
     <div class="row" style="margin-bottom:0"><button class="b ro-ok" onclick="backup()">${ico('down', 'sm')}Скачать копию</button>
     ${fileBtn('Восстановить из файла', '.json', 'restore(this.files[0])')}</div></div>
-  </div>
-  ${histCard()}`;
-  histDraw();
+  <div class="card edit${dup.total ? ' acc' : ''}"><h4>${ico('users', 'sm')}Дубли ${uiTip('Одинаковые записи: проживающий — та же комната и ФИО; закрепление — комната, ФИО и вахта; бронь — комната, ФИО и даты; Enclosement — день, направление и таб. №. Из каждой группы остаётся одна запись, пустые поля дополняются из удаляемых.')}</h4>
+    <div class="mu">${dup.total ? `Найдено повторов: <b>${dup.total}</b> — проживающие ${dup.people.length}, закрепления ${dup.assign.length}, брони ${dup.book.length}, Enclosement ${dup.enc.length}.` : 'Повторов не найдено.'}</div>
+    ${dup.total ? `<button class="b p" onclick="dupClean()">Убрать дубли</button>` : ''}</div>
+  </div>`,
+    users: `<div class="cards2">${usersCard()}</div>`,
+    hist: histCard(),
+  }[S.dt];
+  $('#main').innerHTML = bar + body;
+  if (S.dt === 'hist') histDraw();
 }
 // ───────── ИСТОРИЯ ИЗМЕНЕНИЙ ─────────
 // Всё, что меняется на сайте: кто (имя из «Пользователи и доступ»), когда, что. Записи с этого компьютера и
@@ -2114,14 +2127,13 @@ function histList() {
 }
 function histCard() {
   const U = [...new Set([...Object.keys(DB.roles || {}), ...histAll().map((h) => h.u || '')])].sort((a, b) => userName(a).localeCompare(userName(b)));
-  return `<h3>История изменений</h3>
-  <div class="hint">Всё, что меняется на сайте: заселение, выселение, переселение, брони, закрепления, Enclosement, импорт файлов, справочники, доступ, комментарии. «Кто» — имя аккаунта из списка «Пользователи и доступ».</div>
+  return `<h3>История изменений ${uiTip(`Всё, что меняется на сайте: заселение, выселение, переселение, брони, закрепления, Enclosement, импорт файлов, справочники, доступ, комментарии. «Кто» — имя аккаунта из списка «Пользователи и доступ». На ${HIST_LIM} событиях сайт предложит скачать архив в Excel и начать историю заново.`)}</h3>
   <div class="row hist-f">${fld('Поиск', `<input id="h-q" placeholder="ФИО, комната, действие…" value="${esc(HS.q)}" oninput="HS.q=this.value;HS.n=100;histDraw()">`)}
     ${fld('Кто', `<select onchange="HS.u=this.value;HS.n=100;histDraw()"><option value="">Все</option>${U.map((e) => `<option value="${esc(e)}" ${HS.u === e ? 'selected' : ''}>${esc(e ? userName(e) : 'Без автора (раньше)')}</option>`).join('')}</select>`)}
     ${fld('С', `<input type="date" value="${HS.from}" onchange="HS.from=this.value;HS.n=100;histDraw()">`, 'sm')}
     ${fld('По', `<input type="date" value="${HS.to}" onchange="HS.to=this.value;HS.n=100;histDraw()">`, 'sm')}
     <button class="b" style="align-self:flex-end" onclick="histXlsx()">${ico('down', 'sm')}Скачать в Excel</button></div>
-  ${(() => { const n = uiHistNow(DB).length, c = DB.histCut; return `<div class="mu" style="margin:-4px 0 10px">Событий сейчас: <b>${n}</b> из ${HIST_LIM} — на ${HIST_LIM} сайт предложит скачать архив в Excel и начать историю заново.${c && c.at ? ` Прошлый архив: ${histT(c.when || c.at)}${c.by ? ', ' + esc(userName(c.by)) : ''} (${c.n} событий).` : ''}${n && canEdit() ? ` <a href="#" onclick="uiHistArchive();return false">Скачать архив и начать заново сейчас</a>` : ''}</div>`; })()}
+  ${(() => { const n = uiHistNow(DB).length, c = DB.histCut; return `<div class="mu" style="margin:-4px 0 10px">Событий: <b>${n}</b> из ${HIST_LIM}.${c && c.at ? ` Прошлый архив: ${histT(c.when || c.at)}${c.by ? ', ' + esc(userName(c.by)) : ''} (${c.n} событий).` : ''}${n && canEdit() ? ` <a href="#" onclick="uiHistArchive();return false">Скачать архив и начать заново</a>` : ''}</div>`; })()}
   <div id="hist-l"></div>`;
 }
 function histWho(u) {
@@ -2232,7 +2244,7 @@ function pSearch() {
     ${fld('Блок', `<select id="sb" onchange="runSearch()">${opts(BL(), '', 'Все блоки')}</select>`, 'sm')}
     <label class="mu" style="display:inline-flex;gap:8px;align-items:center;align-self:flex-end;height:38px;cursor:pointer"><input type="checkbox" id="sw" onchange="runSearch()"> Только пустые комнаты</label>
   </div>
-  <div class="hint">Комнаты, где к выбранной дате есть свободное место. Комнаты выбранного департамента — первыми.</div><div id="res"></div>`;
+  <div class="hint-q">${uiTip('Комнаты, где к выбранной дате есть свободное место. Комнаты выбранного департамента — первыми.', 'Что показано')}</div><div id="res"></div>`;
   runSearch();
 }
 
@@ -2539,7 +2551,7 @@ function pComments() {
   S.cmf = S.cmf || 'open';
   const L = cms().filter((c) => S.cmf === 'all' || (S.cmf === 'open') === !c.done).sort((a, b) => b.at.localeCompare(a.at));
   $('#main').innerHTML = `<div class="bar">${[['open', 'Открытые'], ['done', 'Решённые'], ['all', 'Все']].map(([v, t]) => `<button class="pill ${S.cmf === v ? 'on' : ''}" onclick="S.cmf='${v}';pComments()">${t} <span class="mu">${v === 'all' ? cms().length : cms().filter((c) => (v === 'open') === !c.done).length}</span></button>`).join('')}</div>
-    <div class="hint">Комментарий к комнате можно оставить в её карточке — вкладка «Комментарии». На карточке комнаты появится значок с числом открытых.</div>
+    <div class="hint-q">${uiTip('Комментарий к комнате можно оставить в её карточке — вкладка «Комментарии». На карточке комнаты появится значок с числом открытых.', 'Как добавить')}</div>
     ${L.length ? `<div class="lst" style="background:var(--sf)">${L.map((c) => cmItem(c, true)).join('')}</div>` : '<div class="card empty">Комментариев нет</div>'}`;
 }
 
@@ -2611,9 +2623,8 @@ function sendMsg() {
 const ROLE_T = { editor: 'Полный доступ', viewer: 'Только просмотр' };
 function usersCard() {
   const R = DB.roles || {}, L = Object.entries(R).sort((a, b) => a[0].localeCompare(b[0]));
-  return `<div class="card edit"><h4>${ico('shield', 'sm')}Пользователи и доступ</h4>
-    <div class="mu">Вы вошли как <b>${esc(me())}</b>. Пока список пуст — у всех полный доступ. Когда он заполнен, аккаунты, которых в нём нет, могут только смотреть.
-    «Только просмотр» — видит всё, оставляет комментарии к комнатам и пишет сообщения, но ничего не меняет.</div>
+  return `<div class="card edit"><h4>${ico('shield', 'sm')}Пользователи и доступ ${uiTip('Пока список пуст — у всех полный доступ. Когда он заполнен, аккаунты, которых в нём нет, могут только смотреть. «Только просмотр» — видит всё, оставляет комментарии к комнатам и пишет сообщения, но ничего не меняет. Имя из списка показывается в истории изменений («Кто»).')}</h4>
+    <div class="mu">Вы вошли как <b>${esc(me())}</b>.</div>
     ${L.length ? `<div class="lst" style="margin-top:12px">${L.map(([e, u]) => `<div class="it"><div style="flex:1;min-width:180px"><b>${esc(u.name || e)}</b><div class="mu">${esc(e)}${e === me() ? ' · это вы' : ''}</div></div>
       <select onchange="usrSet(decodeURIComponent('${qa(e)}'),this.value)" style="width:180px">${Object.entries(ROLE_T).map(([v, t]) => `<option value="${v}" ${u.role === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
       <button class="b s d ic" title="Убрать" onclick="usrDel(decodeURIComponent('${qa(e)}'))">${ico('x', 'sm')}</button></div>`).join('')}</div>` : ''}

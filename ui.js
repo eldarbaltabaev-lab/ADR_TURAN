@@ -641,3 +641,12 @@ async function uiHistArchive() {
   if (typeof go === 'function' && typeof S !== 'undefined') go(S.page); else if (typeof render === 'function') render();
   toast('Архив скачан, история начата заново');
 }
+
+// ───────── Подсказка «?» ─────────
+// Длинные пояснения не занимают место: значок «?», текст — при наведении мыши или нажатии (на телефоне)
+function uiTip(text, label) {
+  return `<span class="tip" tabindex="0" onclick="event.stopPropagation();event.preventDefault()"><span class="tip-i">?</span>${label ? `<span class="tip-l">${label}</span>` : ''}<span class="tip-b" role="tooltip">${text}</span></span>`;
+}
+// подсказка не должна уходить за край экрана: открываем влево, если справа мало места
+document.addEventListener('mouseover', (e) => { const t = e.target.closest && e.target.closest('.tip'); if (t) t.classList.toggle('l', t.getBoundingClientRect().left > window.innerWidth - 340); });
+document.addEventListener('focusin', (e) => { const t = e.target.closest && e.target.closest('.tip'); if (t) t.classList.toggle('l', t.getBoundingClientRect().left > window.innerWidth - 340); });

@@ -129,7 +129,7 @@ function openTravel() {
   S.tf = S.tt = S.date;                              // по умолчанию — всё на открытый день
   pkShow(`<div class="pkb" style="max-width:520px"><div class="mh"><div><h2>Travel-календарь</h2><div class="mu">Записи ложатся на даты, указанные здесь, а не в файле</div></div>
     <button class="b g ic x" onclick="closePicker()">${ico('x')}</button></div>
-    <div class="hint" style="margin:0 0 12px">Укажите один день (с 09.12 по 09.12) — все прибытия и отправления из файла (например, за 9-е и 10-е) загрузятся на этот день. Даты файла за пределами периода переносятся на ближайший его край.</div>
+    <div class="hint-q" style="margin:0 0 12px">${uiTip(`Укажите один день (с 09.12 по 09.12) — все прибытия и отправления из файла (например, за 9-е и 10-е) загрузятся на этот день. Даты файла за пределами периода переносятся на ближайший его край.`, 'Как выбрать даты')}</div>
     <div class="grid2"><label class="fld"><span>С</span><input type="date" value="${S.tf}" onchange="S.tf=this.value"></label><label class="fld"><span>По</span><input type="date" value="${S.tt}" onchange="S.tt=this.value"></label></div>
     <div class="mf"><button class="b" onclick="closePicker()">Отмена</button>
       <label class="b p">${ico('up', 'sm')}Выбрать файл .xlsx<input type="file" class="hid" accept=".xlsx" onchange="closePicker();importTravel(this.files[0]);this.value=''"></label></div></div>`);
