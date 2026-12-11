@@ -81,8 +81,11 @@ svg.i.sm { width: 15px; height: 15px }
 .ttl h1 { font-size: 20px; font-weight: 500; line-height: 1.25; white-space: nowrap }
 .ttl p { color: var(--mu); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .srch { position: relative; margin-left: auto; flex: 0 1 340px }
-.srch svg { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--mu); pointer-events: none }
-.srch input { width: 100%; padding-left: 36px }
+.srch > svg { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--mu); pointer-events: none }
+.srch input { width: 100%; padding-left: 36px; padding-right: 34px }
+.srch .q-x { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); display: none; border: 0; background: none; padding: 6px; color: var(--mu); cursor: pointer; border-radius: var(--r) }
+.srch .q-x:hover { color: var(--tx); background: var(--bg) }
+.srch input:not(:placeholder-shown) + .q-x { display: inline-flex }
 #stats { display: flex; gap: 8px; flex-shrink: 0 }
 .kp { background: var(--sf); border: 1px solid var(--bd); border-radius: var(--r); padding: 5px 12px; font-size: 12px; color: var(--mu); white-space: nowrap; line-height: 1.35 }
 .kp b { display: block; color: var(--tx); font-size: 15px; font-weight: 500 }

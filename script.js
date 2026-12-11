@@ -1238,7 +1238,7 @@ function board() {
     const O = nameSearch(q).filter((x) => x.src !== 'live').slice(0, 60);
     // жильцы других городков (из облака, кэш 2 минуты)
     const xs = XC.L && Date.now() - XC.at < 120000;
-    if (!xs && window.sbCamp && sbCamp.ok() && !XC.busy) uiXPeople().then(() => { if (S.page === 'board' && S.q.trim().toLowerCase() === q) board(); });
+    if (!xs && window.sbCamp && sbCamp.ok() && !XC.busy) uiXPeople().then(() => { if (S.page === 'board' && S.q.trim()) board(); });
     const X = (XC.L || []).map((p) => [p, uiFind(q, nm(p) + ' ' + (p.emp || '') + ' ' + uiXRoom(p.key) + ' ' + (p.dept || '') + ' ' + (p.comp || ''))])
       .filter((x) => x[1]).sort((a, b) => b[1] - a[1]).map((x) => x[0]).slice(0, 60);
     const xh = X.length ? `<h3 style="margin-top:22px">В других городках <span class="cnt">${X.length}</span></h3>` + tw(['ФИО', 'Таб. №', 'Компания', 'Городок', 'Комната'],
@@ -1332,12 +1332,17 @@ function roomTabRes(r, key, res) {
 // ───────── ПОИСК ПО ФИО (подрядчики без табельного №) ─────────
 // Все, кого система знает: проживающие, недавно выехавшие (архив 10 дней), справочник, брони, рейтинг.
 function nameSources() {
-  const out = [], seen = new Set();
+  const out = [], seen = new Set(), live = new Set();
+  const nk = (x) => 'n' + nm(x).split(/\s+/).filter(Boolean).map(uiNrm).sort().join(' ');
   const add = (src, x, more) => {
     if (!x || !(x.name || x.sur)) return;
-    const id = (normEmp(x.emp) ? 'e' + normEmp(x.emp) : 'n' + nm(x).split(/\s+/).map(uiNrm).sort().join(' ')) + '|' + (src === 'live' ? x.id : '');
+    const e = normEmp(x.emp), n = nk(x);
+    // кто сейчас живёт — не показываем ещё раз как «выехал», «рейтинг», «справочник» или «бронь»
+    if (src !== 'live' && ((e && live.has('e' + e)) || live.has(n))) return;
+    const id = (e ? 'e' + e : n) + '|' + (src === 'live' ? x.id : '');
     if (seen.has(id)) return;
     seen.add(id);
+    if (src === 'live') { if (e) live.add('e' + e); live.add(n); }
     out.push({ src, name: x.name || '', sur: x.sur || '', emp: x.emp || '', comp: x.comp || '', dept: x.dept || '', shift: x.shift || '', rot: x.rot, wk: x.wk, ...more });
   };
   DB.people.forEach((p) => add('live', p, { p, key: p.key }));

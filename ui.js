@@ -73,6 +73,11 @@ function uiNav(p) {
     if (w) w.focus(); else location.href = 'index.html#' + p;
     return;
   }
+  // нажатие на пункт меню сбрасывает поиск в шапке, а «Блоки» — ещё и фильтры (департамент, «только свободные»)
+  if (typeof S !== 'undefined' && typeof go === 'function') {
+    S.q = ''; const q = document.getElementById('q'); if (q) q.value = '';
+    if (p === 'board') { S.dept = ''; S.free = false; }
+  }
   go(p);
 }
 // вкладка «Проживания» этого городка, из которой открыт Enclosement (если она ещё открыта)
@@ -770,7 +775,6 @@ async function uiUndo(id) {
 // ── жильцы других городков: поиск и сообщение о переселении ──
 // Данные других городков читаются из облака (только чтение) и кэшируются на 2 минуты.
 const XC = { at: 0, L: null, busy: null };
-const uiXNrm = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
 const uiXEmp = (e) => String(e ?? '').trim().replace(/\s+/g, '').replace(/^0+(?=\d)/, '').toLowerCase();
 async function uiXPeople(force) {
   if (!window.sbCamp || !sbCamp.ok()) return null;
@@ -782,7 +786,7 @@ async function uiXPeople(force) {
       try {
         const rows = await sbCamp.fetch(c.prefix, 'people');
         rows.forEach((r) => { const p = r && r.data; if (p && p.key && (p.name || p.sur)) out.push({ ...p, xc: c.id, xt: c.title }); });
-      } catch (e) { /* таблицы городка нет или нет связи — пропускаем */ }
+      } catch (e) { console.warn('Жильцы ' + c.title + ' не загружены:', (e && e.message) || e); }
     }
     XC.L = out; XC.at = Date.now();
     return out;
@@ -793,7 +797,10 @@ async function uiXPeople(force) {
 function uiXSame(a, b) {
   const ea = uiXEmp(a.emp), eb = uiXEmp(b.emp);
   if (ea && eb) return ea === eb;
-  return !!(a.name && a.sur && b.name && b.sur) && uiXNrm(a.name + ' ' + a.sur) === uiXNrm(b.name + ' ' + b.sur);
+  if (!(a.name && a.sur && b.name && b.sur)) return false;
+  // кириллица = латиница (Дильназ = Dilnaz), порядок слов не важен
+  const k = (x) => (x.name + ' ' + x.sur).split(/\s+/).filter(Boolean).map(uiNrm).sort().join(' ');
+  return k(a) === k(b);
 }
 const uiXRoom = (k) => String(k || '').replace('|', '-');
 // после заселения: человек ещё числится в другом городке — сообщаем ресепшену того городка
