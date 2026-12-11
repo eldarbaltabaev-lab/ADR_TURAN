@@ -539,3 +539,9 @@ body:not(.adm) #side nav button[data-p="admin"] { display: none }
   #sb-login .lg-wrap { width: auto; background: none }
   #sb-login .lg-ft { position: static; margin-top: 20px }
 }
+
+/* Enclosement: кнопка копирования имени («Имя, Фамилия») */
+button.cp { border: 0; background: none; padding: 2px 3px; margin-left: 4px; color: var(--mu); cursor: pointer; border-radius: 4px; vertical-align: -2px; line-height: 0 }
+button.cp:hover { color: var(--ac); background: var(--ac-s) }
+button.cp .i { width: 13px; height: 13px }
+@media print { button.cp { display: none } }

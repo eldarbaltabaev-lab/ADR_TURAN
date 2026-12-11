@@ -54,16 +54,29 @@ function row(e) {
   const bt = !isIn && e.bus && e.bus[CAMP.id];
   const fio = [e.sur, e.name, e.mid].filter(Boolean).join(' ');
   return `<tr class="${e.done ? 'dn' : ''}"><td class="mu">${e.n}</td><td style="white-space:nowrap">${bt ? `<b>${esc(bt)}</b><div class="sub">поезд ${esc(e.time) || '—'}</div>` : esc(e.time) || '—'}</td>
-  <td><b>${esc(e.mid ? fio : full(e))}</b>${e.fd ? ` <span class="c" title="Дата в Travel-календаре — загружено на ${fmtD(e.date)}">в файле ${fmtD(e.fd).slice(0, 5)}</span>` : ''}${e.from && e.from !== CAMP.id ? ` <span class="c" title="Пришла из другого ВГ">из ${esc((CAMP_LIST.find((c) => c.id === e.from) || {}).title || e.from)}</span>` : ''}<div class="sub">${[esc(e.emp), esc(e.comp), e.out ? 'выезд ' + e.out.split('-').reverse().slice(0, 2).join('.') : ''].filter(Boolean).join(' · ')}</div></td>
+  <td><b>${esc(e.mid ? fio : full(e))}</b>${cpBtn(e)}${e.fd ? ` <span class="c" title="Дата в Travel-календаре — загружено на ${fmtD(e.date)}">в файле ${fmtD(e.fd).slice(0, 5)}</span>` : ''}${e.from && e.from !== CAMP.id ? ` <span class="c" title="Пришла из другого ВГ">из ${esc((CAMP_LIST.find((c) => c.id === e.from) || {}).title || e.from)}</span>` : ''}<div class="sub">${[esc(e.emp), esc(e.comp), e.out ? 'выезд ' + e.out.split('-').reverse().slice(0, 2).join('.') : ''].filter(Boolean).join(' · ')}</div></td>
   <td>${roomCell(e)}${st ? `<div style="margin-top:4px">${st}</div>` : ''}</td>
   <td class="act"><div class="ea">${e.done ? `<button class="b s ic" title="Отменить отметку" onclick="undo(${e.id})">${ico('undo', 'sm')}</button>` : `<button class="b s p ea-m" onclick="${isIn ? 'arrive' : 'depart'}(${e.id})">${isIn ? 'Приехал' : 'Уехал'}</button>`}
   ${e.done ? '' : `<button class="b s g ic" title="Перевести в другой ВГ" onclick="moveCamp(${e.id})">${ico('extlink', 'sm')}</button>`}<button class="b s g ic" title="Редактировать" onclick="editEnc(${e.id})">${ico('edit', 'sm')}</button><button class="b s g ic" title="Удалить" onclick="del(${e.id})">${ico('x', 'sm')}</button></div></td></tr>`;
+}
+// копирование имени в буфер в виде «Имя, Фамилия» (маленькая иконка рядом с именем)
+const cpTxt = (e) => [e.name, e.sur].map((x) => String(x || '').trim()).filter(Boolean).join(', ');
+const cpBtn = (e) => cpTxt(e) ? `<button class="cp" type="button" title="Копировать: ${esc(cpTxt(e))}" onclick="event.stopPropagation();encCopy(${e.id})">${ico('copy', 'sm')}</button>` : '';
+async function encCopy(id) {
+  const e = DB.enc.find((x) => x.id == id), t = e && cpTxt(e);
+  if (!t) return;
+  let ok = false;
+  try { await navigator.clipboard.writeText(t); ok = true; } catch (_) {
+    const a = document.createElement('textarea'); a.value = t; a.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(a); a.select();
+    try { ok = document.execCommand('copy'); } catch (_) {} a.remove();
+  }
+  toast(ok ? 'Скопировано: ' + t : 'Не удалось скопировать');
 }
 // запись, ушедшая в другой ВГ: видна для сведения, отмечать «приехал/уехал» будут там
 function rowVg(e) {
   const fio = [e.sur, e.name, e.mid].filter(Boolean).join(' ');
   return `<tr class="vgr"><td class="mu">${e.n}</td><td style="white-space:nowrap">${esc(e.time) || '—'}</td>
-  <td><b>${esc(e.mid ? fio : full(e))}</b><div class="sub">${[esc(e.emp), esc(e.comp)].filter(Boolean).join(' · ')}</div></td>
+  <td><b>${esc(e.mid ? fio : full(e))}</b>${cpBtn(e)}<div class="sub">${[esc(e.emp), esc(e.comp)].filter(Boolean).join(' · ')}</div></td>
   <td><span class="c a">${ico('extlink', 'sm')}${esc(vgT(e.vg))}</span>${e.vgRoom ? `<div class="sub">${esc(e.vgRoom)}</div>` : ''}</td>
   <td class="act"><div class="ea"><button class="b s g ic" title="Вернуть в ${esc(CAMP.title)}" onclick="vgBack(${e.id})">${ico('undo', 'sm')}</button><button class="b s g ic" title="Удалить" onclick="del(${e.id})">${ico('x', 'sm')}</button></div></td></tr>`;
 }
