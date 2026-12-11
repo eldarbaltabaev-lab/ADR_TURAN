@@ -585,9 +585,13 @@ function uiHistHidden(h) {
   return uiHistCutS.has(h.id) || (h.at || '') <= (c.old || '');
 }
 const uiHistNow = (D) => uiHistFix(D).filter((h) => !uiHistHidden(h));
+// администратор назначен (таблица admins), а вошедший — не он: импорт файлов, выгрузка и архив истории недоступны.
+// Администратора нет — всё как раньше (у всех с полным доступом)
+const uiAdmOnly = () => !window.sbIsAdmin && Object.keys((window.sbAdmins && window.sbAdmins()) || {}).length > 0;
+const UI_ADM_MSG = 'Только администратор';
 let uiHistAsked = 0;
 function uiHistCheck() {
-  if (window.sbRole === 'viewer' || typeof DB === 'undefined' || !DB) return;
+  if (window.sbRole === 'viewer' || uiAdmOnly() || typeof DB === 'undefined' || !DB) return;
   const n = uiHistNow(DB).length;
   if (n < HIST_LIM || Date.now() - uiHistAsked < 30 * 60e3) return;
   const d = document.getElementById('uidlg');
@@ -601,6 +605,7 @@ function uiHistCheck() {
 }
 // красиво оформленная история: лист «История» и лист «Итоги» (кто сколько, какие действия)
 async function uiHistXlsx(L, title, fname) {
+  if (uiAdmOnly()) { if (typeof toast === 'function') toast('Скачать историю может только администратор'); return false; }
   try { await uiNeedExcelJS(); } catch (e) { alert('История: ' + e.message); return false; }
   const nm = (u) => (u ? (DB.roles || {})[u]?.name || u : '—');
   const wb = new ExcelJS.Workbook(), F = 'Arial', NAVY = 'FF1F3A5F';
@@ -633,6 +638,7 @@ async function uiHistXlsx(L, title, fname) {
   return true;
 }
 async function uiHistArchive() {
+  if (uiAdmOnly()) return typeof toast === 'function' && toast('Скачать архив и очистить историю может только администратор');
   const L = uiHistNow(DB);
   if (!L.length) return;
   const day = (s) => (s || '').slice(0, 10), from = day(L[L.length - 1].at), to = day(L[0].at);

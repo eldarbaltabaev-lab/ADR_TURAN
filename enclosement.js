@@ -90,6 +90,7 @@ function render() {
     ${isToday ? '' : `<button class="b g ro-ok" onclick="S.date=today();render()">Сегодня</button>`}
     <span class="sp"></span>
     <label class="b p">${ico('up', 'sm')}Импорт файла за день<input type="file" class="hid" accept=".xlsx" onchange="importXlsx(this.files[0]);this.value=''"></label>
+    ${all.length ? `<button class="b ro-ok" onclick="openPrint()">${ico('file', 'sm')}Печать</button>` : ''}
     <button class="b" onclick="openTravel()">${ico('cal', 'sm')}Travel-календарь</button>
     <button class="b" onclick="openAdd()">${ico('plus', 'sm')}Добавить вручную</button>
     ${all.length ? `<button class="b d" onclick="clearDay()">${ico('x', 'sm')}Очистить день</button>` : ''}
@@ -418,6 +419,103 @@ async function clearDay() {
   toast('Очищено');
 }
 function report() { return uiEncReport(DB, S.date); }
+
+// ───────── ПЕЧАТЬ: листы для подписи — точь-в-точь по шаблонам ресепшена ─────────
+// Лист 1 — все, кроме Eurasia Service Solutions (EUSS): прибытие — «Акт приема-передачи ключей», отправление — «Жөнелту».
+// Лист 2 — только EUSS, их шаблон («Келу» / «Жөнелту» с названием компании).
+// № — тот же, что в Enclosement; переведённые в другой ВГ печатаются на своём месте по номеру.
+// Колонки, шрифты, цвета, высота строк — как в Excel-шаблонах; колонка «Комната» в акте пустая (заполняется от руки).
+const PR_EUSS = /eurasia\s*service|(^|[^a-z])euss([^a-z]|$)/i;
+const PR_ACT = 'ТОО "KAZ Minerals Aktogay" (КАЗ Минералз Актогай) (далее-Компания) передает нижеподписавшимся жильцам во временное пользование ключи от жилых помещений расположенных на территории Компании.  \nВ период проживания жильцы ответственны за сохранность ключей бережное отношение к имуществу Компании за своевременную сдачу ключей на ресепшн при отъезде а также за незамедлительное информирование Ресепшиониста в случае утери либо порчи ключа.\n Подписанием настоящего Акта приема-передачи жильцы выражают согласие на удержание стоимости сердцевины замка в размере 6 190 (шесть тысяч сто девяносто) тенге в случае утери ключа согласно инструкции КМА-118-И от 23.08.2024 «Инструкция по управлению ключами в вахтовых городках».';
+// ячейка: текст и стиль Excel (шрифт, размер в pt, жирный, курсив, выравнивание, заливка, рамка, объединение)
+function prC(t, o = {}) {
+  const st = [`font-family:'${o.f || 'Calibri'}',Calibri,Carlito,Arial,sans-serif`, `font-size:${o.sz || 11}pt`, o.b ? 'font-weight:bold' : '', o.i ? 'font-style:italic' : '',
+    `text-align:${o.al || 'left'}`, `vertical-align:${o.va || 'middle'}`, o.fill ? `background:#${o.fill}` : '', o.bd ? `border:${o.bd === 'medium' ? 2 : 1}px solid #000` : '', o.wrap ? 'white-space:pre-wrap' : ''].filter(Boolean).join(';');
+  return `<td${o.cs ? ` colspan="${o.cs}"` : ''}${o.rs ? ` rowspan="${o.rs}"` : ''} style="${st}">${esc(t == null ? '' : String(t)).replace(/\n/g, '<br>')}</td>`;
+}
+const prR = (h, cells) => `<tr style="height:${h}pt">${cells.join('')}</tr>`;
+// лист: ширины колонок в единицах Excel → пиксели, весь лист уменьшается до ширины A4 (как «вписать по ширине» в Excel)
+function prSheet(widths, head, body) {
+  const px = widths.map((w) => Math.round(w * 7 + 5)), tot = px.reduce((x, y) => x + y, 0);
+  return `<section style="zoom:${(780 / tot).toFixed(4)}"><table style="width:${tot}px"><colgroup>${px.map((w) => `<col style="width:${w}px">`).join('')}</colgroup>${head ? `<thead>${head}</thead>` : ''}<tbody>${body}</tbody></table></section>`;
+}
+function encPrintHtml(type) {
+  const isIn = type === 'in', D = fmtD(S.date);
+  const L = DB.enc.filter((e) => e.date === S.date && !e.del && e.type === type).sort((a, b) => a.n - b.n);
+  const fio = (e) => [e.sur, e.name, e.mid].filter(Boolean).join(' ') || full(e);
+  const eu = L.filter((e) => PR_EUSS.test(e.comp || '')), main = L.filter((e) => !PR_EUSS.test(e.comp || ''));
+  const pages = [];
+  if (main.length && isIn) {                         // «АКТ ПРИЕМА-ПЕРЕДАЧИ КЛЮЧЕЙ»: строки 1–10 повторяются на каждой странице
+    const G = '92D050', T = 'Times New Roman', th = (t, sz = 18) => prC(t, { sz, b: 1, i: 1, al: 'center', fill: G, bd: 'thin' });
+    const head = prR(21, [prC('АКТ ПРИЕМА-ПЕРЕДАЧИ КЛЮЧЕЙ', { cs: 5, rs: 2, sz: 36, b: 1, al: 'center', fill: G })]) + prR(21, []) +
+      prR(21, [prC(''), prC('                (П.Актогай)     ', { sz: 16, b: 1, wrap: 1 }), prC(''), prC(''), prC('')]) +
+      prR(21, [prC(''), prC(''), prC(D, { f: T, sz: 14, b: 1, al: 'center' }), prC(''), prC('')]) +
+      prR(27.75, [prC(PR_ACT, { cs: 5, rs: 5, sz: 13, al: 'center', va: 'top', wrap: 1 })]) + prR(27.75, []) + prR(27.75, []) + prR(27.75, []) + prR(27.75, []) +
+      prR(23.25, [prC('', { f: T, sz: 14, b: 1 }), prC('Дата заезда:', { f: T, sz: 14, b: 1, al: 'right' }), prC(D, { f: T, sz: 14, b: 1, al: 'center' }), prC(''), prC('')]);
+    const body = prR(48, [th('№'), th('Ф.И.О Жильца '), th('ТАБ. Номер ', 19), th('Подпись'), th('Комната')]) +
+      main.map((e) => prR(39, [prC(e.n, { sz: 22, b: 1, al: 'center', bd: 'thin' }), prC(fio(e), { sz: 22, b: 1, i: 1, bd: 'thin' }), prC(e.emp || '', { sz: 19, b: 1, al: 'center', bd: 'thin' }),
+        prC('', { sz: 36, b: 1, al: 'center', bd: 'thin' }), prC('', { bd: 'thin' })])).join('');
+    pages.push(prSheet([8, 84.57, 60.71, 18.57, 16], head, body));
+  }
+  if (main.length && !isIn) {                        // «ЖӨНЕЛТУ/ ОТПРАВЛЕНИЕ/ DEPARTURE»
+    const R = 'FF0000', h = (t) => prC(t, { sz: 22, b: 1, al: 'center', fill: R, bd: 'medium' });
+    const body = prR(59.25, [prC('ЖӨНЕЛТУ/ ОТПРАВЛЕНИЕ/ DEPARTURE', { cs: 4, sz: 25, b: 1, al: 'center', fill: R, bd: 'medium' })]) +
+      prR(28.5, [prC('', { sz: 20, b: 1, fill: R, bd: 'medium' }), prC('Дата выезда:', { sz: 20, b: 1, al: 'right', fill: R, bd: 'medium' }), prC(D, { sz: 20, b: 1, al: 'center', fill: R, bd: 'medium' }), prC('', { sz: 20, b: 1, fill: R, bd: 'medium' })]) +
+      prR(31.5, [h('№'), h('Ф.И.О Жильца '), h('ТАБ. Номер '), h('Подпись')]) +
+      main.map((e) => prR(46.5, [prC(e.n, { sz: 22, b: 1, al: 'center', bd: 'thin' }), prC(fio(e), { sz: 22, b: 1, i: 1, bd: 'thin' }), prC(e.emp || '', { sz: 22, b: 1, al: 'center', bd: 'thin' }), prC('', { sz: 22, b: 1, bd: 'thin' })])).join('');
+    pages.push(prSheet([15.14, 81, 71.29, 28.57], '', body));
+  }
+  if (eu.length && isIn) {                           // «Заезд EUSS»
+    const B = '00B0F0', h = (t, sz = 25) => prC(t, { sz, b: 1, al: 'center', fill: B, bd: 'medium' });
+    const body = prR(59.25, [prC('КЕЛУ/ ПРИБЫТИЕ/ ARRIVAL', { cs: 4, f: 'Amasis MT Pro Black', sz: 35, b: 1, al: 'center', fill: B, bd: 'medium' })]) +
+      prR(59.25, [prC('', { sz: 25, b: 1, fill: B, bd: 'medium' }), prC('ТОО EURASIA SERVICE SOLUTIONS', { cs: 3, sz: 35, b: 1, al: 'center', fill: B, bd: 'medium' })]) +
+      prR(38.25, [prC('', { sz: 20, b: 1, fill: B, bd: 'medium' }), prC('Дата заезда:', { sz: 20, b: 1, al: 'right', fill: B, bd: 'medium' }), prC('', { sz: 20, b: 1, fill: B, bd: 'medium' }), prC(D, { f: 'Times New Roman', sz: 14, b: 1, al: 'center', fill: B, bd: 'medium' })]) +
+      prR(49.5, [h('№', 22), h('Ф.И.О Жильца '), h('Компания'), h('Подпись')]) +
+      eu.map((e) => prR(43.5, [prC(e.n, { sz: 25, b: 1, al: 'center', bd: 'medium' }), prC(fio(e), { sz: 24, b: 1, i: 1, bd: 'medium' }), prC('EUSS', { sz: 24, b: 1, i: 1, al: 'center', bd: 'medium' }), prC('', { sz: 22, b: 1, al: 'center', bd: 'medium' })])).join('');
+    pages.push(prSheet([12.14, 95.43, 51.14, 40.29], '', body));
+  }
+  if (eu.length && !isIn) {                          // «ЖӨНЕЛТУ EUSS выезд»
+    const O = 'FFC000', h = (t, sz = 26) => prC(t, { sz, b: 1, al: 'center', fill: O, bd: 'medium' });
+    const body = prR(40.5, [prC('ЖӨНЕЛТУ/ ОТПРАВЛЕНИЕ/ DEPARTURE', { cs: 4, f: 'Aptos ExtraBold', sz: 25, b: 1, al: 'center', fill: O, bd: 'medium' })]) +
+      prR(33, [prC('', { sz: 24, b: 1, fill: O, bd: 'medium' }), prC('ТОО EURASIA SERVICE SOLUTIONS', { cs: 3, sz: 25, b: 1, al: 'center', fill: O, bd: 'medium' })]) +
+      prR(32.25, [prC('', { sz: 24, b: 1, fill: O, bd: 'medium' }), prC('Дата выезда:', { sz: 20, b: 1, al: 'right', fill: O, bd: 'medium' }), prC('', { sz: 24, b: 1, fill: O, bd: 'medium' }), prC(D, { sz: 24, b: 1, al: 'center', fill: O, bd: 'medium' })]) +
+      prR(34.5, [h('№', 24), h('Ф.И.О Жильца '), h('Компания'), h('Подпись')]) +
+      eu.map((e) => prR(43.5, [prC(e.n, { sz: 24, b: 1, al: 'center', bd: 'thin' }), prC(fio(e), { sz: 24, b: 1, i: 1, bd: 'thin' }), prC('EUSS', { sz: 24, b: 1, i: 1, al: 'center', bd: 'medium' }), prC('', { sz: 36, b: 1, al: 'center', bd: 'thin' })])).join('');
+    pages.push(prSheet([10, 106.14, 38.29, 35.57], '', body));
+  }
+  if (!pages.length) return '';
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${isIn ? 'Прибытие' : 'Отправление'} ${D}</title><style>
+    @page { size: A4 portrait; margin: 6mm 4mm }
+    body { margin: 0; color: #000; -webkit-print-color-adjust: exact; print-color-adjust: exact }
+    section { margin: 0 auto } section + section { page-break-before: always }
+    table { border-collapse: collapse; table-layout: fixed; margin: 0 auto }
+    thead { display: table-header-group } tr { page-break-inside: avoid }
+    td { padding: 0 4px; overflow: hidden; white-space: nowrap }
+  </style></head><body>${pages.join('')}</body></html>`;
+}
+function encPrint(type) {
+  closePicker();
+  const html = encPrintHtml(type);
+  if (!html) return toast(`На ${fmtD(S.date)} ${type === 'in' ? 'прибытий' : 'отправлений'} нет`);
+  let f = document.getElementById('prf');
+  if (f) f.remove();
+  f = document.createElement('iframe'); f.id = 'prf';
+  f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
+  document.body.appendChild(f);
+  const d = f.contentWindow.document;
+  d.open(); d.write(html); d.close();
+  setTimeout(() => { f.contentWindow.focus(); f.contentWindow.print(); }, 200);
+}
+function openPrint() {
+  let pk = document.getElementById('pk');
+  if (!pk) { pk = document.createElement('div'); pk.id = 'pk'; pk.className = 'pk'; pk.onclick = (e) => { if (e.target === pk) closePicker(); }; document.body.appendChild(pk); }
+  const all = DB.enc.filter((e) => e.date === S.date && !e.del), n = (t) => all.filter((e) => e.type === t).length;
+  pk.innerHTML = `<div class="pkb" style="max-width:460px"><div class="row"><b class="big">Печать за ${fmtD(S.date)}</b><button class="b g ic ro-ok" style="margin-left:auto" title="Закрыть" onclick="closePicker()">${ico('x')}</button></div>
+    <div class="mu" style="margin-bottom:12px">Листы для подписи: все, кроме EUSS, — на одном листе, EUSS — на отдельном. Номера — как в Enclosement.</div>
+    <div class="row" style="gap:8px"><button class="b p ro-ok" onclick="encPrint('in')" ${n('in') ? '' : 'disabled'}>${ico('bus', 'sm')}Прибытие (${n('in')})</button>
+    <button class="b p ro-ok" onclick="encPrint('out')" ${n('out') ? '' : 'disabled'}>${ico('out', 'sm')}Отправление (${n('out')})</button></div></div>`;
+  pk.style.display = 'block';
+}
 function reportPlain() {
   const rows = DB.enc.filter((e) => e.date === S.date && !e.del).sort((a, b) => a.type.localeCompare(b.type) || a.n - b.n)
     .map((e) => ({ 'Тип': e.type === 'in' ? 'Прибытие' : 'Отправление', '№': e.n, 'Время': e.time, 'Имя': e.name, 'Фамилия': e.sur, 'Таб. №': e.emp, 'Компания': e.comp, 'Блок': e.block, 'Комната': e.room, 'ВГ': vgOf(e) ? vgT(e.vg) + (e.vgRoom ? ' ' + e.vgRoom : '') : CAMP.title, 'Отмечен': e.done ? 'да' : 'нет' }));
