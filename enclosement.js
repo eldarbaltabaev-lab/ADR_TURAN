@@ -725,6 +725,7 @@ function arriveGo(id, k, third) {
   doArriveNow(id, k, third, v, st, out);
 }
 function doArriveNow(id, k, third, v, st, out) {
+  let np = null;
   mut(() => {
     const e = DB.enc.find((x) => x.id == id), r = DB.rooms[k];
     if (!r) { e.done = true; return toast('Отмечен (комнаты нет в проживании: ' + (e.block || '—') + ')'); }
@@ -735,13 +736,14 @@ function doArriveNow(id, k, third, v, st, out) {
     staySet(DB, p, st);
     p.at = new Date().toISOString();
     if (out) e.out = out;
-    DB.people.push(p); e.pid = p.id; e.block = r.b; e.room = String(r.n); e.done = true;
+    DB.people.push(p); np = p; e.pid = p.id; e.block = r.b; e.room = String(r.n); e.done = true;
     if (ar && ar.a && e.emp && !ar.a.emp) ar.a.emp = e.emp;                         // запоминаем табельный № в закреплении
     DB.book = DB.book.filter((b) => !(b.key === k && same(b, e)));
     if (rtSet(DB, p, v)) log('Рейтинг', `${full(p)}: ${v.s}/5 (при заселении)`);
     log('Заселение (Enclosement)', `${full(e)} → ${k}${p.third ? ' (третьим)' : ''}${p.rot ? ', ротация ' + p.rot : ''}`);
     toast('Заселён в ' + kd(k) + (p.third ? ' третьим' : ''));
   });
+  if (np) uiXMove(np);
 }
 
 // ───────── РЕДАКТИРОВАНИЕ ENCLOSEMENT ─────────

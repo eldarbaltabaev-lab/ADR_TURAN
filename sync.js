@@ -728,6 +728,25 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
       return (data || []).map((r) => r.data).filter((h) => h && h.id);
     },
   };
+  // резервные копии при закрытии отчёта (supabase/backups.sql): одна строка на городок и день
+  const bkErr = (e) => new Error(/relation|does not exist|PGRST205|schema cache/i.test((e && e.message) || '') ? 'NOTABLE' : (e && e.message) || 'ошибка');
+  window.sbBackup = {
+    save: async (day, data) => {
+      if (!sb) throw new Error('нет связи с облаком');
+      const { error } = await sb.from('backups').upsert([{ id: CAMP.id + '_' + day, camp: CAMP.id, day, data }]);
+      if (error) throw bkErr(error);
+    },
+    list: async () => {
+      const { data, error } = await sb.from('backups').select('id,camp,day,size,created_by,updated_at').order('day', { ascending: false }).range(0, 299);
+      if (error) throw bkErr(error);
+      return data || [];
+    },
+    get: async (id) => {
+      const { data, error } = await sb.from('backups').select('data').eq('id', id).single();
+      if (error) throw bkErr(error);
+      return data && data.data;
+    },
+  };
   // вызов функции базы (supabase/admin_password.sql): смена пароля и список аккаунтов — только администратору
   window.sbRpc = async (fn, args) => {
     if (!sb || !sb.rpc) throw new Error('нет связи с облаком');

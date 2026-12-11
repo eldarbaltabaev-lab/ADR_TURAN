@@ -780,10 +780,28 @@ async function closeReport() {
   Object.keys(closed).sort().slice(0, -30).forEach((k) => delete closed[k]);        // храним последние 30 закрытий
   DB.repDay = { d: N, closed, by: (DB.roles || {})[window.sbEmail]?.name || window.sbEmail || '' };
   log('Отчёт закрыт', `${uiFdy(D)} → рабочий день ${uiFdy(N)}`);
+  const bk = await repBackup(D);
   S.day = '';
   save();
   go(S.page);
-  toast('Отчёт за ' + uiFdy(D) + ' закрыт · рабочий день ' + uiFdy(N));
+  toast('Отчёт за ' + uiFdy(D) + ' закрыт · рабочий день ' + uiFdy(N) + (bk ? ' · резервная копия сохранена' : ''));
+}
+// резервная копия базы городка при закрытии отчёта: в облако (таблица backups, хранится 45 дней);
+// не получилось (нет связи, не выполнен backups.sql) — копия скачивается файлом на этот компьютер
+const bkData = () => { const o = { ...DB }; delete o.hist; return { v: 1, camp: CAMP.id, at: new Date().toISOString(), db: o }; };
+async function repBackup(D) {
+  const data = bkData();
+  try {
+    if (!window.sbBackup) throw new Error('нет связи с облаком');
+    await Promise.race([sbBackup.save(D, data), new Promise((_, rej) => setTimeout(() => rej(new Error('сервер не ответил')), 20000))]);
+    return true;
+  } catch (e) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(data.db)], { type: 'application/json' }));
+    a.download = CAMP.id + '_backup_' + D + '.json'; a.click();
+    alert('Резервная копия в облако не сохранена' + (e.message === 'NOTABLE' ? ' — выполните supabase/backups.sql в Supabase → SQL Editor' : ': ' + e.message) + '.\nКопия скачана файлом на этот компьютер.');
+    return false;
+  }
 }
 function pDashboard() {
   const D = pastDay(), real = DB.people;
@@ -1218,9 +1236,17 @@ function board() {
       .slice(0, 200);
     // не проживают сейчас: справочник, недавно выехавшие, брони, рейтинг — для подрядчиков без таб. №
     const O = nameSearch(q).filter((x) => x.src !== 'live').slice(0, 60);
+    // жильцы других городков (из облака, кэш 2 минуты)
+    const xs = XC.L && Date.now() - XC.at < 120000;
+    if (!xs && window.sbCamp && sbCamp.ok() && !XC.busy) uiXPeople().then(() => { if (S.page === 'board' && S.q.trim().toLowerCase() === q) board(); });
+    const X = (XC.L || []).map((p) => [p, uiFind(q, nm(p) + ' ' + (p.emp || '') + ' ' + uiXRoom(p.key) + ' ' + (p.dept || '') + ' ' + (p.comp || ''))])
+      .filter((x) => x[1]).sort((a, b) => b[1] - a[1]).map((x) => x[0]).slice(0, 60);
+    const xh = X.length ? `<h3 style="margin-top:22px">В других городках <span class="cnt">${X.length}</span></h3>` + tw(['ФИО', 'Таб. №', 'Компания', 'Городок', 'Комната'],
+      X.map((p) => `<tr><td><b>${esc(nm(p))}</b>${DB.people.some((y) => uiXSame(y, p)) ? ' <span class="c r" title="Числится и здесь, и там">и здесь</span>' : ''}</td><td>${esc(p.emp) || '<span class="mu">—</span>'}</td><td>${esc(p.comp)}</td><td><span class="c">${esc(p.xt)}</span></td><td>${esc(uiXRoom(p.key))}</td></tr>`).join(""))
+      : (!xs && window.sbCamp && sbCamp.ok() ? '<div class="mu" style="margin-top:18px">Ищем в других городках…</div>' : '');
     M.innerHTML = `<h3>Проживают <span class="cnt">${L.length}</span></h3>` + peopleTable(L) +
       (O.length ? `<h3 style="margin-top:22px">Не проживают сейчас <span class="cnt">${O.length}</span></h3>` + tw(['ФИО', 'Таб. №', 'Компания', 'Где найден', 'Рейтинг'],
-        O.map((x) => `<tr><td><b>${esc(nm(x))}</b>${x.f ? `<div class="sub"><span class="mu">${esc(x.f)}</span></div>` : ''}</td><td>${esc(x.emp) || '<span class="mu">—</span>'}</td><td>${esc(x.comp)}</td><td>${nfWhere(x)}</td><td>${stars(rOf(x)?.s, rk(x))}</td></tr>`).join('')) : '');
+        O.map((x) => `<tr><td><b>${esc(nm(x))}</b>${x.f ? `<div class="sub"><span class="mu">${esc(x.f)}</span></div>` : ''}</td><td>${esc(x.emp) || '<span class="mu">—</span>'}</td><td>${esc(x.comp)}</td><td>${nfWhere(x)}</td><td>${stars(rOf(x)?.s, rk(x))}</td></tr>`).join('')) : '') + xh;
     return;
   }
 
@@ -1627,6 +1653,7 @@ async function doIn(key) {
   S.mt = 'res';
   refresh();
   toast('Заселён');
+  uiXMove(p);
 }
 // табельный номер закрепления: сохранённый или найденный у проживающего с тем же именем
 // ix — справочник «имя → проживающие» (для длинных списков, чтобы не перебирать всех на каждой строке)
@@ -2336,6 +2363,7 @@ async function checkInBookGo(id) {
   go(S.page);
   checkInBookClose(true);
   toast('Заселён' + (v.s ? ` · оценка ${v.s}/5` : ''));
+  uiXMove(p);
 }
 function pBook() {
   const L = [...bk()].sort((a, b) => a.from.localeCompare(b.from));
@@ -3336,6 +3364,7 @@ async function admLoad() {
   if (ADM.busy || !window.sbIsAdmin) return;
   ADM.busy = true; ADM.err = '';
   admAcc();                                         // аккаунты (для смены пароля) — отдельно, не задерживает остальное
+  admBk();                                          // резервные копии всех городков
   if (S.page === 'admin') pAdmin();
   try {
     if (!window.sbCamp || !sbCamp.ok()) throw new Error('нет связи с облаком');
@@ -3391,6 +3420,33 @@ async function admPw(e0) {
   save();
   toast('Пароль изменён: ' + e);
 }
+// ── резервные копии всех городков (только администратор) ──
+async function admBk() {
+  if (!window.sbIsAdmin || !window.sbBackup) return;
+  ADM.bk = null; ADM.bkErr = '';
+  try { ADM.bk = await sbBackup.list(); } catch (e) { ADM.bkErr = e.message; }
+  if (S.page === 'admin' && !ADM.busy) pAdmin();
+}
+async function admBkGet(id) {
+  try {
+    const d = await sbBackup.get(id);
+    if (!d || !d.db) return alert('Копия пуста');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(d.db)], { type: 'application/json' }));
+    a.download = id.replace(/_(\d{4}-\d\d-\d\d)$/, '_backup_$1') + '.json'; a.click();
+    toast('Скачано: ' + id);
+  } catch (e) { alert('Не удалось скачать: ' + e.message); }
+}
+function admBkCard() {
+  const L = ADM.bk, ttl = (c) => (CAMP_LIST.find((x) => x.id === c) || {}).title || c;
+  const body = ADM.bkErr === 'NOTABLE' ? '<div class="mu">Чтобы при закрытии отчёта сохранялась копия в облако, выполните один раз <b>supabase/backups.sql</b> в Supabase → SQL Editor.</div>'
+    : ADM.bkErr ? `<div class="mu" style="color:var(--rd)">Ошибка: ${esc(ADM.bkErr)}</div>`
+    : !L ? '<div class="mu">Загрузка…</div>'
+    : !L.length ? '<div class="mu">Копий пока нет — первая появится при закрытии отчёта дня.</div>'
+    : `<table class="adm-t"><tr><th>Городок</th><th>Отчёт за</th><th>Сохранена</th><th>Кто</th><th class="n">Размер</th><th></th></tr>${L.map((b) => `<tr><td>${esc(ttl(b.camp))}</td><td>${uiFdy(b.day)}</td><td>${fdt(b.updated_at)}</td><td>${esc(userName(b.created_by || ''))}</td><td class="n">${b.size ? Math.round(b.size / 1024) + ' КБ' : '—'}</td>
+        <td><button class="b s ro-ok" onclick="admBkGet('${esc(b.id)}')">${ico('down', 'sm')}Скачать</button></td></tr>`).join('')}</table>`;
+  return `<div class="card"><h4>${ico('db', 'sm')}Резервные копии ${uiTip('Копия базы городка сохраняется в облако при каждом закрытии отчёта дня (одна на городок и день, хранятся 45 дней). Скачанный файл восстанавливается на странице «Данные → Отчёт и копии → Восстановить из файла». Удалить копию с сайта нельзя.')}</h4>${body}</div>`;
+}
 function admAccCard() {
   const L = ADM.acc, dt = (s) => (s ? fdt(s) : '—');
   const body = ADM.accErr === 'NOFN' ? '<div class="mu">Чтобы менять пароли с сайта, выполните один раз <b>supabase/admin_password.sql</b> в Supabase → SQL Editor.</div>'
@@ -3431,6 +3487,7 @@ function pAdmin() {
     <div class="adm-g"><div class="card"><h4>${ico('db', 'sm')}Сервер: таблицы Supabase ${uiTip('Число строк в каждой таблице каждого городка. «нет» — таблицы нет в базе или к ней нет доступа: выполните SQL из папки supabase/ в Supabase → SQL Editor.')}</h4>${tbl}</div>
     <div class="card"><h4>${ico('clock', 'sm')}Синхронизация этого компьютера</h4>${sync}</div></div>
     ${admAccCard()}
+    <div style="margin-top:16px">${admBkCard()}</div>
     <div class="card" style="margin-top:16px"><h4>${ico('users', 'sm')}Пользователи всех городков ${uiTip('Администратор назначается только в Supabase (таблица admins) — на сайте его не изменить. Остальных пользователей каждого городка меняет администратор на странице «Данные → Пользователи».')}</h4>${users}</div>`;
 }
 
@@ -3593,6 +3650,9 @@ window.admLoad = admLoad;
 window.admPw = admPw;
 window.pwGen = pwGen;
 window.admAcc = admAcc;
+window.admBk = admBk;
+window.admBkGet = admBkGet;
+window.repBackup = repBackup;
 
 // уже загруженные данные: «день» / «ночь» / «обучение» в департаментах (жильцы, брони, комнаты, справочник) —
 // переносим в смену и комментарий, справочник департаментов чистим от таких записей
