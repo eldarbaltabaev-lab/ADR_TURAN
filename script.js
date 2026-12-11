@@ -3335,6 +3335,7 @@ const admUrl = (c) => { const u = location.href.split('#')[0]; return /ADR_(TURA
 async function admLoad() {
   if (ADM.busy || !window.sbIsAdmin) return;
   ADM.busy = true; ADM.err = '';
+  admAcc();                                         // аккаунты (для смены пароля) — отдельно, не задерживает остальное
   if (S.page === 'admin') pAdmin();
   try {
     if (!window.sbCamp || !sbCamp.ok()) throw new Error('нет связи с облаком');
@@ -3361,6 +3362,44 @@ async function admLoad() {
   } catch (e) { ADM.err = e.message || String(e); }
   finally { ADM.busy = false; }
   if (S.page === 'admin') pAdmin();
+}
+// ── аккаунты и пароли: новый пароль без писем на почту (supabase/admin_password.sql) ──
+async function admAcc() {
+  if (!window.sbIsAdmin) return;
+  ADM.acc = null; ADM.accErr = '';
+  try { ADM.acc = await sbRpc('admin_users'); }
+  catch (e) { ADM.accErr = e.message === 'NOFN' ? 'NOFN' : e.message; }
+  if (S.page === 'admin' && !ADM.busy) pAdmin();
+}
+const pwGen = () => { const A = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789', r = crypto.getRandomValues(new Uint32Array(10)); return [...r].map((x) => A[x % A.length]).join(''); };
+async function admPw(e0) {
+  const e = decodeURIComponent(e0);
+  if (!window.sbIsAdmin) return;
+  if (isAdm(e) && e !== me()) return toast('Пароль другого администратора меняется только в Supabase');
+  ADM.pw = pwGen();
+  const ok = await uiDialog({ title: 'Новый пароль', ok: 'Сменить пароль',
+    body: `<p>Аккаунт <b>${esc(e)}</b>${userName(e) !== e ? ' · ' + esc(userName(e)) : ''}.</p>
+      <div class="row" style="gap:6px;margin:0"><input id="adm-pw" value="${esc(ADM.pw)}" oninput="ADM.pw=this.value" autocomplete="new-password" style="flex:1;font-family:monospace;font-size:16px">
+      <button class="b ro-ok" type="button" onclick="ADM.pw=pwGen();$('#adm-pw').value=ADM.pw">Другой</button></div>
+      <p class="mu" style="margin-top:8px">Не короче 8 символов. Перепишите пароль и передайте сотруднику — после смены его посмотреть будет нельзя. ${e === me() ? 'Это ваш аккаунт: войдите с новым паролем в следующий раз.' : 'Все входы этого аккаунта на других компьютерах завершатся.'}</p>` });
+  if (!ok) return;
+  const pw = String(ADM.pw || '').trim(); ADM.pw = '';
+  if (pw.length < 8) return toast('Пароль — не короче 8 символов');
+  try { await sbRpc('admin_set_password', { p_email: e, p_password: pw }); }
+  catch (x) { return alert(x.message === 'NOFN' ? 'На сервере нет функции смены пароля. Выполните supabase/admin_password.sql в Supabase → SQL Editor.' : 'Пароль не изменён: ' + x.message); }
+  log('Пароль', `${e}: пароль изменён администратором`);           // сам пароль в историю не пишется
+  save();
+  toast('Пароль изменён: ' + e);
+}
+function admAccCard() {
+  const L = ADM.acc, dt = (s) => (s ? fdt(s) : '—');
+  const body = ADM.accErr === 'NOFN' ? '<div class="mu">Чтобы менять пароли с сайта, выполните один раз <b>supabase/admin_password.sql</b> в Supabase → SQL Editor.</div>'
+    : ADM.accErr ? `<div class="mu" style="color:var(--rd,#d33)">Ошибка: ${esc(ADM.accErr)}</div>`
+    : !L ? '<div class="mu">Загрузка…</div>'
+    : `<table class="adm-t"><tr><th>Почта (логин)</th><th>Имя</th><th>Последний вход</th><th></th></tr>${L.map((u) => { const e = String(u.email || '').toLowerCase(), a = isAdm(e), lock = a && e !== me();
+        return `<tr><td>${esc(e)}${a ? ` <span class="adm-lock">${ico('shield', 'sm')}администратор</span>` : ''}</td><td>${esc(userName(e) !== e ? userName(e) : '')}</td><td>${dt(u.last_sign_in_at)}</td>
+        <td>${lock ? '<span class="mu">только в Supabase</span>' : `<button class="b s ro-ok" onclick="admPw('${encodeURIComponent(e)}')">${ico('shield', 'sm')}Сменить пароль</button>`}</td></tr>`; }).join('')}</table>`;
+  return `<div class="card"><h4>${ico('shield', 'sm')}Аккаунты и пароли ${uiTip('Все аккаунты входа (Supabase → Authentication → Users). «Сменить пароль» — новый пароль без писем на почту: почта-логин может быть и несуществующей. Пароль другого администратора меняется только в Supabase. Посмотреть старый пароль нельзя никому — его можно только заменить.')}</h4>${body}</div>`;
 }
 function pAdmin() {
   if (!window.sbIsAdmin) return go('dashboard');
@@ -3391,7 +3430,8 @@ function pAdmin() {
   $('#main').innerHTML = bar + `<div class="adm-g">${d.camps.map(camp).join('')}</div>
     <div class="adm-g"><div class="card"><h4>${ico('db', 'sm')}Сервер: таблицы Supabase ${uiTip('Число строк в каждой таблице каждого городка. «нет» — таблицы нет в базе или к ней нет доступа: выполните SQL из папки supabase/ в Supabase → SQL Editor.')}</h4>${tbl}</div>
     <div class="card"><h4>${ico('clock', 'sm')}Синхронизация этого компьютера</h4>${sync}</div></div>
-    <div class="card"><h4>${ico('users', 'sm')}Пользователи всех городков ${uiTip('Администратор назначается только в Supabase (таблица admins) — на сайте его не изменить. Остальных пользователей каждого городка меняет администратор на странице «Данные → Пользователи».')}</h4>${users}</div>`;
+    ${admAccCard()}
+    <div class="card" style="margin-top:16px"><h4>${ico('users', 'sm')}Пользователи всех городков ${uiTip('Администратор назначается только в Supabase (таблица admins) — на сайте его не изменить. Остальных пользователей каждого городка меняет администратор на странице «Данные → Пользователи».')}</h4>${users}</div>`;
 }
 
 // Не забудь про эти две строчки в самом конце файла!
@@ -3550,6 +3590,9 @@ function importPob(file) {
 window.importPob = importPob;
 window.pAdmin = pAdmin;
 window.admLoad = admLoad;
+window.admPw = admPw;
+window.pwGen = pwGen;
+window.admAcc = admAcc;
 
 // уже загруженные данные: «день» / «ночь» / «обучение» в департаментах (жильцы, брони, комнаты, справочник) —
 // переносим в смену и комментарий, справочник департаментов чистим от таких записей

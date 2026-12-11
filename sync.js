@@ -678,6 +678,13 @@
       return (data || []).map((r) => r.data).filter((h) => h && h.id);
     },
   };
+  // вызов функции базы (supabase/admin_password.sql): смена пароля и список аккаунтов — только администратору
+  window.sbRpc = async (fn, args) => {
+    if (!sb || !sb.rpc) throw new Error('нет связи с облаком');
+    const { data, error } = await sb.rpc(fn, args || {});
+    if (error) throw new Error(/does not exist|PGRST202|Could not find the function/i.test(error.message || '') ? 'NOFN' : error.message);
+    return data;
+  };
   // состояние синхронизации этого компьютера (вкладка «Администратор» → «Сервер»)
   window.sbStatus = () => ({ cloud: !!sb, ready, live, pushing, pushFailed, booting, dirty: lsGet(LS_DIRTY) === '1', pending: ready ? ownPending().length : 0,
     hasTs, avail: { ...avail }, lastPushAt, lastPullAt, adminsOk, admins: Object.keys(admins) });
