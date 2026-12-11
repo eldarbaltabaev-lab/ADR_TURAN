@@ -494,7 +494,9 @@ function uiLog(a, d, soc) {
   if (typeof DB === 'undefined' || !DB) return;
   if (window.sbRole === 'viewer' && !soc) return;              // просмотр: правка всё равно будет отменена
   const H = Array.isArray(DB.hist) ? DB.hist : (DB.hist = []);
-  H.unshift({ id: 'h' + (window.newId ? newId() : Date.now() * 1000 + Math.floor(Math.random() * 1000)), at: new Date().toISOString(), u: window.sbEmail || '', a: String(a || ''), d: d == null ? '' : String(d) });
+  const h = { id: 'h' + (window.newId ? newId() : Date.now() * 1000 + Math.floor(Math.random() * 1000)), at: new Date().toISOString(), u: window.sbEmail || '', a: String(a || ''), d: d == null ? '' : String(d) };
+  H.unshift(h);
+  (window.__histNew = window.__histNew || []).push(h.id);       // к последнему событию sync.js приложит «было / стало» — для отмены
   if (H.length > HIST_KEEP + 200) H.length = HIST_KEEP;
   window.__histMark = true;                                    // действие описано — автоописание для этих правок не нужно
   setTimeout(uiHistCheck, 1500);                               // набралось на архив — предложить скачать
@@ -507,13 +509,14 @@ const HIST_TM = { rooms: 'комнаты', people: 'проживающие', ass
 const HIST_ADD = { rooms: 'добавлена комната', people: 'добавлен проживающий', assign: 'добавлено закрепление:', book: 'добавлена бронь:', enc: 'добавлена запись Enclosement:', rates: 'поставлена оценка:' };
 const HIST_DEL = { rooms: 'удалена комната', people: 'удалён проживающий', assign: 'удалено закрепление:', book: 'удалена бронь:', enc: 'удалена запись Enclosement:', rates: 'сброшена оценка:' };
 const HIST_KV = { depts: 'Департаменты', companies: 'Компании', rating: 'Рейтинг', roles: 'Пользователи и доступ', prof: 'Ротация и смена сотрудников', staff: 'Справочник сотрудников', repDay: 'Рабочий день (закрытие отчёта)', histCut: 'Архив истории' };
-const HIST_F = { key: 'комната', name: 'имя', sur: 'фамилия', emp: 'таб. №', comp: 'компания', dept: 'департамент', wk: 'смена', shift: 'вахта', in: 'заезд', out: 'выезд', rot: 'ротация', cmt: 'комментарий', gone: 'выселен', from: 'с', to: 'по', done: 'отмечен', time: 'время', block: 'блок', room: 'комната', vg: 'ВГ', vgRoom: 'комната в ВГ', s: 'оценка', note: 'примечание', type: 'тип', date: 'дата', n: '№', third: 'третьим', b: 'блок', f: 'этаж', cap: 'мест', st: 'состояние' };
+const HIST_F = { st: 'Состояние', key: 'комната', name: 'имя', sur: 'фамилия', emp: 'таб. №', comp: 'компания', dept: 'департамент', wk: 'смена', shift: 'вахта', in: 'заезд', out: 'выезд', rot: 'ротация', cmt: 'комментарий', gone: 'выселен', from: 'с', to: 'по', done: 'отмечен', time: 'время', block: 'блок', room: 'комната', vg: 'ВГ', vgRoom: 'комната в ВГ', s: 'оценка', note: 'примечание', type: 'тип', date: 'дата', n: '№', third: 'третьим', b: 'блок', f: 'этаж', cap: 'мест', st: 'состояние' };
 const HIST_SKIP = new Set(['id', 'at', 'upd', 'ts', 'snap', 'src', 'by', 'doneBy', 'mvFrom', 'mvAt']);
 function uiHistVal(v) {
   if (v === undefined || v === null || v === '') return '—';
   if (v === true) return 'да';
   if (v === false) return 'нет';
   if (typeof v === 'string') { const m = v.match(/^(\d{4})-(\d{2})-(\d{2})$/); const s = m ? `${m[3]}.${m[2]}.${m[1]}` : v.replace(/\|/g, '-'); return s.length > 60 ? s.slice(0, 57) + '…' : s; }
+  if (typeof v === 'object' && typeof ROOM_ST !== 'undefined' && ROOM_ST[v.s] && 'r' in v) return ROOM_ST[v.s].t + (v.r ? ' — ' + uiHistVal(v.r) : '');   // состояние комнаты
   if (typeof v === 'object') { const s = JSON.stringify(v); return s.length > 60 ? s.slice(0, 57) + '…' : s; }
   return String(v);
 }
@@ -650,3 +653,109 @@ function uiTip(text, label) {
 // подсказка не должна уходить за край экрана: открываем влево, если справа мало места
 document.addEventListener('mouseover', (e) => { const t = e.target.closest && e.target.closest('.tip'); if (t) t.classList.toggle('l', t.getBoundingClientRect().left > window.innerWidth - 340); });
 document.addEventListener('focusin', (e) => { const t = e.target.closest && e.target.closest('.tip'); if (t) t.classList.toggle('l', t.getBoundingClientRect().left > window.innerWidth - 340); });
+
+// ───────── СТАТУС КОМНАТЫ ─────────
+// «Уборка», «Ремонт», «Неисправно» (+ причина) — в записи комнаты (r.st), синхронизируется вместе с комнатой.
+// Такая комната не предлагается для заселения (поиск мест, выбор комнаты в Enclosement, «свободные» на «Блоках»);
+// заселить можно — после предупреждения. Кто уже живёт — остаётся.
+const ROOM_ST = { clean: { t: 'Уборка', c: 'y' }, repair: { t: 'Ремонт', c: 'r' }, broken: { t: 'Неисправно', c: 'r' } };
+const uiRoomSt = (r) => { const s = r && r.st; return s && ROOM_ST[s.s] ? s : null; };
+const uiRoomStText = (r) => { const s = uiRoomSt(r); return s ? ROOM_ST[s.s].t + (s.r ? ' — ' + s.r : '') : ''; };
+function uiRoomStTag(r) {
+  const s = uiRoomSt(r);
+  if (!s) return '';
+  return `<span class="c ${ROOM_ST[s.s].c} rst" title="${uiEsc(uiRoomStText(r))}">${ROOM_ST[s.s].t}</span>`;
+}
+// предупреждение перед заселением / переселением в неготовую комнату; true — можно продолжать
+async function uiRoomStOk(db, key, who) {
+  const r = db.rooms && db.rooms[key], s = uiRoomSt(r);
+  if (!s) return true;
+  return uiDialog({
+    title: `Комната ${String(key).replace('|', '-')}: ${ROOM_ST[s.s].t.toLowerCase()}`,
+    body: `<p>Комната отмечена как <b>«${uiEsc(ROOM_ST[s.s].t)}»</b>${s.r ? `: ${uiEsc(s.r)}` : ''}.</p>
+      <p>${who ? `Всё равно поселить <b>${uiEsc(who)}</b> сюда?` : 'Всё равно заселить?'}</p>`,
+    ok: 'Всё равно заселить', cancel: 'Отмена', danger: true,
+  });
+}
+
+// ───────── ОТМЕНА ДЕЙСТВИЯ ─────────
+// sync.js при каждой сверке знает, какие записи изменило действие (было → стало), и передаёт их сюда вместе
+// с событием истории. 10 минут у события в «Истории» есть кнопка «Отменить» — записи возвращаются к «было».
+// Хранится в localStorage (общий для вкладок «Проживание» и Enclosement), только в этом браузере — то есть свои действия.
+// Если запись после действия уже изменили (другой человек или вы сами) — отмена не делается, сайт объясняет почему.
+const UNDO_MIN = 10, UNDO_MAX = 80;                              // минут; записей в одном действии
+const UNDO_NO = /^(Импорт|Архив истории|Восстановление|Отмена|Сообщение|Комментарий)/;
+const uiUndoKey = () => (window.CAMP ? CAMP.ls : 'adr') + '_undo';
+function uiUndoAll() {
+  let M = {};
+  try { M = JSON.parse(localStorage.getItem(uiUndoKey()) || '{}') || {}; } catch (e) { M = {}; }
+  const t = Date.now() - UNDO_MIN * 60000;
+  Object.keys(M).forEach((k) => { if (!M[k] || M[k].at < t) delete M[k]; });
+  return M;
+}
+function uiUndoSave(M) {
+  try { localStorage.setItem(uiUndoKey(), JSON.stringify(M)); }
+  catch (e) { try { localStorage.removeItem(uiUndoKey()); } catch (x) { /* нет места — без отмены */ } }
+}
+// ch: [[таблица, номер, было (JSON или undefined), стало (JSON или null)], ...]
+function uiUndoKeep(ch) {
+  const ids = window.__histNew || [];
+  window.__histNew = [];
+  const id = ids[0], h = id && (DB.hist || []).find((x) => x.id === id);          // первое событие действия (заселение, а не оценка при нём)
+  if (!h || UNDO_NO.test(h.a) || !ch.length || ch.length > UNDO_MAX) return;
+  if (ch.some(([t, k]) => t === 'kv' && /^(staff|hist|histCut|roles)$/.test(k))) return;
+  const L = ch.map(([t, k, b, a]) => [t, k, b == null ? null : b, a == null ? null : a]);
+  if (JSON.stringify(L).length > 300000) return;
+  const M = uiUndoAll();
+  M[id] = { at: Date.now(), u: h.u || '', ch: L };
+  uiUndoSave(M);
+}
+const uiUndoCan = (h) => !!(h && window.sbRows && !(window.sbRole === 'viewer') && uiUndoAll()[h.id] && (h.u || '') === (window.sbEmail || ''));
+// понятное название записи для сообщения «уже изменили»
+function uiUndoWhat(t, k, j) {
+  let x = null;
+  try { x = j ? JSON.parse(j) : null; } catch (e) { x = null; }
+  if (t === 'kv') return (HIST_KV[k] || k);
+  const nm = x && [x.name, x.sur].filter(Boolean).join(' ');
+  const room = x && (x.key ? String(x.key).replace('|', '-') : x.block ? x.block + (x.room ? '-' + x.room : '') : '');
+  return (HIST_T[t] || t) + (nm ? ' ' + nm : '') + (room ? ' (' + room + ')' : t === 'rooms' ? ' ' + String(k).replace('|', '-') : '');
+}
+async function uiUndo(id) {
+  if (typeof load === 'function' && typeof mut === 'function') load();          // Enclosement: свежая база
+  const M = uiUndoAll(), u = M[id], h = uiHistNow(DB).find((x) => x.id === id);
+  const say = (m) => (typeof toast === 'function' ? toast(m) : alert(m));
+  if (!u || !h) return say('Отменить уже нельзя: прошло больше ' + UNDO_MIN + ' минут');
+  const cur = (t, k) => { const m = (C[t] = C[t] || window.sbRows(t)); return m.has(k) ? m.get(k) : null; };
+  let C = {};
+  const busy = () => { C = {}; return u.ch.filter(([t, k, , a]) => cur(t, k) !== a); };
+  let bad = busy();
+  if (!bad.length) {
+    const ok = await uiDialog({
+      title: 'Отменить действие?',
+      body: `<p><b>${uiEsc(h.a)}</b>${h.d ? ': ' + uiEsc(h.d) : ''}</p><p>Данные вернутся к состоянию до этого действия. Отмена тоже запишется в историю.</p>`,
+      ok: 'Отменить действие', cancel: 'Нет',
+    });
+    if (!ok) return;
+    if (typeof load === 'function' && typeof mut === 'function') load();
+    bad = busy();
+  }
+  if (bad.length) {
+    await uiDialog({
+      title: 'Отменить нельзя',
+      body: `<p>После этого действия записи уже изменились — отмена затёрла бы более новые данные:</p>
+        <ul>${bad.slice(0, 8).map(([t, k, b, a]) => `<li>${uiEsc(uiUndoWhat(t, k, cur(t, k) || a || b))}</li>`).join('')}</ul>
+        <p>Исправьте вручную.</p>`,
+      ok: 'Понятно', cancel: '',
+    });
+    return;
+  }
+  const apply = () => {
+    u.ch.slice().reverse().forEach(([t, k, b]) => window.sbApply(t, k, b));
+    uiLog('Отмена', `${h.a}${h.d ? ': ' + h.d : ''}`);
+  };
+  delete M[id];
+  uiUndoSave(M);
+  if (typeof mut === 'function') mut(apply);
+  else { apply(); if (typeof refresh === 'function') refresh(); }
+  say('Действие отменено');
+}
