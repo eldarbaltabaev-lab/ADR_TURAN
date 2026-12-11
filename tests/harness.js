@@ -112,6 +112,9 @@ async function computer(browser, srv, name, vp = { width: 1366, height: 860 }) {
   await ctx.exposeBinding('srv', ({ page }, op) => srv.handle(op, page));
   await ctx.exposeBinding('srvSub', ({ page }) => { srv.subs.add({ page }); });
   await ctx.addInitScript(CLIENT);
+  // окно «Переселение из другого городка» (uiXMove) в старых наборах не нужно: оно закрывало бы кнопки.
+  // Проверяет его t_xcamp (H.XMV = true до H.computer).
+  if (!module.exports.XMV) await ctx.addInitScript(() => document.addEventListener('DOMContentLoaded', () => { window.uiXMove = async () => {}; }));
   return ctx;
 }
 // открыть страницу городка и войти (как после логина)

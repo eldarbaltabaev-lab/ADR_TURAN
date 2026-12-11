@@ -1,5 +1,6 @@
 // Поиск по трём городкам и сообщение о переселении
 const H = require('./harness');
+H.XMV = true;
 (async () => { H.makePages(); const b = await H.launch(); const srv = new H.Server(); const errs = [];
   const now = srv.now();
   const kp = (id, name, sur, emp, key) => srv.tbl('kerege_people').set(id, { id, data: { id: +id, key, name, sur, emp, comp: 'ТОО Тест', dept: 'Бурение', in: '2026-12-01', out: '2026-12-30' }, updated_at: now });
