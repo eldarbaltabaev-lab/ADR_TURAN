@@ -25,7 +25,7 @@
     kerege: {
       name: 'KEREGE', title: 'Kerege Camp', mk: 'K',
       ls: 'kerege3', prefix: 'kerege_',
-      sheet: /^\d[A-Z]$/i, offs: [0], room: /^\d{1,3}$/,
+      sheet: /^\d[A-Z]$/i, offs: [0], room: /^\d{1,3}$/, auto: true,   // крылья и колонки — по шапке каждого листа (adrWings)
       floors: false,
       empCol: 4, col5: 'Employee Number',
       posCol: 8,              // должность
