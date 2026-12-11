@@ -33,14 +33,29 @@
   // ───────── роль: «editor» — всё, «viewer» — только просмотр, комментарии и сообщения ─────────
   // Список в DB.roles (kv 'roles'): { почта: { role, name } }. Пока список пуст — у всех полный доступ.
   // Как только он заполнен, аккаунты, которых в нём нет, получают только просмотр.
+  // Администратор — почта в таблице admins (supabase/admin_role.sql). Её видят все, а меняют только в Supabase (SQL Editor):
+  // с сайта её не изменить никому. Администратор — полный доступ во всех городках и вкладка «Администратор».
+  let admins = {}, adminsOk = false;
+  async function loadAdmins() {
+    try {
+      const { data, error } = await sb.from('admins').select('id,data');
+      if (error) throw error;
+      const A = {};
+      (data || []).forEach((r) => { if (r && r.id) A[String(r.id).trim().toLowerCase()] = r.data || {}; });
+      admins = A; adminsOk = true;
+    } catch (e) { admins = {}; adminsOk = false; }   // таблицы ещё нет — администратора нет, всё как раньше
+  }
   function computeRole() {
-    const R = DB.roles || {}, me = R[email];
-    const role = !Object.keys(R).length ? 'editor' : me ? me.role || 'editor' : 'viewer';
+    const R = DB.roles || {}, me = R[email], adm = !!(email && admins[email]);
+    const role = adm ? 'admin' : !Object.keys(R).length ? 'editor' : me ? me.role || 'editor' : 'viewer';
     window.sbEmail = email;
     window.sbRole = role;
+    window.sbIsAdmin = adm;
     window.sbSocial = avail.comments && avail.msgs;
     document.body.classList.toggle('ro', role === 'viewer');
+    document.body.classList.toggle('adm', adm);
   }
+  window.sbAdmins = () => ({ ...admins });
   window.sbCanEdit = () => window.sbRole !== 'viewer';
 
   // уникальный номер записи (у разных компьютеров не совпадёт)
@@ -62,7 +77,7 @@
   const PRE = new Map();
   const K = (t, id) => t + '\u0001' + id;
   const MERGE_MS = 5000;                      // окно, в котором чужая версия считается встречной правкой, а не новой
-  let subscribed = false, wasSubscribed = false, live = false, uiTimer = null, pendingUI = false;
+  let subscribed = false, wasSubscribed = false, live = false, uiTimer = null, pendingUI = false, lastPushAt = '', lastPullAt = '';
   const lsGet = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
   const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
   // «база» — какой этот компьютер последний раз видел облако (по каждой записи — короткий отпечаток).
@@ -244,7 +259,7 @@
     pushing = true;
     try {
       do { again = false; flushLocal(); for (const t of TABLES) await pushTable(t); } while (again || needFlush);
-      pushFailed = false;
+      pushFailed = false; lastPushAt = new Date().toISOString();
       // флаг «есть неотправленное» общий для вкладок: снимаем, только если и у соседних всё отправлено
       if (!PEER.size) lsSet(LS_DIRTY, '0');
       persistSoon(); badge('ok');
@@ -337,6 +352,7 @@
   function onRemote(t, p) {
     const id = p.eventType === 'DELETE' ? p.old && p.old.id : p.new && p.new.id;
     if (id == null) return;
+    lastPullAt = new Date().toISOString();
     if (needFlush) flushLocal();             // свои несверенные правки — сначала зафиксировать, иначе чужая запись их перекроет
     const S_ = SNAP[t] || (SNAP[t] = new Map()), L_ = LOCAL[t] || (LOCAL[t] = new Map()), k = K(t, id);
     if (p.new && p.new.updated_at) seen(t, p.new.updated_at);
@@ -505,10 +521,12 @@
   window.addEventListener('online', () => { if (bootAsked && retryTimer && !booting) { clearTimeout(retryTimer); retryTimer = null; boot(lastSilent); } });
   async function bootRun(silent) {
     badge('load');
+    await loadAdmins();
     const localHas0 = (DB.people && DB.people.length) || Object.keys(DB.rooms || {}).length;
     if (hasTs && localHas0 && lsGet(LS_SYNC) === '1' && lsGet(LS_DIRTY) !== '1' && Object.keys(TS).length) {
       try {
         await bootQuick();
+        lastPullAt = new Date().toISOString();
         computeRole();
         resyncLocal(); PRE.clear();
         ready = true; persist(); notify(); subscribe(); badge('ok');
@@ -560,6 +578,7 @@
     }
     computeRole();
     resyncLocal();
+    lastPullAt = new Date().toISOString();
     ready = true; lsSet(LS_SYNC, '1'); persist(); notify();
     subscribe();
     if (push) sbPush(); else if (ownPending().length) schedulePush(); else badge('ok');
@@ -646,7 +665,22 @@
     upsert: async (prefix, t, rows) => {
       for (let i = 0; i < rows.length; i += 400) { const { error } = await sb.from(prefix + t).upsert(rows.slice(i, i + 400)); if (error) throw error; }
     },
+    // число строк таблицы (без скачивания); ошибка — таблицы нет или нет доступа
+    count: async (prefix, t) => {
+      const { data, count, error } = await sb.from(prefix + t).select('id', { count: 'exact', head: true });
+      if (error) throw error;
+      return count != null ? count : (data || []).length;
+    },
+    // последние n событий истории городка (таблица hist)
+    hist: async (prefix, n) => {
+      const { data, error } = await sb.from(prefix + 'hist').select('id,data').order('updated_at', { ascending: false }).range(0, n - 1);
+      if (error) throw error;
+      return (data || []).map((r) => r.data).filter((h) => h && h.id);
+    },
   };
+  // состояние синхронизации этого компьютера (вкладка «Администратор» → «Сервер»)
+  window.sbStatus = () => ({ cloud: !!sb, ready, live, pushing, pushFailed, booting, dirty: lsGet(LS_DIRTY) === '1', pending: ready ? ownPending().length : 0,
+    hasTs, avail: { ...avail }, lastPushAt, lastPullAt, adminsOk, admins: Object.keys(admins) });
   // история: более ранние события из облака (страницами, от новых к старым); null — таблицы истории нет
   window.sbHistMore = async function (from, n) {
     if (!sb || !ready || !avail.hist) return null;
