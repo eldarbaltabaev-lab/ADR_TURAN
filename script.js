@@ -462,10 +462,13 @@ function importXlsx(f) {
                 if (bare || one || zero) addCmt(cur, (c(2) + ' ' + c(3)).trim());
                 else if (arr && !isP && !isCompanySlot({ name, sur })) addCmt(cur, (c(2) + ' ' + c(3)).trim());          // «Заедет 10/12», «ППР 14/12» — пометка комнаты
                 else if (noteName({ name, sur, emp: CAMP.empCol != null ? c(CAMP.empCol) : '' })) addCmt(cur, (c(2) + ' ' + c(3)).trim());   // заметка, а не жилец
-                else if (arr && arr >= iso(new Date())) {               // по календарю, не по рабочему дню
-                  const ob = (DB.book || []).find((b) => b.src === 'adr' && b.key === key && nmK(nm(b)) === nmK(name + ' ' + sur));
-                  books.push({ id: ob ? ob.id : newId(), key, name, sur, emp: emp1, comp: c(5), dept: dp.dept, shift: '', from: arr, to: kd && kd > arr ? kd : uiAddDays(arr, 14),
-                    ...(dp.wk || wkS || wkN ? { wk: dp.wk || wkS || wkN } : {}), ...(notes.length ? { cmt: notes.join(' ') } : {}), src: 'adr', by: 'ADR', at: ob?.at || new Date().toISOString() });
+                // место компании вместо имени («ТОО "Компания"») — бронь на сотрудников этой компании, а не жилец: с сегодняшнего дня
+                // (или с даты рядом, если она позже); заедут — заселяются по брони
+                else if ((arr && arr >= iso(new Date())) || (isCompanySlot({ name, sur }) && !emp1)) {   // по календарю, не по рабочему дню
+                  const co = isCompanySlot({ name, sur }), t0 = iso(new Date()), from = arr && arr > t0 ? arr : t0;
+                  const ob = (DB.book || []).find((b) => b.src === 'adr' && b.key === key && nmK(nm(b)) === nmK(name + ' ' + sur) && !books.some((x) => x.id === b.id));
+                  books.push({ id: ob ? ob.id : newId(), key, name, sur, emp: emp1, comp: c(5) || (co ? (name + ' ' + sur).trim() : ''), dept: dp.dept, shift: '', from, to: kd && kd > from ? kd : uiAddDays(from, 14),
+                    ...(co ? { co: true } : {}), ...(dp.wk || wkS || wkN ? { wk: dp.wk || wkS || wkN } : {}), ...(notes.length ? { cmt: notes.join(' ') } : {}), src: 'adr', by: 'ADR', at: ob?.at || new Date().toISOString() });
                 }
                 else people.push({
                   // тот же человек в той же комнате — тот же номер записи (иначе каждый импорт заново создаёт все записи)
@@ -534,7 +537,7 @@ function importXlsx(f) {
       if (oP || oR) {
         const few = oP >= 20 && people.length < oP / 2, k = Math.round(oP / Math.max(1, people.length));
         const rz = k % 10 >= 2 && k % 10 <= 4 && (k % 100 < 12 || k % 100 > 14) ? 'раза' : 'раз';
-        if (!confirm(`Импорт заменит данные проживания.\n\nСейчас: ${oR} комнат, ${oP} проживающих, ${(DB.assign || []).length} закреплений.\nВ файле: ${nR} комнат, ${people.length} проживающих, ${assign.length} закреплений${books.length ? `, ${books.length} заедут (будут бронями)` : ''}.` +
+        if (!confirm(`Импорт заменит данные проживания.\n\nСейчас: ${oR} комнат, ${oP} проживающих, ${(DB.assign || []).length} закреплений.\nВ файле: ${nR} комнат, ${people.length} проживающих, ${assign.length} закреплений${books.some((b) => !b.co) ? `, ${books.filter((b) => !b.co).length} заедут (будут бронями)` : ''}${books.some((b) => b.co) ? `, ${books.filter((b) => b.co).length} мест — брони на компании` : ''}.` +
           (few ? `\n\n⚠ ${people.length ? `Проживающих в файле в ${k} ${rz} меньше, чем сейчас` : 'В файле нет ни одного проживающего'}. Проверьте, тот ли это файл.` : '') +
           '\n\nЗаселённые позже, которых нет в файле, пропадут. Перед заменой будет скачана резервная копия. Продолжить?')) return;
         backup();
@@ -555,7 +558,7 @@ function importXlsx(f) {
       DB.book = [...manual, ...books.filter((b) => !manual.some((m) => m.key === b.key && nmK(nm(m)) === nmK(nm(b))))];
       DB.assign = assign;
       DB.nid = nid;
-      log('Импорт ADR', `${f.name}: ${Object.keys(rooms).length} комнат, ${people.length} проживающих, ${assign.length} закреплений` + (books.length ? `, заедут (брони): ${books.length}` : '') + (nE ? `, таб. № подставлен в ${nE}` : '') + (oP || oR ? ` (было: ${oR} комнат, ${oP} проживающих)` : ''));
+      log('Импорт ADR', `${f.name}: ${Object.keys(rooms).length} комнат, ${people.length} проживающих, ${assign.length} закреплений` + (books.some((b) => !b.co) ? `, заедут (брони): ${books.filter((b) => !b.co).length}` : '') + (books.some((b) => b.co) ? `, брони на компании: ${books.filter((b) => b.co).length}` : '') + (nE ? `, таб. № подставлен в ${nE}` : '') + (oP || oR ? ` (было: ${oR} комнат, ${oP} проживающих)` : ''));
       save();
       S.blk = BL()[0] || '';
       toast('Импорт завершён');
@@ -1006,9 +1009,10 @@ function adrPlan(src = DB) {
           const rr = r1 + j, p = res[j], a1 = as.A[j], a2 = as.B[j];
           const T = (v) => (v === undefined || v === null || v === '' ? null : v);
           put(sh, rr, c(1), F(`IF(${L(KG ? 3 : 9)}${rr}="","",IF(COUNTIFS('${ADR_LIST}'!$A$2:$A$${NL},${L(3)}${rr}&"",'${ADR_LIST}'!$B$2:$B$${NL},${L(4)}${rr}&"",'${ADR_LIST}'!$C$2:$C$${NL},${L(5)}${rr}&"")>1,"❌","✅"))`), { fill: ADR_FILL.blue });
-          put(sh, rr, c(3), p ? T(p.name) : null, { fill: bg });
-          const bq = !p ? bks[j - res.length] : null;
-          put(sh, rr, c(4), p ? T(p.sur) : bq ? `${nm(bq)} ${bq.from.slice(8, 10)}/${bq.from.slice(5, 7)}` : null, { fill: bg });
+          // бронь на компанию, которая уже действует, — название компании в ячейке имени, как в ADR
+          const bq = !p ? bks[j - res.length] : null, bqC = bq && bq.co && bq.from <= iso(new Date());
+          put(sh, rr, c(3), p ? T(p.name) : bqC ? nm(bq) : null, { fill: bg });
+          put(sh, rr, c(4), p ? T(p.sur) : bq && !bqC ? `${nm(bq)} ${bq.from.slice(8, 10)}/${bq.from.slice(5, 7)}` : null, { fill: bg });
           // Перманент: в колонке «Ключ» — дата выезда
           put(sh, rr, c(5), p ? T(CAMP.dateCol != null ? (p.out ? p.out.split('-').reverse().join('.') : '') : p.emp) : null, { fill: bg });
           put(sh, rr, c(6), p ? T(p.comp) : null, { fill: bg });
@@ -2241,6 +2245,8 @@ function checkInBook(id) {
   S.open = null;
   $('#md').innerHTML = `<div class="mh"><div><h2>Заселение по брони</h2><div class="mu">${esc(nm(b))}${b.emp ? ' · таб. № ' + esc(b.emp) : ''} → комната ${kd(b.key)} · до ${fd(b.to)}</div></div>
     <button class="b g ic x" onclick="checkInBookClose()">${ico('x')}</button></div>
+    ${b.co ? `<div class="mu" style="margin-bottom:8px">Бронь на компанию — укажите, кто из её сотрудников заселяется.</div>
+    <div class="row"><input id="bk-n" placeholder="Имя"><input id="bk-s" placeholder="Фамилия"><input id="bk-e" placeholder="Таб. №" style="max-width:110px"></div>` : ''}
     ${stayField('bk-st', b, DB)}
     ${rtField('bk-rt', rOf(b))}
     <div class="mf"><button class="b" onclick="checkInBookClose()">Отмена</button><button class="b p" onclick="checkInBookGo(${b.id})">${ico('check', 'sm')}Заселить</button></div>`;
@@ -2259,11 +2265,16 @@ async function checkInBookGo(id) {
   if (!(await uiRoomStOk(DB, b.key, nm(b)))) return;
   if (!bk().some((x) => x.id == id) || DB.people.filter((p) => p.key == b.key).length >= 2) return toast('Бронь или места изменились — откройте ещё раз');
   const p = { id: newId(), key: b.key, name: b.name, sur: b.sur, emp: b.emp, comp: b.comp, dept: b.dept, shift: b.shift, in: today(), out: b.to };
+  if (b.co) {                                  // бронь на компанию: заселяется её сотрудник
+    const v = (k) => ($('#' + k)?.value || '').trim();
+    if (!v('bk-n') || !v('bk-s')) return toast('Укажите имя и фамилию сотрудника');
+    Object.assign(p, { name: v('bk-n'), sur: v('bk-s'), emp: v('bk-e').replace(/\s+/g, '') });
+  }
   staySet(DB, p, stayRead('bk-st'));
   p.at = new Date().toISOString();
   DB.people.push(p);
   DB.book = bk().filter((x) => x.id != id);
-  log('Заселение по брони', `${nm(b)} → ${b.key}, до ${b.to}`);
+  log('Заселение по брони', `${nm(p)}${b.co ? ' (' + nm(b) + ')' : ''} → ${b.key}, до ${b.to}`);
   const v = rtRead('bk-rt');
   if (rtSet(DB, p, v)) log('Рейтинг', `${nm(p)}: ${v.s}/5 (при заселении)`);
   save();
