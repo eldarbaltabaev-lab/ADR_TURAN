@@ -502,3 +502,7 @@ body:not(.adm) #side nav button[data-p="admin"] { display: none }
 .adm-ev { font-size: 12px; line-height: 1.45; max-height: 260px; overflow: auto }
 .adm-ev div { padding: 3px 0; border-bottom: 1px dashed var(--bd, #e5e7eb) }
 .adm-lock { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--mu, #667) }
+
+.imp-no { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px }
+.bk-who .pill { cursor: pointer }
+.ot-p .grid3 { align-items: end }

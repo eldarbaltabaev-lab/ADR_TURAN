@@ -102,6 +102,11 @@ const fld = (label, input, cls) => `<label class="fld${cls ? ' ' + cls : ''}"><s
 const tw = (head, rows, more) => `<div class="tw"><table><thead><tr>${head.map((h) => (typeof h === 'string' ? `<th>${h}</th>` : `<th class="${h[1]}">${h[0]}</th>`)).join('')}</tr></thead><tbody>${rows}</tbody></table>${more ? `<div class="more">${more}</div>` : ''}</div>`;
 const noRows = (n, t) => `<tr><td colspan="${n}" class="mu" style="text-align:center;padding:28px">${t || 'Ничего не найдено'}</td></tr>`;
 const fileBtn = (label, accept, handler, primary) => `<label class="b${primary ? ' p' : ''}">${ico('up', 'sm')}${label}<input type="file" class="hid" accept="${accept}" onchange="${handler};this.value=''"></label>`;
+// импорт файлов (ADR, справочник, WFM, POB, восстановление копии): когда назначен администратор — только он
+const canImport = () => canEdit() && !uiAdmOnly();
+const IMP_NO = 'Импорт файлов — только администратор';
+const impBtn = (label, accept, handler, primary) => (canImport() ? fileBtn(label, accept, handler, primary) : `<div class="mu imp-no">${ico('shield', 'sm')}${IMP_NO}</div>`);
+const impOk = () => (canImport() ? true : (toast(canEdit() ? IMP_NO : 'Режим просмотра: изменять данные нельзя'), false));
 
 // ───────── РЕЙТИНГ ЖИЛЬЦОВ ─────────
 // Хранится отдельно от проживания (DB.rating), чтобы оценка оставалась после выселения и повторного заезда.
@@ -369,6 +374,7 @@ function adrCols(raw, o, end) {
 }
 function importXlsx(f) {
   if (!f) return;
+  if (!impOk()) return;
   const r = new FileReader();
   r.onload = (e) => {
     try {
@@ -1380,12 +1386,13 @@ function roomTabBook(r, key, res) {
           <span style="margin-left:auto"></span>${res.length < 2 ? `<button class="b s p" onclick="checkInBook(${b.id})">Заселить</button>` : ''}<button class="b s d ic" title="Удалить бронь" onclick="delBook(${b.id})">${ico('x', 'sm')}</button></div>`).join('')}</div>`
       : '<div class="mu" style="margin-bottom:14px">Броней нет</div>') +
     `<div class="sec-t" style="margin:18px 0 12px">Новая бронь</div>
-    ${nameFinder('bk')}
+    <div class="bar bk-who" style="margin:0 0 10px"><button class="pill ${S.bkCo ? '' : 'on'}" onclick="S.bkCo=false;openRoom('${key}','book')">На человека</button><button class="pill ${S.bkCo ? 'on' : ''}" onclick="S.bkCo=true;openRoom('${key}','book')">На компанию</button></div>
+    ${S.bkCo ? `<div class="mu" style="margin-bottom:8px">Места в комнате держатся за компанией. ФИО и таб. № сотрудника спросим при заселении по брони.</div>` : nameFinder('bk')}
     <div class="grid3">
-      ${fld('Табельный номер', `<input id="be" placeholder="Enter — найти" onkeydown="if(event.key==='Enter')fillBook()">`)}
+      ${S.bkCo ? fld('Мест', `<select id="bq">${[1, 2].map((n) => `<option value="${n}" ${n === Math.max(1, Math.min(2, 2 - res.length)) ? 'selected' : ''}>${n}</option>`).join('')}</select>`) : `${fld('Табельный номер', `<input id="be" placeholder="Enter — найти" onkeydown="if(event.key==='Enter')fillBook()">`)}
       ${fld('Имя', '<input id="bn">')}
-      ${fld('Фамилия', '<input id="bu">')}
-      ${fld('Компания', '<input id="bc">')}
+      ${fld('Фамилия', '<input id="bu">')}`}
+      ${fld('Компания', `<input id="bc" list="co-l" autocomplete="off">${coDatalist()}`)}
       ${fld('Департамент', `<input id="bd" list="dl" value="${esc(r.dept)}">`)}
       ${fld('Вахта', `<select id="bs">${opts(['A', 'B'], '', 'Не указана')}</select>`)}
       ${fld('С', `<input id="bf" type="date" value="${today()}">`)}
@@ -1721,6 +1728,7 @@ function staffParse(wb) {
 }
 function importStaff(f) {
   if (!f) return;
+  if (!impOk()) return;
   const r = new FileReader();
   r.onload = async (ev) => {
     try {
@@ -1875,7 +1883,7 @@ function pEmployees() {
   const has = (DB.staff || []).length, comps = [...new Set(staffRows().map((r) => r.comp).filter(Boolean))].sort(EMP_COLL.compare);
   const sel = (k, html, st = '') => `<select onchange="S.emp.${k}=this.value;S.emp.lim=EMP_LIM;listEmp()"${st}>${html}</select>`;
   const o = (k, L) => L.map(([v, t]) => `<option value="${v}" ${F[k] == v ? 'selected' : ''}>${t}</option>`).join('');
-  $('#main').innerHTML = `${has ? '' : `<div class="card acc tight" style="margin-bottom:14px"><div class="row" style="margin:0"><b>Справочник сотрудников не загружен</b><span class="mu">Сейчас видны только проживающие. Загрузите файл «Закрепления» — появятся все закреплённые с таб. № и компанией.</span>${fileBtn('Загрузить «Закрепления»', '.xlsx', 'importStaff(this.files[0])', true)}</div></div>`}
+  $('#main').innerHTML = `${has ? '' : `<div class="card acc tight" style="margin-bottom:14px"><div class="row" style="margin:0"><b>Справочник сотрудников не загружен</b><span class="mu">Сейчас видны только проживающие. Загрузите файл «Закрепления» — появятся все закреплённые с таб. № и компанией.</span>${impBtn('Загрузить «Закрепления»', '.xlsx', 'importStaff(this.files[0])', true)}</div></div>`}
   <div id="e-k"></div>
   <div class="bar"><input id="eq" placeholder="ФИО, таб. №, компания…" value="${esc(F.q)}" oninput="empSoon(this.value)" style="width:300px">
   ${sel('st', o('st', [['', 'Все сотрудники'], ['in', 'Проживают'], ['out', 'Закреплены, не проживают'], ['other', 'Живут в другом ВГ'], ['leave', 'Декрет'], ['nos', 'Нет в справочнике'], ['diff', 'Расхождение с ADR']]))}
@@ -2208,7 +2216,35 @@ function fromChip(b) {
     ? '<span class="c y">заезд сегодня</span>'
     : `<span class="c g">через ${d} дн.</span>`;
 }
+// компании для выбора: справочник Enclosement, жильцы, брони, справочник сотрудников
+const coNames = () => [...new Set([...(DB.companies || []), ...DB.people.map((p) => p.comp), ...bk().map((b) => b.comp), ...(DB.staff || []).map((x) => x.c)]
+  .map((c) => String(c || '').trim()).filter((c) => c && c.length < 80))].sort((a, b) => a.localeCompare(b, 'ru'));
+const coDatalist = () => `<datalist id="co-l">${coNames().map((c) => `<option value="${esc(c)}">`).join('')}</datalist>`;
+// брони на компанию: в каждой комнате — n мест (или все свободные на эти даты); комнаты без мест — в skip
+function bookCoMake(keys, o, n) {
+  const made = [], skip = [];
+  keys.forEach((k) => {
+    const fr = Math.max(0, freeAt(k, o.from, o.to)), q = n ? Math.min(n, fr) : fr;
+    if (!q) return void skip.push(k);
+    for (let i = 0; i < q; i++) made.push({ id: newId(), key: k, name: o.comp, sur: '', emp: '', comp: o.comp, dept: o.dept || DB.rooms[k]?.dept || '', shift: o.shift || '', from: o.from, to: o.to, co: true, by: me(), at: new Date().toISOString() });
+    if (q < (n || 0)) skip.push(k);
+  });
+  return { made, skip };
+}
 function addBook(key) {
+  // режим «На человека», но имени нет, а компания указана — это бронь на компанию (одно место)
+  const coOnly = !S.bkCo && !$('#bn').value.trim() && !$('#bu').value.trim() && $('#bc').value.trim();
+  if (S.bkCo || coOnly) {                       // бронь на компанию: без имени
+    const o = { comp: $('#bc').value.trim(), dept: $('#bd').value.trim(), shift: $('#bs').value, from: $('#bf').value, to: $('#bt').value };
+    if (!o.comp) return toast('Выберите компанию');
+    if (!o.from || !o.to || o.to < o.from) return toast('Проверьте даты');
+    const { made } = bookCoMake([key], o, coOnly ? 1 : +$('#bq').value || 1);
+    if (!made.length) return toast(`В комнате ${kd(key)} на эти даты нет свободных мест`);
+    bk().push(...made);
+    log('Бронь', `${o.comp} (компания) → ${key}, мест: ${made.length}, ${o.from} — ${o.to}`);
+    refresh();
+    return toast(`Бронь на компанию: ${made.length} ${made.length === 1 ? 'место' : 'места'}` + (!coOnly && made.length < (+$('#bq')?.value || 1) ? ' — больше свободных мест нет' : ''));
+  }
   const b = {
     id: newId(),
     key,
@@ -2304,11 +2340,40 @@ async function checkInBookGo(id) {
 function pBook() {
   const L = [...bk()].sort((a, b) => a.from.localeCompare(b.from));
   $('#main').innerHTML =
-    `<div class="hint-q" style="margin-top:0">${uiTip('Новую бронь можно создать в карточке комнаты (вкладка «Брони»).', 'Как создать бронь')}</div>` +
+    `<div class="card edit"><h4>${ico('cal', 'sm')}Забронировать комнаты за компанией ${uiTip('Одна комната или несколько: «101-127» — все комнаты с 101 по 127, через запятую — «101-110, 115». В каждой комнате бронируются свободные на эти даты места (все или по одному). Бронь на одного человека — в карточке комнаты, вкладка «Брони».')}</h4>
+    <div class="grid3">${fld('Блок', `<select id="mb-b">${opts(BL(), S.blk)}</select>`)}${fld('Комнаты', '<input id="mb-r" placeholder="101 или 101-127">')}
+      ${fld('Компания', `<input id="mb-c" list="co-l" autocomplete="off">${coDatalist()}`)}
+      ${fld('Мест в комнате', '<select id="mb-q"><option value="0">Все свободные</option><option value="1">1</option></select>')}
+      ${fld('Вахта', `<select id="mb-s">${opts(['A', 'B'], '', 'Не указана')}</select>`)}${fld('Департамент', `<input id="mb-d" list="mb-dl" placeholder="как у комнаты"><datalist id="mb-dl">${depts().map((d) => `<option value="${esc(d)}">`).join('')}</datalist>`)}
+      ${fld('С', `<input id="mb-f" type="date" value="${today()}">`)}${fld('По', `<input id="mb-t" type="date" value="${addDays(today(), 15)}">`)}</div>
+    <div class="mf"><button class="b p" onclick="bookMany()">${ico('cal', 'sm')}Забронировать</button></div></div>` +
+    `<div class="hint-q">${uiTip('Бронь на одного человека или на компанию в одной комнате — в карточке комнаты (вкладка «Брони»).', 'Бронь одной комнаты')}</div>` +
     tw(['ФИО', 'Таб. №', 'Комната', 'Вахта', 'Период', 'Заезд', ''],
       L.map((b) => `<tr class="k" onclick="openRoom('${b.key}','book')"><td><b>${esc(nm(b))}</b><div class="sub">${esc(b.comp || '')}</div></td><td>${esc(b.emp) || '<span class="mu">—</span>'}</td>
         <td>${kd(b.key)}</td><td>${shB(b.shift)}</td><td>${fd(b.from)} → ${fd(b.to)}</td><td>${fromChip(b)}</td>
         <td class="act"><button class="b s p" onclick="event.stopPropagation();checkInBook(${b.id})">Заселить</button><button class="b s d ic" title="Удалить" onclick="event.stopPropagation();if(confirm('Удалить бронь?'))delBook(${b.id})">${ico('x', 'sm')}</button></td></tr>`).join('') || noRows(7, 'Броней нет'));
+}
+
+async function bookMany() {
+  const b = $('#mb-b').value, { keys, miss, bad } = roomsOf(b, $('#mb-r').value), n = +$('#mb-q').value;
+  const o = { comp: $('#mb-c').value.trim(), dept: $('#mb-d').value.trim(), shift: $('#mb-s').value, from: $('#mb-f').value, to: $('#mb-t').value };
+  if (bad.length) return toast('Не понял: ' + bad.join(', ') + '. Пример: 101-127, 130');
+  if (!keys.length) return toast(miss.length ? `В блоке ${b} нет комнат ${miss.join(', ')}` : 'Укажите комнаты, например 101-127');
+  if (!o.comp) return toast('Выберите компанию');
+  if (!o.from || !o.to || o.to < o.from) return toast('Проверьте даты');
+  const { made, skip } = bookCoMake(keys, o, n), rooms = [...new Set(made.map((x) => x.key))];
+  if (!made.length) return uiDialog({ title: 'Свободных мест нет', body: `<p>В комнатах ${esc(roomsTxt(keys))} блока ${esc(b)} с ${fdy(o.from)} по ${fdy(o.to)} свободных мест нет.</p>`, ok: 'Понятно', cancel: '' });
+  const ok = await uiDialog({
+    title: `Забронировать ${made.length} ${made.length === 1 ? 'место' : 'мест'} за «${esc(o.comp)}»?`, ok: 'Забронировать',
+    body: `<p>Блок <b>${esc(b)}</b>, комнаты: ${esc(roomsTxt(rooms))} · с ${fdy(o.from)} по ${fdy(o.to)}.</p>` +
+      (skip.length ? `<div class="bkw bad"><div class="bkw-h">${ico('alert', 'sm')}Нет ${n ? 'нужного числа ' : ''}свободных мест на эти даты (${skip.length})</div><div class="bkw-i">${esc(roomsTxt(skip))}</div></div>` : '') +
+      (miss.length ? `<p class="mu">Нет в блоке: ${miss.join(', ')}.</p>` : ''),
+  });
+  if (!ok) return;
+  bk().push(...made);
+  log('Бронь', `${o.comp} (компания) → ${b}: ${roomsTxt(rooms)}, мест: ${made.length}, ${o.from} — ${o.to}`);
+  save(); pBook();
+  toast(`Забронировано мест: ${made.length} в ${rooms.length} комн.`);
 }
 
 // ───────── ЗАКРЕПЛЕНИЯ ─────────
@@ -2321,9 +2386,9 @@ function pAssign() {
       ${fld('Имя', '<input id="pn">')}${fld('Фамилия', '<input id="pu">')}
       ${fld('Блок', `<select id="pb">${opts(BL())}</select>`)}${fld('Комната', '<input id="pr" placeholder="Например, 101">')}${fld('Вахта', `<select id="ps">${opts(['A', 'B'])}</select>`)}
     </div><div class="mf"><button class="b p" onclick="gPers()">Закрепить</button></div></div>
-  <div class="card"><h4>${ico('tag', 'sm')}Закрепить комнату за департаментом</h4><div class="mu">Комната будет отмечена как комната департамента.</div>
+  <div class="card"><h4>${ico('tag', 'sm')}Закрепить комнату за департаментом</h4><div class="mu">Одна комната или несколько: «101-127» — все комнаты с 101 по 127, через запятую — «101-110, 115, 201-227».</div>
     <div class="grid3">
-      ${fld('Блок', `<select id="gb">${opts(BL())}</select>`)}${fld('Комната', '<input id="gr" placeholder="Например, 101">')}
+      ${fld('Блок', `<select id="gb">${opts(BL())}</select>`)}${fld('Комнаты', '<input id="gr" placeholder="101 или 101-127">')}
       ${fld('Департамент', `<input id="gd" list="dl2"><datalist id="dl2">${depts().map((d) => `<option value="${esc(d)}">`).join('')}</datalist>`)}
     </div><div class="mf"><button class="b p" onclick="gDept()">Закрепить</button></div></div>
   </div>
@@ -2341,13 +2406,43 @@ function pAssign() {
   asgChkDraw();
   listA();
 }
-function gDept() {
-  const k = $('#gb').value + '|' + $('#gr').value.trim();
-  if (!DB.rooms[k]) return toast('Комната не найдена');
-  DB.rooms[k].dept = $('#gd').value.trim();
-  log('Закрепление', `${k} → ${DB.rooms[k].dept}`);
+// комнаты блока по записи «101-127, 130, 201-205»: { keys — есть в блоке, miss — таких номеров в блоке нет, bad — непонятные части }
+function roomsOf(b, txt) {
+  const keys = [], miss = [], bad = [], seen = new Set();
+  String(txt || '').replace(/\s*[-–—]\s*/g, '-').split(/[,;\s]+/).filter(Boolean).forEach((part) => {
+    const m = /^(\d{1,4})(?:-(\d{1,4}))?$/.exec(part);
+    if (!m) return void bad.push(part);
+    const a = +m[1], z = m[2] != null ? +m[2] : a;
+    if (z < a || z - a > 500) return void bad.push(part);
+    for (let n = a; n <= z; n++) {
+      const k = b + '|' + n;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      if (DB.rooms[k]) keys.push(k); else if (m[2] == null) miss.push(n);   // в диапазоне пропуски номеров — не ошибка
+    }
+  });
+  return { keys, miss, bad };
+}
+const roomsTxt = (L) => L.map((k) => DB.rooms[k]?.n ?? k.split('|')[1]).join(', ');
+// закрепить за департаментом одну комнату или диапазон («101-127, 130»)
+async function gDept() {
+  const b = $('#gb').value, d = $('#gd').value.trim(), { keys, miss, bad } = roomsOf(b, $('#gr').value);
+  if (bad.length) return toast('Не понял: ' + bad.join(', ') + '. Пример: 101-127, 130');
+  if (!keys.length) return toast(miss.length ? `В блоке ${b} нет комнат ${miss.join(', ')}` : 'Укажите комнату или диапазон, например 101-127');
+  const other = keys.filter((k) => DB.rooms[k].dept && DB.rooms[k].dept !== d);
+  if (keys.length > 1 || other.length) {
+    const ok = await uiDialog({
+      title: `Закрепить ${keys.length} ${keys.length === 1 ? 'комнату' : 'комнат'} за департаментом?`, ok: 'Закрепить',
+      body: `<p>Блок <b>${esc(b)}</b>: ${esc(roomsTxt(keys))} → <b>${esc(d || 'без департамента')}</b>.</p>` +
+        (other.length ? `<div class="bkw bad"><div class="bkw-h">${ico('alert', 'sm')}Уже за другим департаментом — будут перезаписаны (${other.length})</div>${other.map((k) => `<div class="bkw-i"><b>${kd(k)}</b> <span class="mu">· ${esc(DB.rooms[k].dept)}</span></div>`).join('')}</div>` : '') +
+        (miss.length ? `<p class="mu">Нет в блоке: ${miss.join(', ')} — пропущены.</p>` : ''),
+    });
+    if (!ok) return;
+  }
+  keys.forEach((k) => (DB.rooms[k].dept = d));
+  log('Закрепление', keys.length === 1 ? `${keys[0]} → ${d}` : `${b}: ${roomsTxt(keys)} → ${d} (${keys.length} комнат)`);
   save();
-  toast('Готово: ' + kd(k) + ' → ' + (DB.rooms[k].dept || 'без департамента'));
+  toast(`Готово: ${keys.length === 1 ? kd(keys[0]) : keys.length + ' комнат'} → ${d || 'без департамента'}` + (miss.length ? `. Нет в блоке: ${miss.join(', ')}` : ''));
 }
 function gPers() {
   const k = $('#pb').value + '|' + $('#pr').value.trim();
@@ -2591,16 +2686,16 @@ function pData() {
     files: `<div class="cards2">
   <div class="card edit"><h4>${ico('file', 'sm')}Импорт из Excel (ADR) ${uiTip('Читает листы блоков (A1…C4): комнаты, проживающих, «Вахта А / Вахта В», департаменты. Заменяет данные проживания — перед заменой покажет, сколько сейчас и сколько в файле, и скачает резервную копию.')}</h4>
     <div class="mu">${R ? `Сейчас: <b>${R}</b> комнат, <b>${P.length}</b> проживающих.` : 'Данных пока нет.'}</div>
-    ${fileBtn('Выбрать файл .xlsx', '.xlsx', 'importXlsx(this.files[0])', true)}</div>
+    ${impBtn('Выбрать файл .xlsx', '.xlsx', 'importXlsx(this.files[0])', true)}</div>
   <div class="card edit"><h4>${ico('users', 'sm')}Справочник сотрудников ${uiTip('Файл «Закрепления»: все закреплённые сотрудники с таб. № и компанией (лист = компания). Нужен для страницы «Сотрудники» и подстановки данных по таб. № при заселении.')}</h4>
     <div class="mu">${(DB.staff || []).length ? `Сейчас: <b>${DB.staff.length}</b> сотрудников.` : 'Не загружен.'}</div>
-    ${fileBtn('Выбрать файл .xlsx', '.xlsx', 'importStaff(this.files[0])', true)}</div>
+    ${impBtn('Выбрать файл .xlsx', '.xlsx', 'importStaff(this.files[0])', true)}</div>
   <div class="card edit"><h4>${ico('file', 'sm')}Даты выезда из WFM ${uiTip('Ставит даты выезда всем найденным проживающим (по таб. № и ФИО). Подходит и общий файл на все 3 городка — берутся строки этого городка. JSON берётся из DevTools: Network → Copy response.')}</h4>
     <div class="mu">Файл JSON из WFM.</div>
-    ${fileBtn('Выбрать файл .json', '.json', 'importWfmJson(this.files[0])')}</div>
+    ${impBtn('Выбрать файл .json', '.json', 'importWfmJson(this.files[0])')}</div>
   <div class="card edit"><h4>${ico('users', 'sm')}People On Board ${uiTip('Выгрузка жильцов из системы заявок (People_On_Board_List.xlsx), можно общий файл на 3 городка — берутся строки этого городка. Ставит даты заезда и выезда; комнату из POB (закреплённую) сверяет с закреплениями ADR; показывает, кого нет в ADR и кого нет в POB; заезды сегодня и позже — бронями.')}</h4>
     <div class="mu">Файл People_On_Board_List.xlsx.</div>
-    ${fileBtn('Выбрать файл .xlsx', '.xlsx', 'importPob(this.files[0])')}</div>
+    ${impBtn('Выбрать файл .xlsx', '.xlsx', 'importPob(this.files[0])')}</div>
   </div>`,
     out: `<div class="cards2">
   <div class="card"><h4>${ico('down', 'sm')}Отчёт в Excel (формат ADR) ${uiTip('Весь лагерь в формате ADR. Чтобы выгрузить один департамент или компанию — выберите их на дашборде.')}</h4>
@@ -2609,7 +2704,7 @@ function pData() {
   <div class="card"><h4>${ico('db', 'sm')}Резервная копия ${uiTip('Полная копия базы в файле JSON. Восстановление из файла заменит текущие данные; история изменений при этом сохраняется.')}</h4>
     <div class="mu">Копия всей базы в JSON.</div>
     <div class="row" style="margin-bottom:0"><button class="b ro-ok" onclick="backup()">${ico('down', 'sm')}Скачать копию</button>
-    ${fileBtn('Восстановить из файла', '.json', 'restore(this.files[0])')}</div></div>
+    ${impBtn('Восстановить из файла', '.json', 'restore(this.files[0])')}</div></div>
   <div class="card edit${dup.total ? ' acc' : ''}"><h4>${ico('users', 'sm')}Дубли ${uiTip('Одинаковые записи: проживающий — та же комната и ФИО; закрепление — комната, ФИО и вахта; бронь — комната, ФИО и даты; Enclosement — день, направление и таб. №. Из каждой группы остаётся одна запись, пустые поля дополняются из удаляемых.')}</h4>
     <div class="mu">${dup.total ? `Найдено повторов: <b>${dup.total}</b> — проживающие ${dup.people.length}, закрепления ${dup.assign.length}, брони ${dup.book.length}, Enclosement ${dup.enc.length}.` : 'Повторов не найдено.'}</div>
     ${dup.total ? `<button class="b p" onclick="dupClean()">Убрать дубли</button>` : ''}</div>
@@ -2643,8 +2738,8 @@ function histCard() {
     ${fld('Кто', `<select onchange="HS.u=this.value;HS.n=100;histDraw()"><option value="">Все</option>${U.map((e) => `<option value="${esc(e)}" ${HS.u === e ? 'selected' : ''}>${esc(e ? userName(e) : 'Без автора (раньше)')}</option>`).join('')}</select>`)}
     ${fld('С', `<input type="date" value="${HS.from}" onchange="HS.from=this.value;HS.n=100;histDraw()">`, 'sm')}
     ${fld('По', `<input type="date" value="${HS.to}" onchange="HS.to=this.value;HS.n=100;histDraw()">`, 'sm')}
-    <button class="b" style="align-self:flex-end" onclick="histXlsx()">${ico('down', 'sm')}Скачать в Excel</button></div>
-  ${(() => { const n = uiHistNow(DB).length, c = DB.histCut; return `<div class="mu" style="margin:-4px 0 10px">Событий: <b>${n}</b> из ${HIST_LIM}.${c && c.at ? ` Прошлый архив: ${histT(c.when || c.at)}${c.by ? ', ' + esc(userName(c.by)) : ''} (${c.n} событий).` : ''}${n && canEdit() ? ` <a href="#" onclick="uiHistArchive();return false">Скачать архив и начать заново</a>` : ''}</div>`; })()}
+    ${uiAdmOnly() ? '' : `<button class="b" style="align-self:flex-end" onclick="histXlsx()">${ico('down', 'sm')}Скачать в Excel</button>`}</div>
+  ${(() => { const n = uiHistNow(DB).length, c = DB.histCut; return `<div class="mu" style="margin:-4px 0 10px">Событий: <b>${n}</b> из ${HIST_LIM}.${c && c.at ? ` Прошлый архив: ${histT(c.when || c.at)}${c.by ? ', ' + esc(userName(c.by)) : ''} (${c.n} событий).` : ''}${n && canEdit() && !uiAdmOnly() ? ` <a href="#" onclick="uiHistArchive();return false">Скачать архив и начать заново</a>` : ''}${uiAdmOnly() ? ' Скачать и очистить историю может только администратор.' : ''}</div>`; })()}
   <div id="hist-l"></div>`;
 }
 function histWho(u) {
@@ -2722,6 +2817,7 @@ function backup() {
   a.click();
 }
 function restore(f) {
+  if (!f || !impOk()) return;
   const r = new FileReader();
   r.onload = (e) => {
     try {
@@ -2746,8 +2842,8 @@ function restore(f) {
 function pSearch() {
   S.qOt = S.qOt || '';
   $('#main').innerHTML = `<div class="card warn edit"><h4>${ico('clock', 'sm')}Овертайм — продлить проживание</h4>
-    <div class="mu">Найдите сотрудника по ФИО или табельному номеру.</div>
-    <div class="srch" style="margin:0;max-width:420px">${ico('search', 'sm')}<input type="text" placeholder="ФИО или таб. №" value="${esc(S.qOt)}" oninput="S.qOt=this.value;runSearch()"></div>
+    <div class="mu">Найдите сотрудника по ФИО (латиницей или кириллицей, можно с опечаткой), таб. № или комнате, выберите дату и, если нужно, другую свободную комнату. Комнату не выбрали — остаётся в своей.</div>
+    <div class="srch" style="margin:0;max-width:420px">${ico('search', 'sm')}<input type="text" placeholder="ФИО, таб. № или комната" value="${esc(S.qOt)}" oninput="S.qOt=this.value;S.otSel=null;otDraw()"></div>
     <div id="ot-person-result"></div></div>
   <h3>Свободные места</h3>
   <div class="bar">${fld('С даты', `<input type="date" id="sf" value="${today()}" onchange="runSearch()">`, 'sm')}
@@ -2759,16 +2855,65 @@ function pSearch() {
   runSearch();
 }
 
+// ───────── ОВЕРТАЙМ ─────────
+// Умный поиск (латиница / кириллица, опечатки, порядок слов, таб. №, комната), у выбранного — дата продления
+// и комната на овертайм: не выбрана — остаётся в своей; выбрана — переселяется в свободную на эти даты комнату.
+function otDraw() {
+  const q = (S.qOt || '').trim(), el = $('#ot-person-result');
+  if (!el) return;
+  if (!q) { el.innerHTML = ''; return; }
+  const L = DB.people.map((p) => [p, uiFind(q, nm(p) + ' ' + (p.emp || '') + ' ' + kd(p.key) + ' ' + (p.comp || ''))]).filter((x) => x[1]).sort((a, b) => b[1] - a[1]).slice(0, 30).map((x) => x[0]);
+  if (!L.length) { el.innerHTML = '<div class="mu" style="margin-top:12px">Сотрудник не найден</div>'; return; }
+  if (L.length === 1) S.otSel = L[0].id;
+  const sel = L.find((p) => p.id == S.otSel);
+  el.innerHTML = `<div class="lst" style="margin:14px 0 0">${L.map((p) => `<div class="it k${sel === p ? ' on' : ''}" onclick="S.otSel=${p.id};otDraw()"><b>${esc(nm(p))}</b><span class="mu">таб. № ${esc(p.emp) || '—'}</span><span>${kd(p.key)}</span>
+      <span class="mu">выезд ${fd(p.out)}</span>${chip(p)}<span style="margin-left:auto"></span>${sel === p ? '' : '<button class="b s">Выбрать</button>'}</div>${sel === p ? otPanel(p) : ''}`).join('')}</div>`;
+  if (sel) otRooms(sel.id);
+}
+const otBase = (p) => (p.out && diff(p.out) >= 0 ? p.out : today());
+function otPanel(p) {
+  const to = S.otTo && S.otTo > otBase(p) && S.otFor == p.id ? S.otTo : addDays(otBase(p), 1);
+  return `<div class="card ot-p" onclick="event.stopPropagation()" style="margin:6px 0 10px">
+    <div class="grid3">${fld('Продлить до', `<input id="ot-to" type="date" value="${to}" min="${addDays(otBase(p), 1)}" onchange="S.otTo=this.value;S.otFor=${p.id};otRooms(${p.id})">`)}
+      <div class="fld"><span>Быстро</span><div class="row" style="margin:0;gap:4px">${[1, 3, 7, 14].map((n) => `<button class="b s" onclick="S.otTo='${addDays(otBase(p), n)}';S.otFor=${p.id};otDraw()">+${n} дн.</button>`).join('')}</div></div>
+      ${fld('Комната на овертайм', `<select id="ot-room"></select>`)}</div>
+    <div class="mf"><button class="b p" onclick="otGo(${p.id})">${ico('clock', 'sm')}Продлить</button></div></div>`;
+}
+// свободные на период овертайма комнаты (сегодня — новая дата выезда): сначала своего департамента
+function otRooms(id) {
+  const p = DB.people.find((x) => x.id == id), sel = $('#ot-room');
+  if (!p || !sel) return;
+  const to = $('#ot-to').value || addDays(otBase(p), 1), t0 = today(), dep = p.dept || DB.rooms[p.key]?.dept || '';
+  const I = idx(DB.people);                          // в комнате уже двое (даже если у кого-то выезд прошёл) — не предлагаем
+  const L = Object.values(DB.rooms).filter((r) => r.key !== p.key && !uiRoomSt(r) && (I[r.key] || []).length < 2 && freeAt(r.key, t0, to) >= 1)
+    .map((r) => ({ r, m: dep && r.dept === dep ? 0 : 1, fr: freeAt(r.key, t0, to) }))
+    .sort((a, b) => a.m - b.m || a.r.b.localeCompare(b.r.b, 0, { numeric: true }) || a.r.n - b.r.n).slice(0, 300);
+  sel.innerHTML = `<option value="">Остаётся в своей — ${kd(p.key)}</option>` + L.map((x) => `<option value="${x.r.key}">${kd(x.r.key)} · ${x.fr === 2 ? '2 места' : '1 место'}${x.r.dept ? ' · ' + esc(x.r.dept) : ''}</option>`).join('');
+}
+async function otGo(id) {
+  const p = DB.people.find((x) => x.id == id);
+  if (!p) return;
+  const to = $('#ot-to').value, k = $('#ot-room').value, n0 = p.out;
+  if (!to || to <= otBase(p)) return toast(`Укажите дату позже ${p.out && diff(p.out) >= 0 ? 'текущей даты выезда ' + fd(p.out) : 'сегодняшней'}`);
+  if (k) {
+    if (DB.people.filter((x) => x.key == k).length >= 2 || freeAt(k, today(), to) < 1) return toast('В комнате ' + kd(k) + ' уже нет мест — выберите другую');
+    const ok = await uiDialog({ title: 'Овертайм с переселением?', ok: 'Продлить и переселить',
+      body: `<p><b>${esc(nm(p))}</b>: выезд ${fdy(to)}, переселение <b>${kd(p.key)} → ${kd(k)}</b>.</p>` });
+    if (!ok) return;
+    const from = p.key;
+    p.key = k; p.mvFrom = from; p.mvAt = new Date().toISOString(); delete p.third;
+    p.out = to;
+    log('Овертайм', `${nm(p)} до ${to}, переселён ${kd(from)} → ${kd(k)}${n0 ? ' (было до ' + n0 + ')' : ''}`);
+  } else {
+    p.out = to;
+    log('Овертайм', `${nm(p)} до ${to} в своей комнате ${kd(p.key)}${n0 ? ' (было до ' + n0 + ')' : ''}`);
+  }
+  S.otTo = ''; S.otSel = null;
+  refresh();
+  toast(`Продлено до ${fd(to)}` + (k ? ' · комната ' + kd(k) : '') + (!k && bk().some((b) => b.key == p.key && bOver(b, today(), to)) ? ' · ⚠ пересекается с бронью' : ''));
+}
 function runSearch() {
-  const otQ = (S.qOt || '').trim().toLowerCase();
-  if (otQ) {
-    const people = DB.people.filter((p) => (nm(p) + ' ' + p.emp).toLowerCase().includes(otQ)).slice(0, 30);
-    $('#ot-person-result').innerHTML = people.length
-      ? `<div class="lst" style="margin:14px 0 0">${people.map((p) => `<div class="it"><b>${esc(nm(p))}</b><span class="mu">таб. № ${esc(p.emp) || '—'}</span><span>${kd(p.key)}</span>
-          <span class="mu">выезд ${fd(p.out)}</span>${chip(p)}<span style="margin-left:auto"></span>
-          ${[1, 3, 7, 14].map((n) => `<button class="b s" onclick="ext(${p.id},${n});runSearch()">+${n} дн.</button>`).join('')}</div>`).join('')}</div>`
-      : '<div class="mu" style="margin-top:12px">Сотрудник не найден</div>';
-  } else $('#ot-person-result').innerHTML = '';
+  otDraw();
 
   const f = $('#sf').value || today(),
     d = $('#sd').value,
@@ -2938,6 +3083,7 @@ function wfmMatch(rows, people) {
 }
 function importWfmJson(file) {
   if (!file) return;
+  if (!impOk()) return;
   const reader = new FileReader();
   reader.onload = async (ev) => {
     try {
@@ -3319,6 +3465,7 @@ function pobParse(raw) {
 }
 function importPob(file) {
   if (!file) return;
+  if (!impOk()) return;
   if (!canEdit()) return toast('Режим просмотра: изменять данные нельзя');
   const reader = new FileReader();
   reader.onload = async (ev) => {

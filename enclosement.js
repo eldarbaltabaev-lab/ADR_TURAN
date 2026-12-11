@@ -90,6 +90,7 @@ function render() {
     ${isToday ? '' : `<button class="b g ro-ok" onclick="S.date=today();render()">Сегодня</button>`}
     <span class="sp"></span>
     <label class="b p">${ico('up', 'sm')}Импорт файла за день<input type="file" class="hid" accept=".xlsx" onchange="importXlsx(this.files[0]);this.value=''"></label>
+    ${all.length ? `<button class="b ro-ok" onclick="openPrint()">${ico('file', 'sm')}Печать</button>` : ''}
     <button class="b" onclick="openTravel()">${ico('cal', 'sm')}Travel-календарь</button>
     <button class="b" onclick="openAdd()">${ico('plus', 'sm')}Добавить вручную</button>
     ${all.length ? `<button class="b d" onclick="clearDay()">${ico('x', 'sm')}Очистить день</button>` : ''}
@@ -418,6 +419,74 @@ async function clearDay() {
   toast('Очищено');
 }
 function report() { return uiEncReport(DB, S.date); }
+
+// ───────── ПЕЧАТЬ: листы для подписи (по шаблонам ресепшена) ─────────
+// Лист 1 — все, кроме Eurasia Service Solutions (EUSS): прибытие — «Акт приема-передачи ключей», отправление — «Жөнелту».
+// Лист 2 — только EUSS, их шаблон («Келу» / «Жөнелту» с названием компании).
+// № — тот же, что в Enclosement; переведённые в другой ВГ печатаются на своём месте по номеру (в «Комнате» — название городка).
+const PR_EUSS = /eurasia\s*service|(^|[^a-z])euss([^a-z]|$)/i;
+const PR_ACT = 'ТОО "KAZ Minerals Aktogay" (КАЗ Минералз Актогай) (далее-Компания) передает нижеподписавшимся жильцам во временное пользование ключи от жилых помещений расположенных на территории Компании.  \nВ период проживания жильцы ответственны за сохранность ключей бережное отношение к имуществу Компании за своевременную сдачу ключей на ресепшн при отъезде а также за незамедлительное информирование Ресепшиониста в случае утери либо порчи ключа.\n Подписанием настоящего Акта приема-передачи жильцы выражают согласие на удержание стоимости сердцевины замка в размере 6 190 (шесть тысяч сто девяносто) тенге в случае утери ключа согласно инструкции КМА-118-И от 23.08.2024 «Инструкция по управлению ключами в вахтовых городках».';
+function encPrintHtml(type) {
+  const isIn = type === 'in', D = fmtD(S.date);
+  const L = DB.enc.filter((e) => e.date === S.date && !e.del && e.type === type).sort((a, b) => a.n - b.n);
+  const fio = (e) => [e.sur, e.name, e.mid].filter(Boolean).join(' ') || full(e);
+  const room = (e) => (vgOf(e) ? vgT(e.vg) + (e.vgRoom ? ' ' + e.vgRoom : '') : [e.block, e.room].filter(Boolean).join('-'));
+  const eu = L.filter((e) => PR_EUSS.test(e.comp || '')), main = L.filter((e) => !PR_EUSS.test(e.comp || ''));
+  const td = (v, c = '') => `<td${c ? ` class="${c}"` : ''}>${esc(v == null ? '' : String(v))}</td>`;
+  const pages = [];
+  if (main.length) {
+    const cols = isIn ? [['№', 6], ['Ф.И.О Жильца', 40], ['ТАБ. Номер', 20], ['Подпись', 18], ['Комната', 16]] : [['№', 8], ['Ф.И.О Жильца', 42], ['ТАБ. Номер', 30], ['Подпись', 20]];
+    pages.push(`<section>${isIn ? `<h1>АКТ ПРИЕМА-ПЕРЕДАЧИ КЛЮЧЕЙ</h1><div class="pl">(П.Актогай)</div><div class="dt">${D}</div><div class="act">${esc(PR_ACT).replace(/\n/g, '<br>')}</div>` : '<h1>ЖӨНЕЛТУ/ ОТПРАВЛЕНИЕ/ DEPARTURE</h1>'}
+      <div class="dl"><span>${isIn ? 'Дата заезда:' : 'Дата выезда:'}</span><b>${D}</b></div>
+      <table><colgroup>${cols.map(([, w]) => `<col style="width:${w}%">`).join('')}</colgroup><thead><tr>${cols.map(([t]) => `<th>${t}</th>`).join('')}</tr></thead>
+      <tbody>${main.map((e) => `<tr>${td(e.n, 'n')}${td(fio(e))}${e.emp ? td(e.emp, 'n') : td(e.comp || '', 'cmp')}<td></td>${isIn ? td(room(e), 'n') : ''}</tr>`).join('')}</tbody></table></section>`);
+  }
+  if (eu.length) {
+    pages.push(`<section><h1>${isIn ? 'КЕЛУ/ ПРИБЫТИЕ/ ARRIVAL' : 'ЖӨНЕЛТУ/ ОТПРАВЛЕНИЕ/ DEPARTURE'}</h1><div class="co">ТОО EURASIA SERVICE SOLUTIONS</div>
+      <div class="dl"><span>${isIn ? 'Дата заезда:' : 'Дата выезда:'}</span><b>${D}</b></div>
+      <table><colgroup><col style="width:7%"><col style="width:45%"><col style="width:24%"><col style="width:24%"></colgroup><thead><tr><th>№</th><th>Ф.И.О Жильца</th><th>Компания</th><th>Подпись</th></tr></thead>
+      <tbody>${eu.map((e) => `<tr>${td(e.n, 'n')}${td(fio(e))}${td('EUSS', 'n')}<td></td></tr>`).join('')}</tbody></table></section>`);
+  }
+  if (!pages.length) return '';
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${isIn ? 'Прибытие' : 'Отправление'} ${D}</title><style>
+    @page { size: A4 portrait; margin: 12mm 10mm }
+    body { font: 11pt Arial, sans-serif; color: #000; margin: 0 }
+    section + section { page-break-before: always }
+    h1 { font-size: 14pt; text-align: center; margin: 0 0 6px }
+    .pl, .co { text-align: center; font-weight: bold; margin-bottom: 4px }
+    .dt { text-align: right; margin-bottom: 6px }
+    .act { font-size: 9pt; text-align: justify; border: 1px solid #000; padding: 6px; margin-bottom: 8px; line-height: 1.3 }
+    .dl { margin: 6px 0; font-weight: bold } .dl span { margin-right: 10px }
+    table { width: 100%; border-collapse: collapse; table-layout: fixed }
+    thead { display: table-header-group } tr { page-break-inside: avoid }
+    th, td { border: 1px solid #000; padding: 3px 5px; height: 22px; vertical-align: middle; word-wrap: break-word }
+    th { font-weight: bold; background: #eee; -webkit-print-color-adjust: exact; print-color-adjust: exact }
+    td.n { text-align: center } td.cmp { text-align: center; font-size: 8pt }
+  </style></head><body>${pages.join('')}</body></html>`;
+}
+function encPrint(type) {
+  closePicker();
+  const html = encPrintHtml(type);
+  if (!html) return toast(`На ${fmtD(S.date)} ${type === 'in' ? 'прибытий' : 'отправлений'} нет`);
+  let f = document.getElementById('prf');
+  if (f) f.remove();
+  f = document.createElement('iframe'); f.id = 'prf';
+  f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
+  document.body.appendChild(f);
+  const d = f.contentWindow.document;
+  d.open(); d.write(html); d.close();
+  setTimeout(() => { f.contentWindow.focus(); f.contentWindow.print(); }, 200);
+}
+function openPrint() {
+  let pk = document.getElementById('pk');
+  if (!pk) { pk = document.createElement('div'); pk.id = 'pk'; pk.className = 'pk'; pk.onclick = (e) => { if (e.target === pk) closePicker(); }; document.body.appendChild(pk); }
+  const all = DB.enc.filter((e) => e.date === S.date && !e.del), n = (t) => all.filter((e) => e.type === t).length;
+  pk.innerHTML = `<div class="pkb" style="max-width:460px"><div class="row"><b class="big">Печать за ${fmtD(S.date)}</b><button class="b g ic ro-ok" style="margin-left:auto" title="Закрыть" onclick="closePicker()">${ico('x')}</button></div>
+    <div class="mu" style="margin-bottom:12px">Листы для подписи: все, кроме EUSS, — на одном листе, EUSS — на отдельном. Номера — как в Enclosement.</div>
+    <div class="row" style="gap:8px"><button class="b p ro-ok" onclick="encPrint('in')" ${n('in') ? '' : 'disabled'}>${ico('bus', 'sm')}Прибытие (${n('in')})</button>
+    <button class="b p ro-ok" onclick="encPrint('out')" ${n('out') ? '' : 'disabled'}>${ico('out', 'sm')}Отправление (${n('out')})</button></div></div>`;
+  pk.style.display = 'block';
+}
 function reportPlain() {
   const rows = DB.enc.filter((e) => e.date === S.date && !e.del).sort((a, b) => a.type.localeCompare(b.type) || a.n - b.n)
     .map((e) => ({ 'Тип': e.type === 'in' ? 'Прибытие' : 'Отправление', '№': e.n, 'Время': e.time, 'Имя': e.name, 'Фамилия': e.sur, 'Таб. №': e.emp, 'Компания': e.comp, 'Блок': e.block, 'Комната': e.room, 'ВГ': vgOf(e) ? vgT(e.vg) + (e.vgRoom ? ' ' + e.vgRoom : '') : CAMP.title, 'Отмечен': e.done ? 'да' : 'нет' }));
