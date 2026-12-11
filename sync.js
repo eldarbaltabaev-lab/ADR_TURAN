@@ -6,6 +6,8 @@
 // Вкладки передают друг другу только изменённые записи (BroadcastChannel), а в облако каждая отправляет только
 // то, что изменили в ней самой. Всю базу из localStorage вкладки друг у друга не перечитывают: раньше вкладка
 // со старой копией затирала свежие записи и отправляла в облако старые версии — чужие правки откатывались.
+// логотип — рядом с sync.js: сайты Перманента и Кереге загружают код с сайта Турана
+const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '').replace(/[^/?#]*([?#].*)?$/, '');
 (function () {
   const SB_URL = 'https://icvivxzjqegkmyblohxm.supabase.co';
   const SB_KEY = 'sb_publishable_TNIXU5f0j7TTGeeYAjbopQ_55Rt2mq_';
@@ -600,23 +602,60 @@
     let o = document.getElementById('sb-login');
     if (!o) {
       o = document.createElement('div'); o.id = 'sb-login';
-      o.style.cssText = 'position:fixed;inset:0;z-index:9999;background:var(--bg,#0d1117);display:flex;align-items:center;justify-content:center';
       document.body.appendChild(o);
     }
     const prev = document.getElementById('sb-e')?.value || '';
     // <form>: Enter в любом поле — вход
-    o.innerHTML = `<form class="card" style="width:340px;padding:26px" onsubmit="event.preventDefault();sbLogin()">
-      <div class="big" style="margin-bottom:16px">${CAMP.name} CAMP — вход</div>
-      <input id="sb-e" type="email" placeholder="Почта" style="width:100%;margin-bottom:10px" autocomplete="username" required>
-      <input id="sb-p" type="password" placeholder="Пароль" style="width:100%;margin-bottom:14px" autocomplete="current-password" required>
-      <button id="sb-go" type="submit" class="b p" style="width:100%">Войти</button>
-      <div class="mu" style="margin-top:6px;text-align:center">или нажмите Enter</div>
-      <div class="mu" style="margin-top:10px;color:var(--rd,#f75f5f)">${msg || ''}</div></form>`;
+    // экран входа в фирменном стиле ТОО «EURASIA SERVICE SOLUTIONS» (стили — styles.css, раздел «Экран входа»)
+    o.innerHTML = `<div class="lg-arc lg-a1"></div><div class="lg-arc lg-a2"></div>
+      <div class="lg-wrap">
+        <div class="lg-info"><div class="lg-co">ТОО «EURASIA SERVICE SOLUTIONS»</div>
+          <div class="lg-adr">ADR</div><div class="lg-sub">Система управления и учёта проживания в вахтовых городках</div><div class="lg-bar"></div>
+          <div class="lg-pts">Turan · Permanent · Kerege<br>Расселение · Enclosement · Отчёты</div></div>
+        <form class="lg-card" onsubmit="event.preventDefault();sbLogin()">
+          <img class="lg-logo" src="${SB_ASSETS}eurasia-logo.png" alt="Eurasia Service Solutions">
+          <div class="lg-ttl">Вход в систему</div><div class="lg-hint">Вахтовый городок ${CAMP.name}. Войдите с учётной записью, выданной администратором.</div>
+          <label class="lg-f"><span>Почта</span><input id="sb-e" type="email" autocomplete="username" required></label>
+          <label class="lg-f"><span>Пароль</span><input id="sb-p" type="password" autocomplete="current-password" required></label>
+          <button id="sb-go" type="submit" class="lg-go">Войти</button>
+          <div id="sb-m" class="lg-msg">${msg || ''}</div></form></div>
+      <div class="lg-ft">© ${new Date().getFullYear()} ТОО «EURASIA SERVICE SOLUTIONS» · ADR</div>`;
     const e = document.getElementById('sb-e');
     e.value = prev;
     (prev ? document.getElementById('sb-p') : e).focus();
+    e.addEventListener('input', () => { const k = e.value.trim().toLowerCase(); if (lkLeft(k)) lkShow(k); else { clearInterval(lkTimer); const b = document.getElementById('sb-go'); if (b) b.disabled = false; } });
+    const k0 = prev.trim().toLowerCase(); if (k0 && lkLeft(k0)) lkShow(k0);
   }
   let logging = false, booted = false;
+  // ограничение попыток входа на этом компьютере (по почте): 5 неверных паролей подряд → пауза 1 минута,
+  // каждая следующая неудача удваивает паузу (2, 4, 8 … до 30 минут). Успешный вход сбрасывает счётчик.
+  // Защита на сервере — Supabase → Authentication → Rate Limits (см. README).
+  const LK_KEY = 'adr_login_lock', LK_FREE = 5, LK_MAX = 30 * 60000;
+  const lkAll = () => { try { return JSON.parse(localStorage.getItem(LK_KEY)) || {}; } catch (_) { return {}; } };
+  const lkPut = (a) => { try { localStorage.setItem(LK_KEY, JSON.stringify(a)); } catch (_) {} };
+  const lkGet = (e) => lkAll()[e] || { n: 0, until: 0 };
+  const lkLeft = (e) => Math.max(0, lkGet(e).until - Date.now());
+  function lkFail(e) {
+    const a = lkAll(), r = a[e] || { n: 0, until: 0 };
+    r.n++; r.at = Date.now();
+    if (r.n >= LK_FREE) r.until = Date.now() + Math.min(LK_MAX, 60000 * 2 ** (r.n - LK_FREE));
+    a[e] = r; lkPut(a); return r;
+  }
+  const lkOk = (e) => { const a = lkAll(), n = (a[e] || {}).n || 0; delete a[e]; lkPut(a); return n; };
+  const lkFmt = (ms) => { const s = Math.ceil(ms / 1000); return s >= 60 ? Math.floor(s / 60) + ' мин ' + String(s % 60).padStart(2, '0') + ' с' : s + ' с'; };
+  let lkTimer = null;
+  function lkShow(e) {                                // обратный отсчёт на форме, кнопка «Войти» выключена
+    clearInterval(lkTimer);
+    const tick = () => {
+      const left = lkLeft(e), btn = document.getElementById('sb-go'), m = document.getElementById('sb-m');
+      if (!btn || !m || (document.getElementById('sb-e')?.value.trim().toLowerCase() || '') !== e) { clearInterval(lkTimer); if (btn && !logging) btn.disabled = false; return; }
+      if (!left) { clearInterval(lkTimer); btn.disabled = false; m.textContent = 'Можно попробовать ещё раз.'; return; }
+      btn.disabled = true;
+      m.textContent = `Слишком много неверных попыток. Вход для ${e} — через ${lkFmt(left)}.`;
+    };
+    tick(); lkTimer = setInterval(tick, 1000);
+  }
+  window.__sbLock = { get: lkGet, left: lkLeft, reset: () => lkPut({}) };
   const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
   function signedIn(user) {
     if (booted) return;
@@ -630,6 +669,8 @@
     if (logging) return;
     const login = document.getElementById('sb-e').value.trim(), password = document.getElementById('sb-p').value;
     if (!login || !password) return showLogin('Введите почту и пароль');
+    const key = login.toLowerCase();
+    if (lkLeft(key)) return lkShow(key);
     const btn = document.getElementById('sb-go');
     logging = true;
     if (btn) { btn.disabled = true; btn.textContent = 'Вход…'; }
@@ -637,8 +678,17 @@
       email = login.toLowerCase();
       const { data, error } = await withTimeout(sb.auth.signInWithPassword({ email: login, password }), 20000);
       if (booted) return;
-      if (error) return showLogin(/invalid/i.test(error.message) ? 'Неверная почта или пароль' : 'Не удалось войти: ' + error.message);
+      if (error && /invalid/i.test(error.message)) {
+        const r = lkFail(key);
+        showLogin(r.until > Date.now() ? '' : `Неверная почта или пароль${r.n >= 2 ? ` (попытка ${r.n}; после ${LK_FREE}-й — пауза)` : ''}`);
+        if (r.until > Date.now()) lkShow(key);
+        return;
+      }
+      if (error && /rate limit|too many/i.test(error.message)) return showLogin('Сервер временно закрыл вход после множества попыток с этого адреса. Подождите несколько минут.');
+      if (error) return showLogin('Не удалось войти: ' + error.message);
+      const was = lkOk(key);
       signedIn(data.user);
+      if (was) setTimeout(() => window.toast && toast(`Перед входом было неверных паролей: ${was}`), 1500);
     } catch (e) {
       if (booted) return;
       console.warn('sync: вход', e);
@@ -734,6 +784,6 @@
     if (data && data.session) signedIn(data.session.user); else showLogin();
   }
   // для тестов
-  window.__sbTest = { stab, rowsOf, applyCloud, boot, onRemote, pushTable, mergeRec, setClient: (c) => { sb = c; }, snap: () => SNAP, local: () => LOCAL, peer: () => PEER, setReady: (v) => { ready = v; }, setEmail: (e) => { email = e; computeRole(); }, flush: () => doPush(), busy: () => !!(pushTimer || pushing || flushTimer || booting), state: () => ({ ready, pushing, pushFailed, booting, avail: { ...avail } }) };
+  window.__sbTest = { showLogin, stab, rowsOf, applyCloud, boot, onRemote, pushTable, mergeRec, setClient: (c) => { sb = c; }, snap: () => SNAP, local: () => LOCAL, peer: () => PEER, setReady: (v) => { ready = v; }, setEmail: (e) => { email = e; computeRole(); }, flush: () => doPush(), busy: () => !!(pushTimer || pushing || flushTimer || booting), state: () => ({ ready, pushing, pushFailed, booting, avail: { ...avail } }) };
   if (!window.__SB_NO_START) start();
 })();

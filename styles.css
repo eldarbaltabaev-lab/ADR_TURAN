@@ -1,5 +1,5 @@
 /* Turan Camp — интерфейс
-   Шрифт Roboto, спокойная нейтральная палитра, один акцентный цвет.
+   Шрифт Inter, спокойная нейтральная палитра, один акцентный цвет.
    Имена переменных (--bg, --sf, --cd, --bd, --ac, --gr, --rd, --yl, --tx, --mu) используются в JS — не переименовывать. */
 :root {
   --bg: #f4f6f9;
@@ -38,7 +38,7 @@
 html { -webkit-text-size-adjust: 100% }
 body {
   background: var(--bg); color: var(--tx);
-  font: 400 14px/1.5 'Roboto', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font: 400 14px/1.5 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
   font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
 }
@@ -506,3 +506,36 @@ body:not(.adm) #side nav button[data-p="admin"] { display: none }
 .imp-no { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px }
 .bk-who .pill { cursor: pointer }
 .ot-p .grid3 { align-items: end }
+
+/* ── Экран входа (фирменный стиль ТОО «EURASIA SERVICE SOLUTIONS», цвета из логотипа) ── */
+#sb-login { position: fixed; inset: 0; z-index: 9999; display: flex; flex-direction: column; align-items: center; justify-content: center; overflow: hidden;
+  background: radial-gradient(ellipse at 30% 20%, #123a66 0%, #0b2545 45%, #06162b 100%); font-family: 'Inter', system-ui, sans-serif; padding: 24px }
+#sb-login .lg-arc { position: absolute; border-radius: 50%; border: 3px solid transparent; pointer-events: none }
+#sb-login .lg-a1 { width: 1300px; height: 1300px; left: -500px; top: -420px; border-top-color: rgba(7, 148, 199, .45); border-left-color: rgba(7, 148, 199, .2); transform: rotate(-20deg) }
+#sb-login .lg-a2 { width: 1500px; height: 1500px; right: -700px; bottom: -900px; border-top-color: rgba(255, 255, 255, .12); transform: rotate(30deg) }
+#sb-login .lg-wrap { display: flex; width: 1000px; max-width: 100%; border-radius: 14px; overflow: hidden; box-shadow: 0 30px 80px rgba(0, 0, 0, .45); position: relative }
+#sb-login .lg-info { flex: 1; background: rgba(255, 255, 255, .06); backdrop-filter: blur(6px); color: #fff; padding: 52px 48px; border: 1px solid rgba(255, 255, 255, .1); border-right: 0; display: flex; flex-direction: column }
+#sb-login .lg-co { font-size: 12px; letter-spacing: 2px; color: #a9bdd6 }
+#sb-login .lg-adr { font-size: 56px; font-weight: 700; letter-spacing: 3px; margin-top: 56px; line-height: 1.1 }
+#sb-login .lg-sub { font-size: 21px; line-height: 1.4; color: #d4e1f0; margin-top: 14px }
+#sb-login .lg-bar { width: 56px; height: 4px; background: #0794c7; margin: 26px 0 }
+#sb-login .lg-pts { margin-top: auto; font-size: 14px; color: #a9bdd6; line-height: 2 }
+#sb-login .lg-card { width: 440px; flex: none; background: #fff; padding: 44px 44px 36px; color: #1b2330 }
+#sb-login .lg-logo { height: 92px; display: block; margin: 0 auto 28px }
+#sb-login .lg-ttl { font-size: 22px; font-weight: 600; margin-bottom: 4px }
+#sb-login .lg-hint { color: #6b7687; font-size: 13px; margin-bottom: 24px }
+#sb-login .lg-f { display: block; margin-bottom: 16px }
+#sb-login .lg-f span { display: block; font-size: 13px; font-weight: 500; color: #3d4757; margin-bottom: 6px }
+#sb-login .lg-f input { width: 100%; height: 46px; border: 1px solid #cfd6e0; border-radius: 8px; padding: 0 14px; font: inherit; font-size: 15px; background: #fff; color: #1b2330 }
+#sb-login .lg-f input:focus { outline: none; border-color: #014a84; box-shadow: 0 0 0 3px rgba(1, 74, 132, .15) }
+#sb-login .lg-go { width: 100%; height: 48px; border: 0; border-radius: 8px; background: #014a84; color: #fff; font: inherit; font-size: 15px; font-weight: 600; letter-spacing: .3px; cursor: pointer; margin-top: 8px }
+#sb-login .lg-go:hover:not(:disabled) { background: #013a69 }
+#sb-login .lg-go:disabled { background: #8aa3bd; cursor: default }
+#sb-login .lg-msg { min-height: 20px; margin-top: 12px; font-size: 13px; color: #d64545 }
+#sb-login .lg-ft { position: absolute; bottom: 24px; left: 0; right: 0; text-align: center; color: #8ea6c4; font-size: 13px }
+@media (max-width: 860px) {
+  #sb-login .lg-info { display: none }
+  #sb-login .lg-card { width: 100%; max-width: 440px; border-radius: 14px; padding: 32px 24px }
+  #sb-login .lg-wrap { width: auto; background: none }
+  #sb-login .lg-ft { position: static; margin-top: 20px }
+}
