@@ -21,6 +21,9 @@ const toast = (m) => { const t = $('#toast'); t.textContent = m; t.style.display
 // история изменений: кто, когда, что (ui.js → uiLog)
 const log = (a, d, soc) => uiLog(a, d, soc);
 const full = (x) => (x.name + ' ' + x.sur).trim();
+// табельный №: без пробелов и ведущих нулей («0123» = «123»)
+const ne = (e) => String(e ?? '').trim().replace(/\.0$/, '').replace(/\s+/g, '').replace(/^0+(?=\d)/, '').toLowerCase();
+const sameEmp = (a, b) => !!ne(a) && ne(a) === ne(b);
 const same = (a, b) => full(a).toLowerCase() === full(b).toLowerCase();
 const key = (e) => String(e.block || '').trim().toUpperCase() + '|' + String(e.room || '').trim();
 const S = { date: '', q: '', tf: '', tt: '' };
@@ -140,8 +143,8 @@ const setDate = (n) => { S.date = shiftDay(S.date, n); render(); };
 function lookup() {
   const e = $('#fe').value.trim().toLowerCase();
   if (!e) return;
-  let p = DB.people.find((x) => String(x.emp).trim().toLowerCase() === e) || DB.book.find((x) => String(x.emp).trim().toLowerCase() === e);
-  if (!p) { const s = (DB.staff || []).find((x) => String(x.e).trim().toLowerCase() === e); if (s) p = { name: s.n, sur: s.s, emp: s.e, comp: s.c, key: s.k || assignedFor({ name: s.n, sur: s.s, emp: s.e })?.key || '' }; }
+  let p = DB.people.find((x) => sameEmp(x.emp, e)) || DB.book.find((x) => sameEmp(x.emp, e));
+  if (!p) { const s = (DB.staff || []).find((x) => sameEmp(x.e, e)); if (s) p = { name: s.n, sur: s.s, emp: s.e, comp: s.c, key: s.k || assignedFor({ name: s.n, sur: s.s, emp: s.e })?.key || '' }; }
   if (!p) return toast('Табельный № не найден в проживании и справочнике');
   $('#fn').value = p.name; $('#fu').value = p.sur; $('#fc').value = p.comp || '';
   if (p.key) { const [b, r] = p.key.split('|'); $('#fb').value = b; $('#fr').value = r; }
@@ -208,7 +211,7 @@ const del = async (id) => {
 
 // кто сейчас живёт в проживании: по табельному №, потом по имени и фамилии
 function residentFor(e) {
-  let p = e.emp ? DB.people.find((x) => x.emp && String(x.emp) === String(e.emp)) : null;
+  let p = e.emp ? DB.people.find((x) => sameEmp(x.emp, e.emp)) : null;
   if (!p) {
     p = DB.people.find((x) => samePerson(e, x)) || null;
   }
@@ -251,7 +254,7 @@ const wordsOf = (x) => { let w = WC.get(x); if (!w || w.n !== x.name || w.s !== 
 const EC = new WeakMap();
 const keyOf = (e) => { let k = EC.get(e); if (!k || k.n !== e.name || k.s !== e.sur) { k = { n: e.name, s: e.sur, a: words(e.sur)[0], b: words(e.name)[0] }; EC.set(e, k); } return k; };
 function samePerson(e, x) {
-  if (e.emp && x.emp && String(x.emp) === String(e.emp)) return true;
+  if (sameEmp(e.emp, x.emp)) return true;
   const k = keyOf(e);
   if (!k.a || !k.b) return false;
   const W = wordsOf(x);
@@ -260,8 +263,10 @@ function samePerson(e, x) {
 function whereIn(db, e) {
   const hit = (x) => samePerson(e, x);
   const p = (db.people || []).find(hit), a = (db.assign || []).find(hit);
-  if (e.type === 'out') return p ? p.key : a ? a.key : '';
-  return a ? a.key : p ? p.key : '';
+  // свой городок: если нет ни жильца, ни закрепления ADR — комната из справочника «Закрепления»
+  const s = !p && !a && db === DB ? assignedFor(e) : null;
+  if (e.type === 'out') return p ? p.key : a ? a.key : s ? s.key : '';
+  return a ? a.key : p ? p.key : s ? s.key : '';
 }
 // добавить записи в список (без перезаписи): уже существующие — обновляются (время, автобус), новые — получают следующий №
 function mergeEnc(list, recs) {
@@ -471,19 +476,24 @@ const kd = (k) => k.replace('|', '-');
 const outTxt = (p) => (p.out ? 'выезд ' + p.out.split('-').reverse().slice(0, 2).join('.') : 'дата выезда не указана');
 
 // закреплённая комната: сначала по табельному № (если он уже запомнен), потом по имени и фамилии
+// Нет в закреплениях ADR — комната из справочника «Закрепления» (если она есть в этом городке)
 function assignedFor(e) {
   const A = DB.assign || [];
-  let a = e.emp ? A.find((x) => x.emp && String(x.emp) === String(e.emp)) : null;
+  let a = e.emp ? A.find((x) => sameEmp(x.emp, e.emp)) : null;
   if (!a) {
     a = A.find((x) => samePerson(e, x)) || null;
   }
-  return a ? { key: a.key, shift: a.shift, a } : null;
+  if (a) return { key: a.key, shift: a.shift, a };
+  const S = (DB.staff || []).filter((x) => x.k && (!x.w || x.w === CAMP.id) && DB.rooms[x.k]);
+  const s = (e.emp && S.find((x) => sameEmp(x.e, e.emp))) || S.find((x) => (!e.emp || !x.e) && samePerson(e, { name: x.n, sur: x.s }));
+  return s ? { key: s.k, shift: '', a: null, staff: true } : null;
 }
 // ячейка «Блок-комната» в строке: выбор для каждого человека + подсказка о закреплённой
 function roomCell(e) {
   if (e.type === 'out' && !e.done) {
     const p = residentFor(e);
     if (p) return `<b>${kd(p.key)}</b><div class="mu">сейчас живёт${p.third ? ' (3-й)' : ''}${p.out ? ' · ' + outTxt(p) : ''}</div>`;
+    if (!vgOf(e)) return `${e.block ? esc(e.block + (e.room ? '-' + e.room : '')) + '<br>' : ''}<span class="mu" title="По таб. № и имени человек не найден среди проживающих — возможно, уже выселен. «Уехал» просто отметит отправление.">нет в проживании</span>`;
   }
   const k = e.room || e.block ? key(e) : '';
   const br = e.block === e.room ? e.block : e.block + (e.room ? '-' + e.room : '');
@@ -491,7 +501,7 @@ function roomCell(e) {
   const ar = e.type === 'in' ? assignedFor(e) : null;
   if (!k && ar) {                                               // комната не выбрана, но есть закрепление — сразу показываем её
     const n = DB.people.filter((p) => p.key === ar.key).length;
-    return `<a href="#" onclick="pickFor(${e.id});return false"><b>${kd(ar.key)}</b></a><div class="mu">закреплена · ${n >= 2 ? `<span style="color:var(--rd)">занята ${n}/2</span>` : `${n}/2`}</div>`;
+    return `<a href="#" onclick="pickFor(${e.id});return false"><b>${kd(ar.key)}</b></a><div class="mu">${ar.staff ? 'по справочнику' : 'закреплена'} · ${n >= 2 ? `<span style="color:var(--rd)">занята ${n}/2</span>` : `${n}/2`}</div>`;
   }
   let h = k ? `<a href="#" onclick="pickFor(${e.id});return false">${esc(br)}</a>` : `<button class="b s" onclick="pickFor(${e.id})">Выбрать</button>`;
   if (ar && ar.key !== k) h += `<div class="mu">закреплена ${kd(ar.key)} · ${DB.people.filter((p) => p.key === ar.key).length}/2</div>`;
@@ -615,7 +625,7 @@ function doArriveNow(id, k, third, v, st, out) {
     p.at = new Date().toISOString();
     if (out) e.out = out;
     DB.people.push(p); e.pid = p.id; e.block = r.b; e.room = String(r.n); e.done = true;
-    if (ar && e.emp && !ar.a.emp) ar.a.emp = e.emp;                         // запоминаем табельный № в закреплении
+    if (ar && ar.a && e.emp && !ar.a.emp) ar.a.emp = e.emp;                         // запоминаем табельный № в закреплении
     DB.book = DB.book.filter((b) => !(b.key === k && same(b, e)));
     if (rtSet(DB, p, v)) log('Рейтинг', `${full(p)}: ${v.s}/5 (при заселении)`);
     log('Заселение (Enclosement)', `${full(e)} → ${k}${p.third ? ' (третьим)' : ''}${p.rot ? ', ротация ' + p.rot : ''}`);

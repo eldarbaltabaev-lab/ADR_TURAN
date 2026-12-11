@@ -481,3 +481,10 @@ td.ck, th.ck { width: 34px }
 .dsel { gap: 8px; padding: 8px 12px; border-radius: 10px; background: #f6f7f9 }
 .dsel.on { background: var(--ac-s) }
 .dt-bar input[type=text], .dt-bar input:not([type]) { height: 34px }
+/* сверка закреплений ADR ↔ файл «Закрепления» */
+.achk { margin-bottom: 14px }
+.achk-t { margin: 8px 0 0; flex-wrap: wrap; gap: 6px }
+.achk-l { margin-top: 10px; max-height: 420px; overflow: auto }
+.achk-l td { vertical-align: middle }
+.achk-k { display: inline-flex; align-items: center; gap: 6px; margin: 2px 10px 2px 0; white-space: nowrap }
+button.achip { border: 0; cursor: pointer; margin-top: 4px; font: inherit; font-size: 12px }

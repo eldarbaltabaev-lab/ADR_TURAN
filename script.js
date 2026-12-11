@@ -253,6 +253,87 @@ function nameTags(raw) {
 const deptOut = (p) => [p.dept, p.wk === 'day' ? 'день' : p.wk === 'night' ? 'ночь' : '', p.cmt || ''].filter(Boolean).join(' ');
 // часть имени из ячейки ADR: без слов с цифрами; заметка из строчных слов («без сменщика») — не имя
 const adrNm = (x) => { const a = String(x || '').split(/\s+/).filter(Boolean), w = a.filter((t) => !/\d/.test(t)); return w.length < a.length && !w.some((t) => /^[A-ZА-ЯЁӘҒҚҢӨҰҮҺІ]/.test(t)) ? '' : w.join(' '); };
+// Заметка вместо человека в ячейке имени («оверь до», «СИзы в прачку увезли», «Нужен полный ремонт.», «не оба свободны шкафа»):
+// без таб. №, по-русски, и либо есть «служебное» слово, либо два и больше слов с маленькой буквы (кроме «оглы», «кызы» …)
+const NOTE_LOW = /^(до|после|в|во|на|не|нет|без|и|с|со|по|за|оба|обе|все|уже|пока|если|или)$/;
+const NOTE_W = /^(овер|оверь|овертайм|over|нужен|нужна|нужно|полный|ремонт|ремонта|ремонте|свободна|свободны|свободно|свободен|занята|занято|заняты|изоляция|изоляции|изолятор|резерв|бронь|забронирована|забронировано|шкаф|шкафа|шкафы|прачка|прачку|прачечная|увезли|увёз|увез|сломан|сломана|сломано|уборка|уборки|ключ|ключи|сиз|сизы|вещи)$/i;
+const NAME_LOW = /^(оглы|кызы|улы|ұлы|қызы|ибн|фон|де|ван|ла|ди)$/i;
+function noteName(x) {
+  if (!x || x.emp) return false;
+  const t = (String(x.name || '') + ' ' + String(x.sur || '')).trim();
+  if (!t || !/[а-яё]/i.test(t)) return false;                       // латиница — имена из пропусков
+  if (t.split(/\s+/).some((w) => /^[A-Z][a-z'’-]+$/.test(w))) return false;   // есть имя латиницей — человек (пометку убирает nameSplitNote)
+  const W = t.split(/\s+/).map((w) => w.replace(/[.,!?;:]+$/, ''));
+  if (W.some((w) => NOTE_LOW.test(w) || NOTE_W.test(w))) return true;
+  return W.filter((w) => /^[а-яё]/.test(w) && !NAME_LOW.test(w)).length >= 2;
+}
+// «Marat Ablazimov закрепление с», «военная служба Orynbassar»: человек (латиницей) и пометка по-русски —
+// пометку убираем из имени. Возвращает [имя, фамилия, пометка]
+function nameSplitNote(name, sur) {
+  const all = (name + ' ' + sur).split(/\s+/).filter(Boolean);
+  if (!all.some((w) => /^[A-Z][a-z'’-]+$/.test(w)) || !all.some((w) => /^[а-яё]/i.test(w))) return [name, sur, ''];
+  const bad = (w) => /^[а-яё]/.test(w) || NOTE_LOW.test(w) || NOTE_W.test(w.replace(/[.,!?;:]+$/, ''));
+  const cut = (x) => { const k = [], d = []; x.split(/\s+/).filter(Boolean).forEach((w) => (bad(w) ? d : k).push(w)); return [k.join(' '), d]; };
+  const [n, d1] = cut(name), [s, d2] = cut(sur);
+  if (!n && !s) return [name, sur, ''];
+  return n ? [n, s, [...d1, ...d2].join(' ')] : [s.split(' ')[0], s.split(' ').slice(1).join(' '), [...d1, ...d2].join(' ')];
+}
+// пометку — в комментарий комнаты (без повторов)
+const addCmt = (r, t) => { t = String(t || '').trim(); if (r && t && !String(r.cmt || '').toLowerCase().includes(t.toLowerCase())) r.cmt = r.cmt ? r.cmt + ', ' + t : t; };
+// таб. № закрепления (в ADR его нет): жилец той же комнаты с тем же именем → справочник «Закрепления» → единственный жилец с таким именем
+function asgFillEmp(assign, people) {
+  const byN = new Map();
+  people.forEach((p) => { const k = nmK(nm(p)); if (k) { if (!byN.has(k)) byN.set(k, []); byN.get(k).push(p); } });
+  let n = 0;
+  assign.forEach((a) => {
+    if (a.emp || isCompanySlot(a)) return;
+    const L = byN.get(nmK(nm(a))) || [], h = L.find((p) => p.key === a.key && p.emp);
+    const e = h?.emp || staffFor(a)?.e || (L.length === 1 && L[0].emp) || '';
+    if (e) { a.emp = String(e); n++; }
+  });
+  return n;
+}
+// Кереге: на листе одно или два крыла («RIGHT WING» / «LEFT WING» правее), у разных листов разные колонки после Booking Plan:
+// должность, план брони («Имя Фамилия»), «Вахта А» / «Вахта В» («ВАХТА А1 / А2»), иногда имя и фамилия в двух колонках.
+// Колонки определяются по шапке и по тому, что в них записано в строках комнат.
+const ADR_JOB = /(engineer|trainer|specialist|support|manager|technician|operator|supervisor|инженер|тренер|инструктор|специалист|координатор|мастер|начальник|руководител|ассистент|переводчик|повар|горничн|лаборант|механик|рабоч|дворник|продав|администр)/i;
+function adrWings(raw) {
+  const h = raw.findIndex((r, i) => i < 15 && r.some((x) => /room/i.test(String(x ?? ''))));
+  if (h < 0) return [{ o: 0, pos: null, plans: [], asg: [], beds: 2 }];
+  const H = raw[h].map((x) => String(x ?? '').trim()), starts = H.map((x, j) => (/resident/i.test(x) ? j : -1)).filter((j) => j >= 0);
+  if (!starts.length) starts.push(0);
+  return starts.map((o, wi) => {
+    const end = Math.min(wi + 1 < starts.length ? starts[wi + 1] : H.length + 20, o + 16);
+    let bp = 7;
+    for (let j = 5; j < end - o; j++) if (/booking/i.test(H[o + j] || '')) { bp = j; break; }
+    let stop = raw.findIndex((r, i) => i > h && /number of|total number/i.test(String(r[o + 2] ?? '') + String(r[o + 3] ?? '')));
+    if (stop < 0) stop = raw.length;
+    const rows = raw.slice(h + 1, stop), at = (r, j) => String(r[o + j] ?? '').trim();
+    const rn = rows.map((r, i) => (CAMP.room.test(at(r, 1)) ? i : -1)).filter((i) => i >= 0);
+    const beds = rn.length > 1 ? Math.min(4, Math.max(2, rn[1] - rn[0])) : 2;
+    const kind = (j) => {
+      const V = rows.map((r) => at(r, j)).filter(Boolean);
+      if (!V.length || V.every((v) => /^[\d.,\s]+$/.test(v))) return '';
+      const cap = (w) => /^[A-ZА-ЯЁӘҒҚҢӨҰҮҺІ][a-zа-яёәғқңөұүһі'’-]+$/.test(w);
+      const words = (v) => v.split(/\s+/).filter((w) => w && !/^[A-Z]{3,}$/.test(w));   // «INTEGRO» после имени — метка компании
+      const nm2 = V.filter((v) => !ADR_JOB.test(v) && !isCompanySlot({ name: v, sur: '' }) && (() => { const w = words(v); return w.length >= 2 && w.length <= 4 && w.every(cap); })()).length;
+      const one = V.filter((v) => !ADR_JOB.test(v) && /^\S+$/.test(v) && cap(v)).length;
+      return nm2 >= V.length * 0.6 ? 'name' : one >= V.length * 0.6 ? 'word' : 'text';
+    };
+    const shOf = (t, n) => (/вахта|vahta|shift/i.test(t) ? (/(вахта|vahta|shift)\s*[вb](\s|$)|[аa]\s*2/i.test(t) ? 'B' : 'A') : n ? 'B' : 'A');
+    let pos = null;
+    const plans = [];
+    for (let j = bp + 1; j < Math.min(end - o, bp + 8); j++) {
+      const t = kind(j);
+      if (!t) continue;
+      if (t === 'name' || (t === 'word' && kind(j + 1) === 'word')) {
+        plans.push({ c: j, ...(t === 'word' ? { c2: j + 1 } : {}), s: shOf(H[o + j] || '', plans.length) });
+        if (t === 'word') j++;
+      } else if (t === 'text' && pos == null && !plans.length) pos = j;
+    }
+    return { o, pos, plans, asg: [], beds, stop };
+  });
+}
 function importXlsx(f) {
   if (!f) return;
   const r = new FileReader();
@@ -296,12 +377,15 @@ function importXlsx(f) {
               defval: '',
             }),
             b = sn.trim().toUpperCase();
-          CAMP.offs.forEach((o, fi) => {
+          // крылья / этажи листа и их колонки: Туран, Перманент — по настройке городка; Кереге — по шапке каждого листа
+          const wings = CAMP.auto ? adrWings(raw) : CAMP.offs.map((o) => ({ o, pos: CAMP.posCol, plans: CAMP.planCol != null ? [{ c: CAMP.planCol, s: 'A' }] : [], asg: CAMP.assign, beds: 2 }));
+          wings.forEach((W, fi) => {
+            const o = W.o;
             let cur = null,
               k = 0;
             // данные идут после строки-шапки «Room №»: в исходном ADR это 6-я строка, в нашей выгрузке — 3-я
             const h0 = raw.findIndex((r, i) => i < 15 && /room|комн/i.test(String(r[1 + o] ?? '')));
-            for (let i = h0 >= 0 ? h0 + 1 : 6; i < raw.length; i++) {
+            for (let i = h0 >= 0 ? h0 + 1 : 6; i < (W.stop || raw.length); i++) {
               const r = raw[i],
                 rm = String(r[1 + o] ?? '').trim(),
                 c = (x) => String(r[x + o] ?? '').trim();
@@ -310,15 +394,20 @@ function importXlsx(f) {
                 rooms[cur.key] = cur;
                 k = 0;
               }
-              if (!cur || k++ >= 2) continue;
-              const dcol = CAMP.posCol == null ? 9 : CAMP.posCol;
-              if (!cur.dept && !cur.cmt && CAMP.posCol == null && c(9)) { const d9 = deptParse(c(9)); cur.dept = d9.dept; if (!d9.dept && d9.cmt) cur.cmt = d9.cmt; }
+              if (!cur || k++ >= W.beds) continue;
+              const dcol = W.pos != null ? W.pos : CAMP.auto ? null : 9;   // Кереге без колонки должности — департамента нет
+              if (!cur.dept && !cur.cmt && dcol === 9 && c(9)) { const d9 = deptParse(c(9)); cur.dept = d9.dept; if (!d9.dept && d9.cmt) cur.cmt = d9.cmt; }
               // пометка вместо жильца («изоляция», «ремонт»): одно слово с маленькой буквы, без фамилии и таб. №
               // (Туран, Перманент — в комментарий комнаты, в выгрузке остаётся в столбце департамента; Кереге — как раньше)
               if (c(2) && !c(3) && /^[а-яёa-z][а-яёa-z\s.-]*$/.test(c(2))) {
                 const d2 = deptParse(c(2));
-                if (CAMP.posCol != null) { if (!cur.dept) cur.dept = d2.dept; } else if (!cur.dept && !cur.cmt) cur.cmt = d2.dept || d2.cmt;
+                if (W.pos != null) { if (!cur.dept) cur.dept = d2.dept; } else if (!cur.dept && !cur.cmt) cur.cmt = d2.dept || d2.cmt;
                 continue;
+              }
+              // Кереге: должность / пометка в строке без жильца — департамент комнаты (если на место есть план), иначе комментарий
+              if (W.pos != null && !c(2) && !c(3) && c(W.pos)) {
+                const t = c(W.pos);
+                if (W.plans.some((x) => c(x.c)) && !cur.dept) cur.dept = deptParse(t).dept; else addCmt(cur, t);
               }
               if (c(2) || c(3)) {
                 // пометки после фамилии: «over» — овертайм, «А8/1» — переедет в A8, комнату 1, когда она освободится
@@ -330,12 +419,15 @@ function importXlsx(f) {
                 // прочие пометки с цифрами рядом с именем («09/12» и т.п.) — убираем из имени, сохраняем как заметку
                 const notes = [...nS, ...nN], cl = (x) => x.split(/\s+/).filter((w) => (/\d/.test(w) ? (notes.push(w), false) : true)).join(' ');
                 sur = cl(sur);
-                const name = cl(name0);
+                let name = cl(name0), nt = '';
+                [name, sur, nt] = nameSplitNote(name, sur);
+                if (nt) notes.push(nt);
                 const key = cur.key,
                   o2 = (old[key + '|' + (name + ' ' + sur).trim().toLowerCase()] || []).find((x) => !usedP.has(x.id));
                 const kd = CAMP.dateCol != null ? fwd(xd(r[CAMP.dateCol + o])) : '';
-                const dp = deptParse(c(dcol));
-                people.push({
+                const dp = dcol == null ? { dept: '' } : deptParse(c(dcol));
+                if (noteName({ name, sur, emp: CAMP.empCol != null ? c(CAMP.empCol) : '' })) addCmt(cur, (c(2) + ' ' + c(3)).trim());   // заметка, а не жилец
+                else people.push({
                   // тот же человек в той же комнате — тот же номер записи (иначе каждый импорт заново создаёт все записи)
                   id: o2 ? (usedP.add(o2.id), o2.id) : newId(),
                   key,
@@ -356,18 +448,24 @@ function importXlsx(f) {
                   ...(notes.length ? { note: notes.join(' ') } : {}),
                 });
               }
-              CAMP.assign.forEach(([x, s]) => {
+              W.asg.forEach(([x, s]) => {
                 if (c(x) || c(x + 1))
                   { const [an0, w1] = nameTags(c(x)), [au0, w2] = nameTags(c(x + 1));
                     // в ячейках закреплений бывают телефоны и заметки («87758248077», «20/10 без сменщика») — это не имя
-                    const an = adrNm(an0), au = adrNm(ovr(au0)[0]);
-                    if (an || au) assign.push({ id: newId(), key: cur.key, shift: s, name: an, sur: au, ...(w1 || w2 ? { wk: w1 || w2 } : {}) }); }
+                    const [an, au, at] = nameSplitNote(adrNm(an0), adrNm(ovr(au0)[0]));
+                    if (at) addCmt(cur, at);
+                    if (noteName({ name: an, sur: au })) addCmt(cur, (an + ' ' + au).trim());
+                    else if (an || au) assign.push({ id: newId(), key: cur.key, shift: s, name: an, sur: au, ...(w1 || w2 ? { wk: w1 || w2 } : {}) }); }
               });
-              // Кереге: Booking Plan — «Имя Фамилия» одной ячейкой
-              if (CAMP.planCol != null && c(CAMP.planCol)) {
-                const w = c(CAMP.planCol).split(/\s+/);
-                assign.push({ id: newId(), key: cur.key, shift: 'A', name: w[0], sur: ovr(w.slice(1).join(' '))[0] });
-              }
+              // Кереге: Booking Plan и «Вахта А / В» — «Имя Фамилия» одной ячейкой или имя и фамилия в двух соседних
+              W.plans.forEach((x) => {
+                const t = (c(x.c) + (x.c2 != null ? ' ' + c(x.c2) : '')).trim();
+                if (!t || /^[\d.,\s]+$/.test(t)) return;
+                const [pn, ps, pt] = nameSplitNote(t, ''), w = (pn + ' ' + ps).trim().split(/\s+/);
+                if (pt) addCmt(cur, pt);
+                if (noteName({ name: w[0], sur: w.slice(1).join(' ') })) addCmt(cur, t);
+                else assign.push({ id: newId(), key: cur.key, shift: x.s, name: w[0], sur: ovr(w.slice(1).join(' '))[0] });
+              });
             }
           });
         }
@@ -385,6 +483,7 @@ function importXlsx(f) {
       const oldA = {};
       (DB.assign || []).forEach((a) => { if (a.emp) oldA[a.key + '|' + nm(a).toLowerCase() + '|' + a.shift] = a.emp; });
       assign.forEach((a) => { const e = oldA[a.key + '|' + nm(a).toLowerCase() + '|' + a.shift]; if (e) a.emp = e; });
+      const nE = asgFillEmp(assign, people);                          // таб. № — из проживающих и справочника
       // закрепления, которые не изменились, сохраняют прежний номер записи
       const oldAid = {};
       (DB.assign || []).forEach((a) => (oldAid[a.key + '|' + nm(a).toLowerCase() + '|' + a.shift] ||= []).push(a.id));
@@ -411,7 +510,7 @@ function importXlsx(f) {
       DB.people = people;
       DB.assign = assign;
       DB.nid = nid;
-      log('Импорт ADR', `${f.name}: ${Object.keys(rooms).length} комнат, ${people.length} проживающих, ${assign.length} закреплений` + (oP || oR ? ` (было: ${oR} комнат, ${oP} проживающих)` : ''));
+      log('Импорт ADR', `${f.name}: ${Object.keys(rooms).length} комнат, ${people.length} проживающих, ${assign.length} закреплений` + (nE ? `, таб. № подставлен в ${nE}` : '') + (oP || oR ? ` (было: ${oR} комнат, ${oP} проживающих)` : ''));
       save();
       S.blk = BL()[0] || '';
       toast('Импорт завершён');
@@ -838,11 +937,11 @@ function adrPlan(src = DB) {
       ADR_W.forEach((w, k) => (sh.widths[o + k + 1] = w));
       // шапка
       box(sh, 4, c(4), 4, c(5), b, { b: true, sz: 14 });
-      box(sh, 5, c(1), 5, c(8), `${adrOrd(g.f)} FLOOR / ${g.f} ЭТАЖ`, { b: true, fill: ADR_FILL.flr, bd: 'medium' });
+      box(sh, 5, c(1), 5, c(8), CAMP.auto ? `${b} ${g.f == 1 ? 'RIGHT' : 'LEFT'} WING` : `${adrOrd(g.f)} FLOOR / ${g.f} ЭТАЖ`, { b: true, fill: ADR_FILL.flr, bd: 'medium' });
       const H = (k, t, s) => put(sh, 6, c(k), t, Object.assign({ b: true, al: 'center', wrap: true, bd: 'medium' }, s));
       H(1, 'Resident№'); H(2, 'Room         №'); H(3, 'Name'); H(4, 'Surname'); H(5, CAMP.col5); H(6, 'Company');
       H(7, 'Number for total amount control', { sz: 8 }); H(8, 'Booking Plan', { sz: 8 });
-      if (KG) { H(KG, 'POSITION'); H(CAMP.planCol + 1, 'Booking Plan', { sz: 8 }); }
+      if (KG) { H(KG, 'POSITION'); H(CAMP.planCol + 1, 'Вахта А', { sz: 8 }); H(CAMP.planCol + 2, 'Вахта В', { sz: 8 }); }
       else {
         H(10, isA ? 'POSITION' : 'Department');
         box(sh, 6, c(11), 6, c(12), isA ? 'Вахта А' : 'Закрепления', { b: true, fill: ADR_FILL.hdr, bd: 'medium' });
@@ -872,6 +971,7 @@ function adrPlan(src = DB) {
             // пометка комнаты («изоляция», «ремонт») — в первой свободной строке, как в их файле
             if (!p && r.dept && /^[а-яёa-z]/.test(r.dept) && j == res.length) put(sh, rr, c(3), r.dept, { fill: bg });
             put(sh, rr, c(CAMP.planCol + 1), a1 ? T(nm(a1)) : null, { fill: bg });
+            put(sh, rr, c(CAMP.planCol + 2), a2 ? T(nm(a2)) : null, { fill: bg });
             continue;
           }
           put(sh, rr, c(9), F(`IF(OR(ISBLANK(${L(3)}${rr}),ISBLANK(${L(4)}${rr})),"",CONCATENATE(${L(3)}${rr}," ",${L(4)}${rr},"",${L(5)}${rr}))`), { fill: ADR_FILL.mid, bd: 'none' });
@@ -1487,7 +1587,9 @@ function addA(key) {
   refresh();
 }
 function delA(id) {
-  DB.assign = DB.assign.filter((a) => a.id != id);
+  const a = DB.assign.find((x) => x.id == id);
+  DB.assign = DB.assign.filter((x) => x.id != id);
+  if (a) log('Закрепление снято', `${nm(a)} — ${kd(a.key)} (${a.shift})`);
   refresh();
 }
 
@@ -1596,7 +1698,8 @@ function importStaff(f) {
       const here = L.filter((x) => x.w === CAMP.id).length, other = L.filter((x) => x.w && x.w !== CAMP.id).length;
       const rk = (k) => String(k).replace('|', '-'), lst = (a, m = 5) => a.slice(0, m).map(esc).join('; ') + (a.length > m ? '; …' : '');
       const miss = L.filter((x) => x.k && !DB.rooms[x.k]), missR = [...new Set(miss.map((x) => rk(x.k)))];
-      log('Справочник сотрудников', `${f.name}: ${L.length} (было ${old})${dup ? `, повторов объединено ${dup}` : ''}${conf.length ? `, один таб. № у разных людей: ${conf.length}` : ''}`);
+      const nE = asgFillEmp(DB.assign, DB.people);                    // закреплениям из ADR — таб. № из справочника
+      log('Справочник сотрудников', `${f.name}: ${L.length} (было ${old})${dup ? `, повторов объединено ${dup}` : ''}${conf.length ? `, один таб. № у разных людей: ${conf.length}` : ''}${nE ? `, таб. № подставлен в ${nE} закреплений` : ''}`);
       save(); go(S.page);
       uiDialog({
         title: 'Справочник сотрудников загружен', ok: 'Готово', cancel: '',
@@ -1655,7 +1758,21 @@ function staffRows() {
     rows.push({ s, si, p, name: s.n || p?.name || '', sur: s.s || p?.sur || '', emp: s.e || p?.emp || '', comp: s.c || p?.comp || '' });
   });
   P.forEach((p) => { if (!used.has(p.id)) rows.push({ s: null, si: -1, p, name: p.name, sur: p.sur, emp: p.emp || '', comp: p.comp || '' }); });
-  rows.forEach((r) => (r.st = staffStatus(r)));
+  // закрепление из ADR: по таб. №, иначе по имени (своя комната — в первую очередь)
+  const aE = new Map(), aN = new Map();
+  (DB.assign || []).forEach((a) => {
+    if (isCompanySlot(a)) return;
+    const e = normEmp(a.emp); if (e) { if (!aE.has(e)) aE.set(e, []); aE.get(e).push(a); }
+    const k = nmK(nm(a)); if (k) { if (!aN.has(k)) aN.set(k, []); aN.get(k).push(a); }
+  });
+  rows.forEach((r) => {
+    const e = normEmp(r.emp), want = r.s?.k || r.p?.key, LE = e ? aE.get(e) || [] : [];
+    let a = LE.find((x) => x.key === want) || LE[0] || null;
+    if (!a) { const L = (aN.get(nmK(r.name + ' ' + r.sur)) || []).filter((x) => !e || !x.emp || normEmp(x.emp) === e); a = L.find((x) => x.key === want) || (L.length === 1 ? L[0] : null); }
+    r.a = a || null;
+    r.diff = !!(a && r.s?.k && (!r.s.w || r.s.w === CAMP.id) && a.key !== r.s.k);   // в ADR и в файле — разные комнаты
+    r.st = staffStatus(r);
+  });
   rows.sort((a, b) => !(a.sur || a.name) - !(b.sur || b.name) || EMP_COLL.compare(a.sur || '', b.sur || ''));
   EMP_C = { A: DB.staff, P: DB.people, v: DBV, rows };
   return rows;
@@ -1690,7 +1807,7 @@ function pEmployees() {
   $('#main').innerHTML = `${has ? '' : `<div class="card acc tight" style="margin-bottom:14px"><div class="row" style="margin:0"><b>Справочник сотрудников не загружен</b><span class="mu">Сейчас видны только проживающие. Загрузите файл «Закрепления» — появятся все закреплённые с таб. № и компанией.</span>${fileBtn('Загрузить «Закрепления»', '.xlsx', 'importStaff(this.files[0])', true)}</div></div>`}
   <div id="e-k"></div>
   <div class="bar"><input id="eq" placeholder="ФИО, таб. №, компания…" value="${esc(F.q)}" oninput="empSoon(this.value)" style="width:300px">
-  ${sel('st', o('st', [['', 'Все сотрудники'], ['in', 'Проживают'], ['out', 'Закреплены, не проживают'], ['other', 'Живут в другом ВГ'], ['leave', 'Декрет'], ['nos', 'Нет в справочнике']]))}
+  ${sel('st', o('st', [['', 'Все сотрудники'], ['in', 'Проживают'], ['out', 'Закреплены, не проживают'], ['other', 'Живут в другом ВГ'], ['leave', 'Декрет'], ['nos', 'Нет в справочнике'], ['diff', 'Расхождение с ADR']]))}
   ${sel('co', opts(comps, F.co, 'Все компании'), ' style="max-width:240px"')}
   ${sel('b', opts(BL(), F.b, 'Все блоки'))}
   ${sel('d', opts(depts(), F.d, 'Все департаменты'), ' style="max-width:280px"')}
@@ -1719,7 +1836,7 @@ function listEmp() {
     <div class="kpi"><div class="l">Живут в других ВГ</div><div class="v">${K.other}</div><div class="s">${CAMP_LIST.filter((c) => c.id !== CAMP.id).map((c) => esc(c.title) + ' ' + (K.oc[c.id] || 0)).join(' · ')}</div></div>
   </div>` : '';
   const blk = (r) => (r.p ? r.p.key : r.s?.k || '').split('|')[0];
-  let L = all.filter((r) => (!st || (st == 'nos' ? !r.s : r.st == st)) && (!co || r.comp == co) && (!b || blk(r) == b)
+  let L = all.filter((r) => (!st || (st == 'nos' ? !r.s : st == 'diff' ? r.diff : r.st == st)) && (!co || r.comp == co) && (!b || blk(r) == b)
     && (!d || r.p?.dept == d) && (!s || r.p?.shift == s) && (!w || (w == '-' ? !r.p?.wk : r.p?.wk == w)));
   if (q) {                                                         // при поиске — сначала точные совпадения
     const M = [];
@@ -1735,7 +1852,8 @@ function staffTable(L, limit = EMP_LIM) {
     L.slice(0, limit).map((r) => {
       const p = r.p, s = r.s, x = p || { name: r.name, sur: r.sur, emp: r.emp, comp: r.comp }, rt = rOf(x);
       const to = p ? p.key : s?.k && DB.rooms[s.k] ? s.k : '';
-      const asg = !s ? '<span class="mu">нет в справочнике</span>' : s.k ? kd(s.k) : s.w && s.w !== CAMP.id ? `<span class="c a">${esc(campT(s.w))}</span>` : '<span class="mu">—</span>';
+      const adr = r.a ? `<button class="c ${r.diff ? 'y' : 'n'} achip" title="${r.diff ? 'В ADR закреплён за другой комнатой — открыть сверку' : 'Закрепление в ADR'}" onclick="event.stopPropagation();asgGoto('${qa(r.emp || (r.name + ' ' + r.sur).trim())}',${r.emp ? 1 : 0})">ADR: ${kd(r.a.key)} · ${esc(r.a.shift)}</button>` : '';
+      const asg = (!s ? '<span class="mu">нет в справочнике</span>' : s.k ? kd(s.k) : s.w && s.w !== CAMP.id ? `<span class="c a">${esc(campT(s.w))}</span>` : '<span class="mu">—</span>') + (r.a && (r.diff || !s?.k) ? '<div>' + adr + '</div>' : '');
       const live = p ? `<b>${kd(p.key)}</b>${s?.k && s.k !== p.key ? ' <span class="c y" title="живёт не в закреплённой комнате">не своя</span>' : ''}` : '<span class="mu">не проживает</span>';
       const btn = !ed ? '' : s ? `<button class="b g s" title="Изменить в справочнике" onclick="event.stopPropagation();staffEdit(${r.si})">✎</button>`
         : `<button class="b g s" title="Добавить в справочник" onclick="event.stopPropagation();staffEdit(-1,${p.id})">+ в справочник</button>`;
@@ -2117,7 +2235,7 @@ function pBook() {
 
 // ───────── ЗАКРЕПЛЕНИЯ ─────────
 function pAssign() {
-  S.aq = S.aq || ''; S.ae = S.ae || '';
+  S.aq = S.aq || ''; S.ae = S.ae || ''; S.af = S.af || { s: '', b: '', d: '', st: '' }; S.alim = 300;
   $('#main').innerHTML = `<div class="cards2 edit">
   <div class="card"><h4>${ico('link', 'sm')}Закрепить за человеком</h4><div class="mu">Введите табельный номер и нажмите Enter — имя подставится само.</div>
     <div class="grid3">
@@ -2131,12 +2249,18 @@ function pAssign() {
       ${fld('Департамент', `<input id="gd" list="dl2"><datalist id="dl2">${depts().map((d) => `<option value="${esc(d)}">`).join('')}</datalist>`)}
     </div><div class="mf"><button class="b p" onclick="gDept()">Закрепить</button></div></div>
   </div>
+  <div id="a-chk"></div>
   <h3>Найти закрепление</h3>
   <div class="bar">
-    <div class="srch" style="margin:0;flex:0 1 260px">${ico('search', 'sm')}<input id="ae2" placeholder="Табельный номер" value="${esc(S.ae)}" oninput="S.ae=this.value;listA()" inputmode="numeric"></div>
-    <input id="aq" placeholder="Имя, комната, вахта…" value="${esc(S.aq)}" oninput="S.aq=this.value;listA()" style="width:280px">
+    <div class="srch" style="margin:0;flex:0 1 220px">${ico('search', 'sm')}<input id="ae2" placeholder="Табельный номер" value="${esc(S.ae)}" oninput="S.ae=this.value;S.alim=300;listA()" inputmode="numeric"></div>
+    <input id="aq" placeholder="Имя, комната, вахта…" value="${esc(S.aq)}" oninput="S.aq=this.value;S.alim=300;listA()" style="width:240px">
+    ${aSel('s', opts(['A', 'B'], S.af.s, 'Любая вахта'))}
+    ${aSel('b', opts(BL(), S.af.b, 'Все блоки'))}
+    ${aSel('d', opts(depts(), S.af.d, 'Все департаменты'), ' style="max-width:240px"')}
+    ${aSel('st', ASG_ST.map(([v, t]) => `<option value="${v}" ${S.af.st == v ? 'selected' : ''}>${t}</option>`).join(''))}
   </div>
   <div id="emp-hit"></div><div id="res"></div>`;
+  asgChkDraw();
   listA();
 }
 function gDept() {
@@ -2167,18 +2291,42 @@ function gPers() {
   ['pe', 'pn', 'pu', 'pr'].forEach((id) => ($('#' + id).value = ''));
   listA();
 }
+// ───────── страница «Закрепления»: фильтры, где живёт сейчас, перенос, сверка с файлом «Закрепления» ─────────
+const aSel = (k, html, st = '') => `<select onchange="S.af.${k}=this.value;S.alim=300;listA()"${st}>${html}</select>`;
+const ASG_ST = [['', 'Любой статус'], ['own', 'Живёт в своей комнате'], ['other', 'Живёт в другой комнате'], ['none', 'Не проживает'], ['noemp', 'Нет таб. №'], ['dup', 'Дубли'], ['over', 'Сверх мест в комнате']];
+// где сейчас живёт закреплённый: по таб. №, иначе по имени (своя комната — в первую очередь)
+function asgLiveIx() {
+  const byE = new Map(), byN = new Map();
+  DB.people.forEach((p) => {
+    const e = normEmp(p.emp); if (e && !byE.has(e)) byE.set(e, p);
+    const k = nmK(nm(p)); if (k) { if (!byN.has(k)) byN.set(k, []); byN.get(k).push(p); }
+  });
+  return (a) => {
+    const e = normEmp(a.emp);
+    let p = e ? byE.get(e) : null;
+    if (!p) {
+      const L = (byN.get(nmK(nm(a))) || []).filter((x) => !e || !x.emp || normEmp(x.emp) === e);
+      p = L.find((x) => x.key === a.key) || (L.length === 1 && !isCompanySlot(a) ? L[0] : null);
+    }
+    return p || null;
+  };
+}
 function listA() {
-  const q = S.aq.trim().toLowerCase(), e = normEmp(S.ae),
-    cnt = {};
+  if (!$('#res')) return;
+  const q = S.aq.trim().toLowerCase(), e = normEmp(S.ae), F = S.af, cnt = {}, cap = {};
   DB.assign.forEach((a) => {
     const c = a.shift + nm(a).toLowerCase();
     cnt[c] = (cnt[c] || 0) + 1;
+    if (!isCompanySlot(a)) cap[a.key + '|' + a.shift] = (cap[a.key + '|' + a.shift] || 0) + 1;
   });
-  const I = idx(DB.people), NI = nameIdx();
+  const NI = nameIdx(), live = asgLiveIx();
+  const st = (a, p) => (p ? (p.key === a.key ? 'own' : 'other') : 'none');
   const L = DB.assign
-    .map((a) => ({ a, emp: asgEmp(a, NI) }))
-    .filter(({ a, emp }) =>
+    .map((a) => { const p = live(a); return { a, emp: asgEmp(a, NI), p, s: st(a, p), dup: cnt[a.shift + nm(a).toLowerCase()] > 1, over: cap[a.key + '|' + a.shift] > 2 }; })
+    .filter(({ a, emp, s, dup, over }) =>
       (!e || normEmp(emp).includes(e)) &&
+      (!F.s || a.shift == F.s) && (!F.b || a.key.split('|')[0] == F.b) && (!F.d || DB.rooms[a.key]?.dept == F.d) &&
+      (!F.st || (F.st == 'noemp' ? !emp : F.st == 'dup' ? dup : F.st == 'over' ? over : s == F.st)) &&
       (!q || (nm(a) + ' ' + a.key + ' ' + kd(a.key) + ' ' + a.shift + ' ' + emp).toLowerCase().includes(q)));
   // карточка найденного по табельному: где живёт сейчас и что за ним закреплено
   let hit = '';
@@ -2186,23 +2334,149 @@ function listA() {
     const p = DB.people.find((x) => normEmp(x.emp) === e) || bk().find((x) => normEmp(x.emp) === e);
     const mine = L.filter((x) => normEmp(x.emp) === e);
     if (p) {
-      const live = DB.people.includes(p);
+      const lv = DB.people.includes(p);
       hit = `<div class="card acc tight"><div class="row" style="margin:0"><b>${esc(nm(p))}</b><span class="mu">таб. № ${esc(p.emp)}${p.comp ? ' · ' + esc(p.comp) : ''}${p.dept ? ' · ' + esc(p.dept) : ''}</span>
-        <span class="c ${live ? 'g' : 'a'}">${live ? 'живёт в ' + kd(p.key) : 'бронь в ' + kd(p.key)}</span>
+        <span class="c ${lv ? 'g' : 'a'}">${lv ? 'живёт в ' + kd(p.key) : 'бронь в ' + kd(p.key)}</span>
         ${mine.length ? mine.map((x) => `<span class="c a">${ico('link', 'sm')}закреплён ${kd(x.a.key)} · ${x.a.shift}</span>`).join('') : '<span class="c n">закрепления нет</span>'}
-        ${!mine.length && live ? `<button class="b s p" style="margin-left:auto" onclick="asgHere(${p.id})">Закрепить за текущей комнатой</button>` : ''}</div></div>`;
+        ${!mine.length && lv ? `<button class="b s p" style="margin-left:auto" onclick="asgHere(${p.id})">Закрепить за текущей комнатой</button>` : ''}</div></div>`;
     } else if (!mine.length) hit = '<div class="card tight mu">По этому табельному номеру никого не найдено</div>';
   }
   $('#emp-hit').innerHTML = hit;
+  const ed = canEdit(), lim = S.alim || 300;
   $('#res').innerHTML =
-    `<h3>Закреплений <span class="cnt">${L.length}</span>${Object.values(cnt).some((c) => c > 1) ? ' <span class="c y">есть дубли</span>' : ''}</h3>` +
-    tw(['Вахта', 'ФИО', 'Таб. №', 'Комната', 'Департамент комнаты', 'Статус', ''],
-      L.slice(0, 300).map(({ a, emp }) => `<tr class="k" onclick="openRoom('${a.key}','assign')"><td>${shB(a.shift)}</td><td><b>${esc(nm(a))}</b></td>
-        <td>${emp ? esc(emp) + (a.emp ? '' : ' <span class="sub" title="Найден по имени у проживающего">(по имени)</span>') : '<span class="mu">—</span>'}</td>
-        <td>${kd(a.key)}</td><td>${esc(DB.rooms[a.key]?.dept)}</td>
-        <td>${(I[a.key] || []).some((p) => nm(p).toLowerCase() == nm(a).toLowerCase()) ? '<span class="c g">живёт</span>' : ''}${cnt[a.shift + nm(a).toLowerCase()] > 1 ? ' <span class="c y">дубль</span>' : ''}</td>
-        <td class="act"><button class="b s d ic" title="Снять закрепление" onclick="event.stopPropagation();delA(${a.id})">${ico('x', 'sm')}</button></td></tr>`).join('') || noRows(7),
-      L.length > 300 ? `Показаны первые 300 из ${L.length}` : '');
+    `<h3>Закреплений <span class="cnt">${L.length}</span>${Object.values(cnt).some((c) => c > 1) ? ` <button class="c y" style="border:0;cursor:pointer" onclick="S.af.st='dup';pAssign()" title="Показать дубли">есть дубли</button>` : ''}</h3>` +
+    tw(['Вахта', 'ФИО', 'Таб. №', 'Комната', 'Департамент комнаты', 'Сейчас живёт', ''],
+      L.slice(0, lim).map(({ a, emp, p, s, dup, over }) => `<tr class="k" onclick="openRoom('${a.key}','assign')"><td>${shB(a.shift)}</td><td><b>${esc(nm(a))}</b></td>
+        <td>${emp ? esc(emp) + (a.emp ? '' : ' <span class="sub" title="Найден по имени у проживающего или в справочнике">(по имени)</span>') : '<span class="mu">—</span>'}</td>
+        <td>${kd(a.key)}${over ? ` <span class="c r" title="На вахту ${a.shift} в комнате закреплено больше двух человек">сверх мест</span>` : ''}</td><td>${esc(DB.rooms[a.key]?.dept)}</td>
+        <td>${s == 'own' ? '<span class="c g">живёт</span>' : s == 'other' ? `<b>${kd(p.key)}</b> <span class="c y" title="Живёт не в закреплённой комнате">не своя</span>` : '<span class="mu">не проживает</span>'}${dup ? ' <span class="c y">дубль</span>' : ''}</td>
+        <td class="act">${ed ? `<button class="b s g" title="Перенести в другую комнату или вахту" onclick="event.stopPropagation();asgMove(${a.id})">✎</button> <button class="b s d ic" title="Снять закрепление" onclick="event.stopPropagation();delA(${a.id})">${ico('x', 'sm')}</button>` : ''}</td></tr>`).join('') || noRows(7),
+      L.length > lim ? `Показаны ${lim} из ${L.length} · <button class="b s" onclick="S.alim+=500;listA()">Показать ещё ${Math.min(500, L.length - lim)}</button> — или уточните фильтр` : '');
+}
+// перенести закрепление: другая комната и/или вахта
+function asgMove(id) {
+  const a = DB.assign.find((x) => x.id == id);
+  if (!a) return;
+  const [b, n] = a.key.split('|');
+  $('#md').innerHTML = `<div class="mh"><div><h2>Перенести закрепление</h2><div class="mu">${esc(nm(a))}${a.emp ? ' · таб. № ' + esc(a.emp) : ''} · сейчас ${kd(a.key)}, вахта ${esc(a.shift)}</div></div>
+    <button class="b g ic x" onclick="closeM()">${ico('x')}</button></div>
+  <div class="grid3">${fld('Блок', `<select id="mv_b">${opts(BL(), b)}</select>`)}${fld('Комната', `<input id="mv_r" value="${esc(n)}">`)}${fld('Вахта', `<select id="mv_s">${opts(['A', 'B'], a.shift)}</select>`)}</div>
+  <div class="mf"><button class="b" onclick="closeM()">Отмена</button><button class="b p" onclick="asgMoveGo(${a.id})">Перенести</button></div>`;
+  $('#ov').classList.add('on');
+  setTimeout(() => $('#mv_r')?.focus(), 30);
+}
+function asgMoveGo(id) {
+  const a = DB.assign.find((x) => x.id == id);
+  if (!a) { closeM(); return toast('Закрепление уже изменено с другого компьютера'); }
+  const k = $('#mv_b').value + '|' + $('#mv_r').value.trim(), sh = $('#mv_s').value;
+  if (!DB.rooms[k]) return toast('Комната не найдена');
+  if (k === a.key && sh === a.shift) return closeM();
+  const n = DB.assign.filter((x) => x !== a && x.key === k && x.shift === sh && !isCompanySlot(x)).length;
+  if (n >= 2 && !confirm(`В ${kd(k)} на вахту ${sh} уже закреплены ${n}. Всё равно перенести?`)) return;
+  const was = kd(a.key) + ' (' + a.shift + ')';
+  a.key = k; a.shift = sh;
+  log('Закрепление перенесено', `${nm(a)}: ${was} → ${kd(k)} (${sh})`);
+  closeM(); refresh(); toast('Перенесено в ' + kd(k));
+}
+
+// сверка закреплений ADR и справочника «Закрепления»
+const ACHK = [['room', 'Разные комнаты в ADR и файле'], ['two', 'Закреплён в двух комнатах'], ['miss', 'Есть в файле, нет в ADR'], ['noroom', 'Комнаты нет в ADR'], ['over', 'Сверх мест в комнате']];
+let ACHK_C = null;
+function asgChk() {
+  const A = DB.assign || [], R = DB.rooms, aE = new Map(), aN = new Map();
+  const put = (m, k, a) => { if (!m.has(k)) m.set(k, []); m.get(k).push(a); };
+  A.forEach((a) => { if (isCompanySlot(a)) return; const e = normEmp(a.emp); if (e) put(aE, e, a); const k = nmK(nm(a)); if (k) put(aN, k, a); });
+  const asgOf = (s) => { const e = normEmp(s.e); let L = e ? aE.get(e) || [] : []; if (!L.length) L = (aN.get(nmK(s.n + ' ' + s.s)) || []).filter((a) => !e || !a.emp || normEmp(a.emp) === e); return L; };
+  const room = [], miss = [], noroom = [], two = [], over = [];
+  (DB.staff || []).forEach((s) => {
+    if (!s.k || (s.w && s.w !== CAMP.id)) return;
+    if (!R[s.k]) return void noroom.push({ s });
+    const L = asgOf(s);
+    if (!L.length) miss.push({ s });
+    else if (!L.some((a) => a.key === s.k)) room.push({ s, a: L[0] });
+  });
+  // один человек — в двух и более комнатах (у одноимённых с разными таб. № — это разные люди)
+  aN.forEach((L) => { if (L.length > 1 && new Set(L.map((a) => a.key)).size > 1 && new Set(L.map((a) => normEmp(a.emp)).filter(Boolean)).size <= 1) two.push(L); });
+  const cap = {};
+  A.forEach((a) => { if (!isCompanySlot(a)) (cap[a.key + '|' + a.shift] = cap[a.key + '|' + a.shift] || []).push(a); });
+  Object.values(cap).forEach((L) => { if (L.length > 2) over.push(L); });
+  return { room, miss, noroom, two, over };
+}
+const stNm = (s) => (s.n + ' ' + s.s).trim();
+function asgChkDraw() {
+  const el = $('#a-chk');
+  if (!el) return;
+  const C = (ACHK_C = asgChk()), tot = ACHK.reduce((n, [k]) => n + C[k].length, 0), has = (DB.staff || []).length;
+  if (!tot) { el.innerHTML = has ? `<div class="card tight mu" style="margin-bottom:14px">${ico('check', 'sm')} Закрепления ADR и файла «Закрепления» совпадают</div>` : ''; return; }
+  if (S.ac && !C[S.ac]?.length) S.ac = '';
+  const t = S.ac || '';
+  el.innerHTML = `<div class="card tight achk"><div class="row" style="margin:0"><b>${ico('alert', 'sm')} Сверка закреплений</b><span class="mu">ADR ↔ файл «Закрепления»${has ? '' : ' · файл не загружен — проверены только закрепления ADR'}</span></div>
+    <div class="row achk-t">${ACHK.filter(([k]) => C[k].length).map(([k, n]) => `<button class="b s${t === k ? ' p' : ''}" onclick="S.ac=S.ac==='${k}'?'':'${k}';S.acl=30;asgChkDraw()">${n} <b>${C[k].length}</b></button>`).join('')}</div>
+    ${t ? asgChkList(t, C[t]) : ''}</div>`;
+}
+function asgChkList(t, L) {
+  const lim = S.acl || 30, ed = canEdit(), sb = (s) => `${s.e ? ' <span class="mu">· таб. № ' + esc(s.e) + '</span>' : ''}${s.c ? ' <span class="mu">· ' + esc(s.c) + '</span>' : ''}`;
+  const row = (x, i) => {
+    if (t === 'room') return `<tr><td><b>${esc(stNm(x.s))}</b>${sb(x.s)}</td><td>ADR: <b>${kd(x.a.key)}</b> · ${esc(x.a.shift)}</td><td>файл: <b>${kd(x.s.k)}</b></td>
+      <td class="act">${ed ? `<button class="b s" onclick="asgUseAdr(${i})" title="Исправить справочник: комната как в ADR">Как в ADR</button> <button class="b s" onclick="asgUseFile(${i})" title="Перенести закрепление ADR в комнату из файла">Как в файле</button>` : ''}</td></tr>`;
+    if (t === 'two') return `<tr><td><b>${esc(nm(x[0]))}</b>${x.find((a) => a.emp) ? ' <span class="mu">· таб. № ' + esc(x.find((a) => a.emp).emp) + '</span>' : ''}</td>
+      <td colspan="3">${x.map((a) => `<span class="achk-k">${kd(a.key)} · ${esc(a.shift)}${ed ? ` <button class="b s" onclick="asgKeep(${i},${a.id})" title="Оставить это закрепление, остальные снять">оставить</button>` : ''}</span>`).join(' ')}</td></tr>`;
+    if (t === 'miss') {
+      const p = DB.people.find((y) => y.key === x.s.k && ((x.s.e && normEmp(y.emp) === normEmp(x.s.e)) || nmK(nm(y)) === nmK(stNm(x.s))));
+      return `<tr><td><b>${esc(stNm(x.s))}</b>${sb(x.s)}</td><td>файл: <b>${kd(x.s.k)}</b></td><td>${p ? '<span class="c g">живёт там</span>' : '<span class="mu">не проживает</span>'}</td>
+      <td class="act">${ed ? `Закрепить: ${['A', 'B'].map((s) => `<button class="b s${p && p.shift === s ? ' p' : ''}" onclick="asgAdd(${i},'${s}')">вахта ${s}</button>`).join(' ')}` : ''}</td></tr>`;
+    }
+    if (t === 'noroom') return `<tr><td><b>${esc(stNm(x.s))}</b>${sb(x.s)}</td><td>файл: <b>${kd(x.s.k)}</b></td><td class="mu">такой комнаты нет в ADR</td>
+      <td class="act">${ed ? `<button class="b s" onclick="staffEdit(${staffFind(x.s)})">✎ Исправить</button>` : ''}</td></tr>`;
+    return `<tr class="k" onclick="openRoom('${x[0].key}','assign')"><td><b>${kd(x[0].key)}</b> · вахта ${esc(x[0].shift)}</td><td colspan="2">${x.map((a) => esc(nm(a))).join(', ')}</td><td class="mu">закреплено ${x.length} при 2 местах</td></tr>`;
+  };
+  return `<div class="tw achk-l"><table><tbody>${L.slice(0, lim).map(row).join('')}</tbody></table>${L.length > lim ? `<div class="more">Показаны ${lim} из ${L.length} · <button class="b s" onclick="S.acl+=100;asgChkDraw()">Показать ещё</button></div>` : ''}</div>`;
+}
+const achk = (t, i) => (ACHK_C && ACHK_C[t] && ACHK_C[t][i]) || null;
+const achkGone = () => toast('Данные уже изменились (возможно, с другого компьютера) — список обновлён');
+// исправить справочник: комната — как в ADR
+function asgUseAdr(i) {
+  const r = achk('room', i), j = r ? staffFind(r.s) : -1, a = r && DB.assign.find((x) => x.id == r.a.id);
+  if (j < 0 || !a) return achkGone(), asgChkDraw();
+  DB.staff = DB.staff.map((x, k) => (k === j ? { ...x, k: a.key, w: CAMP.id, m: 1 } : x));
+  log('Справочник: изменён', `${stNm(r.s)}: закрепление ${kd(r.s.k)} → ${kd(a.key)} (как в ADR)`);
+  refresh(); toast('Справочник исправлен: ' + kd(a.key));
+}
+// перенести закрепление ADR в комнату из файла
+function asgUseFile(i) {
+  const r = achk('room', i), a = r && DB.assign.find((x) => x.id == r.a.id);
+  if (!a || !DB.rooms[r.s.k]) return achkGone(), asgChkDraw();
+  const was = kd(a.key);
+  a.key = r.s.k;
+  if (!a.emp && r.s.e) a.emp = r.s.e;
+  log('Закрепление перенесено', `${nm(a)}: ${was} → ${kd(a.key)} (как в файле «Закрепления»)`);
+  refresh(); toast('Закрепление перенесено в ' + kd(a.key));
+}
+// закреплён в нескольких комнатах — оставить одно
+function asgKeep(i, aid) {
+  const L = achk('two', i), keep = DB.assign.find((x) => x.id == aid);
+  if (!L || !keep) return achkGone(), asgChkDraw();
+  const ids = new Set(L.map((a) => a.id).filter((id) => id != aid)), gone = DB.assign.filter((x) => ids.has(x.id));
+  DB.assign = DB.assign.filter((x) => !ids.has(x.id));
+  log('Закрепление снято', `${nm(keep)}: оставлено ${kd(keep.key)} (${keep.shift}), снято ${gone.map((a) => kd(a.key) + ' (' + a.shift + ')').join(', ')}`);
+  refresh(); toast('Оставлено ' + kd(keep.key));
+}
+// закрепить по файлу «Закрепления»
+function asgAdd(i, sh) {
+  const r = achk('miss', i);
+  if (!r || !DB.rooms[r.s.k]) return achkGone(), asgChkDraw();
+  const a = { id: newId(), key: r.s.k, shift: sh, name: r.s.n, sur: r.s.s };
+  if (r.s.e) a.emp = r.s.e;
+  DB.assign.push(a);
+  log('Закрепление', `${nm(a)} → ${a.key} (${sh}) — по файлу «Закрепления»`);
+  refresh(); toast('Закреплён: ' + kd(a.key) + ', вахта ' + sh);
+}
+// со страницы «Сотрудники» — к закреплению человека
+function asgGoto(v, byEmp) {
+  v = decodeURIComponent(v);
+  S.af = { s: '', b: '', d: '', st: '' };
+  if (byEmp) { S.ae = v; S.aq = ''; } else { S.aq = v; S.ae = ''; }
+  go('assign');
 }
 // закрепить проживающего за комнатой, где он живёт
 function asgHere(id) {
@@ -2843,6 +3117,20 @@ function fixDepts() {
   }
   return ch + nm0;
 }
+// уже загруженные данные: заметки вместо людей — в комментарий комнаты; закреплениям — таб. № (только с полным доступом)
+function fixAsg() {
+  if (!canEdit()) return 0;
+  let nN = 0;
+  const drop = (L) => L.filter((x) => { if (!noteName(x) || !DB.rooms[x.key]) return true; addCmt(DB.rooms[x.key], nm(x)); nN++; return false; });
+  const P = drop(DB.people), A = drop(DB.assign || []);
+  if (nN) { DB.people = P; DB.assign = A; }
+  const nE = asgFillEmp(DB.assign || [], DB.people);
+  if (nN || nE) {
+    log('Закрепления', [nN && `заметки вместо имён перенесены в комментарий комнаты: ${nN}`, nE && `таб. № подставлен в закрепления: ${nE}`].filter(Boolean).join('; '));
+    save();
+  }
+  return nN + nE;
+}
 // обновление экрана, когда из облака пришли чужие изменения (sync.js)
 // комнаты, где жильцов больше двух (кроме отмеченных «третьим») — бывает, если два компьютера заселили одновременно
 function overFull() {
@@ -2854,6 +3142,7 @@ let overSeen = new Set(overFull().map(([k]) => k));
 window.onSbData = () => {
   DBV++;
   fixDepts();
+  fixAsg();
   // после изменений с другого компьютера: новая переполненная комната — сразу предупредить
   const o = overFull().map(([k]) => k), nw = o.filter((k) => !overSeen.has(k));
   overSeen = new Set(o);
@@ -2862,6 +3151,7 @@ window.onSbData = () => {
   if (S.open && DB.rooms[S.open]) openRoom(S.open);
 };
 fixDepts();
+fixAsg();
 // высота шапки для прилипающей строки блоков (на узком экране шапка не прилипает — тогда 0)
 (() => {
   const h = document.querySelector('.top');
