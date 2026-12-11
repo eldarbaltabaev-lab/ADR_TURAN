@@ -10,7 +10,7 @@ const pagesOk = (p) => p.evaluate(async (P) => { const bad = []; for (const x of
   H.makePages(); const b = await H.launch();
   fs.writeFileSync(T + 'garbage.xlsx', Buffer.from(Array.from({ length: 5000 }, (_, i) => (i * 7919) % 256)));
   fs.writeFileSync(T + 'empty.xlsx', '');
-  fs.copyFileSync(require('path').join(__dirname, 'out', '1_dash.png'), T + 'pic.xlsx');
+  fs.copyFileSync(H.REPO + '/eurasia-logo.png', T + 'pic.xlsx');
   fs.copyFileSync(H.DATA + 'perm_z.xlsx', T + 'perm_z.xlsx');
 
   // ───────── пустая база ─────────
