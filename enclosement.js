@@ -523,10 +523,10 @@ function openPicker() {
   if (!P.blk || !bl.includes(P.blk)) P.blk = bl[0];
   const cnt = {};
   Object.values(DB.rooms).forEach((r) => {
-    const f = freeBeds(r.key), o = cnt[r.b] || (cnt[r.b] = { f2: 0, f1: 0 });
+    const f = uiRoomSt(r) ? 0 : freeBeds(r.key), o = cnt[r.b] || (cnt[r.b] = { f2: 0, f1: 0 });   // уборка / ремонт — не свободна
     if (f === 2) o.f2++; else if (f === 1) o.f1++;
   });
-  const L = Object.values(DB.rooms).filter((r) => r.b === P.blk).map((r) => ({ r, f: freeBeds(r.key) }))
+  const L = Object.values(DB.rooms).filter((r) => r.b === P.blk && (!uiRoomSt(r) || (asg && r.key === asg.key))).map((r) => ({ r, f: freeBeds(r.key) }))
     .filter((x) => (asg && x.r.key === asg.key) || (P.mode === 'full' ? x.f === 2 : P.mode === 'half' ? x.f === 1 : x.f > 0))
     .sort((a, b) => a.r.n - b.r.n);
   const fls = [...new Set(L.map((x) => x.r.f))].sort();
@@ -537,8 +537,8 @@ function openPicker() {
   }
   h += `<div class="row" style="gap:3px">${bl.map((b) => `<button class="pill ${b === P.blk ? 'on' : ''}" onclick="P.blk='${b}';openPicker()">${b} <span class="mu">${cnt[b].f2}·${cnt[b].f1}</span></button>`).join('')}</div>
   <div class="row">${[['all', 'Все свободные'], ['full', 'Полностью свободные (2 места)'], ['half', 'Наполовину (1 место)']].map(([m, t]) => `<button class="pill ${P.mode === m ? 'on' : ''}" onclick="P.mode='${m}';openPicker()">${t}</button>`).join('')}</div>
-  <div class="mu">Цифры у блока: пустых комнат · комнат с одной свободной койкой. Учтены проживающие, брони и ещё не заселённые на ${S.date}.</div>`;
-  h += (CAMP.floors === false ? [null] : fls).map((f) => `<h3>${f === null ? 'Комнаты' : f + ' этаж'}</h3><div class="pg">${L.filter((x) => f === null || x.r.f === f).map((x) => `<div class="pr ${x.f === 1 ? 'h' : ''} ${asg && x.r.key === asg.key ? 'asg' : ''}" onclick="pick('${x.r.key}')"><b>${x.r.n}</b> ${asg && x.r.key === asg.key ? ico('link', 'sm') : ''} <span class="c ${x.f === 2 ? 'g' : x.f === 1 ? 'y' : 'r'}">${x.f === 2 ? '2 места' : x.f === 1 ? '1 место' : 'занята'}</span><div class="mu">${esc(x.r.dept)}</div></div>`).join('')}</div>`).join('') || '<div class="mu" style="padding:20px">Нет подходящих комнат в этом блоке</div>';
+  <div class="mu">Цифры у блока: пустых комнат · комнат с одной свободной койкой. Учтены проживающие, брони и ещё не заселённые на ${S.date}. Комнаты на уборке и ремонте не показаны.</div>`;
+  h += (CAMP.floors === false ? [null] : fls).map((f) => `<h3>${f === null ? 'Комнаты' : f + ' этаж'}</h3><div class="pg">${L.filter((x) => f === null || x.r.f === f).map((x) => `<div class="pr ${x.f === 1 ? 'h' : ''} ${asg && x.r.key === asg.key ? 'asg' : ''}" onclick="pick('${x.r.key}')"><b>${x.r.n}</b> ${asg && x.r.key === asg.key ? ico('link', 'sm') : ''} <span class="c ${x.f === 2 ? 'g' : x.f === 1 ? 'y' : 'r'}">${x.f === 2 ? '2 места' : x.f === 1 ? '1 место' : 'занята'}</span>${uiRoomStTag(x.r)}<div class="mu">${esc(x.r.dept)}</div></div>`).join('')}</div>`).join('') || '<div class="mu" style="padding:20px">Нет подходящих комнат в этом блоке</div>';
   pkShow(h + '</div>');
 }
 function pick(k) {
@@ -585,17 +585,18 @@ function doArrive(id, k, third) {
   const f = e.date || S.date, t = e.out || f;
   const L = uiBooks(DB, k, f, t, (b) => same(b, e));
   const live = DB.people.filter((p) => p.key === k && (!p.out || p.out >= f)).length;
-  const bad = !third && live + L.length >= 2;
+  const bad = !third && live + L.length >= 2, ns = uiRoomSt(DB.rooms[k]);
   const pr = encProf(e), rot0 = e.rot || pr?.rot || '';               // прошлая ротация человека — уже выбрана
   const ep = { ...e, wk: e.wk || pr?.wk || assignedFor(e)?.a?.wk || '', rot: rot0 };   // смена: прошлая или из закрепления в ADR
   pkShow(`<div class="pkb" style="max-width:620px"><div class="mh"><div><h2>Заселение: ${esc(full(e))}</h2><div class="mu">${e.emp ? 'таб. № ' + esc(e.emp) + ' · ' : ''}комната ${kd(k)}${third ? ' (третьим)' : ''}</div></div>
     <button class="b g ic x" onclick="closePicker()">${ico('x')}</button></div>
     ${uiBookBox(DB, L, bad, bad ? 'Места на эти даты забронированы' : '')}
     ${bad ? '<div class="mu" style="margin:-6px 0 12px">Если заселить, человек займёт забронированное место — предупредите того, кто бронировал.</div>' : ''}
+    ${ns ? `<p class="c r" style="white-space:normal;margin:0 0 12px">Комната отмечена: ${esc(uiRoomStText(DB.rooms[k]))}</p>` : ''}
     ${stayField('ar-st', ep, DB, { id: 'ar-out', from: f })}
     <div class="grid2" style="margin-top:12px"><label class="fld"><span>Дата выезда${rot0 ? ` <span class="mu">· по ротации ${esc(rot0)}</span>` : ''}</span><input type="date" id="ar-out" value="${e.out || (rot0 ? uiAddDays(f, uiRotDays(rot0)) : '')}"></label></div>
     ${rtField('ar-rt', rtGet(DB, e))}
-    <div class="mf"><button class="b" onclick="closePicker()">Отмена</button><button class="b ${bad ? 'd' : 'p'}" onclick="arriveGo(${id},'${k}',${!!third})">${ico('check', 'sm')}${bad ? 'Всё равно заселить' : 'Заселить'}</button></div></div>`);
+    <div class="mf"><button class="b" onclick="closePicker()">Отмена</button><button class="b ${bad || ns ? 'd' : 'p'}" onclick="arriveGo(${id},'${k}',${!!third})">${ico('check', 'sm')}${bad || ns ? 'Всё равно заселить' : 'Заселить'}</button></div></div>`);
 }
 function arriveGo(id, k, third) {
   const v = rtRead('ar-rt'), st = stayRead('ar-st'), out = ($('#ar-out') || {}).value || '';

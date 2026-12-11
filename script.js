@@ -348,6 +348,7 @@ function importXlsx(f) {
           '\n\nЗаселённые позже, которых нет в файле, пропадут. Перед заменой будет скачана резервная копия. Продолжить?')) return;
         backup();
       }
+      Object.values(rooms).forEach((r) => { const o = (DB.rooms || {})[r.key]; if (o && o.st) r.st = o.st; });   // состояние комнаты (уборка, ремонт) — не из файла
       DB.rooms = rooms;
       DB.depts = [
         ...new Set(
@@ -494,8 +495,9 @@ function roomCard(r, res, as, withBlock) {
   const nc = typeof cmOpen === 'function' ? cmOpen(r.key) : 0;
   const icons = (as ? ico('link', 'sm') : '') + (bk().some((b) => b.key == r.key) ? ico('cal', 'sm') : '') +
     (nc ? `<span class="cmb" title="Комментарии: ${nc}">${ico('msg', 'sm')}${nc}</span>` : '');
-  return `<div class="rc ${n == 0 ? '' : n == 1 ? 'h' : 'f'}" onclick="openRoom('${r.key}')">
-    <div class="t"><span>${withBlock ? r.b + '-' : ''}${r.n}${icons}</span><small title="${esc(r.dept)}">${esc(r.dept)}</small></div>${beds}${mvLine(r.key)}</div>`;
+  const ns = uiRoomSt(r);
+  return `<div class="rc ${n == 0 ? '' : n == 1 ? 'h' : 'f'}${ns ? ' ns' : ''}" onclick="openRoom('${r.key}')">
+    <div class="t"><span>${withBlock ? r.b + '-' : ''}${r.n}${icons}</span>${ns ? uiRoomStTag(r) : `<small title="${esc(r.dept)}">${esc(r.dept)}</small>`}</div>${beds}${mvLine(r.key)}</div>`;
 }
 // в комнате, куда люди ждут переезда: «Ждут переезда: Глотов (из A8-16)»
 function mvLine(key) {
@@ -585,7 +587,8 @@ function pDashboard0() {
     occ = rooms.reduce((s, r) => s + Math.min(2, (I[r.key] || []).length), 0),
     freeRooms = rooms.filter((r) => !(I[r.key] || []).length).length,
     soon = scopePeople.filter((p) => p.out && diff(p.out) <= 2).length,
-    load = places ? Math.round((occ / places) * 100) : 0;
+    load = places ? Math.round((occ / places) * 100) : 0,
+    nsR = rooms.filter(uiRoomSt);
 
   const matrix = {};
   people.forEach((p) => {
@@ -619,6 +622,8 @@ function pDashboard0() {
     <div class="kpi"><div class="l">Комнат</div><div class="v">${rooms.length}</div><div class="s">${filtered ? 'по фильтру' : 'в ' + blocks.length + ' блоках'}</div></div>
     <div class="kpi ${soon ? 'r' : ''}"><div class="l">Выезд в ближайшие 2 дня</div><div class="v">${soon}</div><div class="s"><a href="#" onclick="go('out');return false" style="color:inherit">все выезды →</a></div></div>
   </div>`;
+  // неготовые комнаты — списком, нажатие открывает комнату
+  if (nsR.length) h += `<div class="ns-list"><span class="mu">Не готовы к заселению: <b>${nsR.length}</b></span> ${nsR.sort(roomSort).slice(0, 60).map((r) => `<button class="pill" onclick="openRoom('${r.key}')" title="${esc(uiRoomStText(r))}">${r.b}-${r.n} <span class="c ${ROOM_ST[r.st.s].c}">${ROOM_ST[r.st.s].t}</span></button>`).join('')}${nsR.length > 60 ? ` <span class="mu">и ещё ${nsR.length - 60}</span>` : ''}</div>`;
 
   const comps = Object.keys(matrix).sort((a, b) => a.localeCompare(b, 'ru'));
   const shownB = S.dashBlk ? [S.dashBlk] : blocks;
@@ -998,14 +1003,14 @@ function board() {
     rs = Object.values(DB.rooms)
       .filter((r) => r.b == S.blk)
       .sort((a, b) => a.n - b.n);
-  const occ = rs.reduce((s, r) => s + Math.min(2, (I[r.key] || []).length), 0);
+  const occ = rs.reduce((s, r) => s + Math.min(2, (I[r.key] || []).length), 0), nsN = rs.filter(uiRoomSt).length;
 
   let h = `<div class="bar">
     <input list="dl-board" value="${esc(S.dept || '')}" placeholder="Фильтр по департаменту" onchange="S.dept=this.value.trim();board()" style="width:280px"><datalist id="dl-board">${depts().map((d) => `<option value="${esc(d)}">`).join('')}</datalist>
     ${S.dept ? `<button class="b ro-ok" onclick="S.dept='';board()">${ico('x', 'sm')}Сбросить</button>` : ''}
     <label class="mu" style="display:inline-flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" ${S.free ? 'checked' : ''} onchange="S.free=this.checked;board()"> Только со свободными местами</label>
     <span class="sp"></span>
-    <span class="mu"><span class="c g">свободна</span> <span class="c y">1 место</span> <span class="c r">занята</span> · занято ${occ} из ${rs.length * 2}</span>
+    <span class="mu"><span class="c g">свободна</span> <span class="c y">1 место</span> <span class="c r">занята</span> · занято ${occ} из ${rs.length * 2}${nsN ? ` · не готовы к заселению: ${nsN}` : ''}</span>
   </div>`;
 
   // колонки: этажи (Туран) или две ровные половины по номерам комнат (Перманент, Кереге)
@@ -1016,7 +1021,7 @@ function board() {
     const L = col.rooms.filter(
       (r) =>
         (!dm || (r.dept ? dm(r.dept) : (I[r.key] || []).some((p) => dm(p.dept)))) &&
-        (!S.free || (I[r.key] || []).length < 2)
+        (!S.free || ((I[r.key] || []).length < 2 && !uiRoomSt(r)))
     );
     h += `<div class="floor-column"><h3>${col.title} <span class="cnt">${L.length}</span></h3><div class="fl">`;
     h += L.map((r) => roomCard(r, I[r.key] || [], (A[r.key] || []).length)).join('');
@@ -1208,10 +1213,12 @@ function openRoom(key, tab) {
     : S.mt == 'assign' ? roomTabAssign(r, key, res, as)
     : roomTabRes(r, key, res);
   const st = res.length >= 2 ? '<span class="c r">занята</span>' : res.length ? '<span class="c y">1 место свободно</span>' : '<span class="c g">свободна</span>';
-  const h = `<div class="mh"><div><h2>Блок ${r.b} · комната ${r.n}</h2><div class="mu">${CAMP.floors === false ? '' : r.f + ' этаж · '}${st}</div></div>
+  const h = `<div class="mh"><div><h2>Блок ${r.b} · комната ${r.n}</h2><div class="mu">${CAMP.floors === false ? '' : r.f + ' этаж · '}${st}${uiRoomSt(r) ? ` · ${uiRoomStTag(r)}${r.st.r ? ` <span class="mu">${esc(r.st.r)}</span>` : ''}` : ''}</div></div>
     <button class="b g ic x" onclick="closeM()" title="Закрыть (Esc)">${ico('x')}</button></div>
   <div class="row end" style="margin:0">${fld('Департамент комнаты', `<input id="rd" list="dl" value="${esc(r.dept)}" placeholder="Не закреплена">`)}
-    <button class="b" onclick="setDept('${key}')">Сохранить</button></div>
+    ${fld('Состояние', `<select id="rst">${[['', 'Готова к заселению'], ...Object.entries(ROOM_ST).map(([k, v]) => [k, v.t])].map(([k, t]) => `<option value="${k}" ${(uiRoomSt(r)?.s || '') === k ? 'selected' : ''}>${t}</option>`).join('')}</select>`, 'sm')}
+    ${fld('Причина', `<input id="rsr" value="${esc(uiRoomSt(r)?.r || '')}" placeholder="Например: течёт кран" maxlength="200">`)}
+    <button class="b" onclick="saveRoom('${key}')">Сохранить</button></div>
   <datalist id="dl">${depts().map((d) => `<option value="${esc(d)}">`).join('')}</datalist>
   <div class="mtabs">${MTABS.filter(([t]) => canEdit() || (t != 'in' && t != 'book')).map(([t, n]) => `<button class="${S.mt == t ? 'on' : ''}" onclick="setMT('${t}')">${n}${cnt[t] !== '' ? ` <small>${cnt[t]}</small>` : ''}</button>`).join('')}</div>
   <div class="mbody">${body}</div>`;
@@ -1265,6 +1272,28 @@ function setDept(k) {
   refresh();
   toast('Департамент комнаты сохранён');
 }
+// статус комнаты: '' — готова; clean / repair / broken + причина. true — если изменился
+function setRoomSt(key, st, why) {
+  const r = DB.rooms[key];
+  if (!r) return false;
+  const old = uiRoomStText(r);
+  if (st && ROOM_ST[st]) r.st = { s: st, r: String(why || '').trim().slice(0, 200), at: new Date().toISOString(), u: window.sbEmail || '' };
+  else delete r.st;
+  const now = uiRoomStText(r);
+  if (old === now) return false;
+  log('Состояние комнаты', `${kd(key)}: ${now || 'готова к заселению'}${old ? ` (было: ${old})` : ''}`);
+  return true;
+}
+// «Сохранить» в карточке комнаты: департамент и состояние
+function saveRoom(key) {
+  const r = DB.rooms[key];
+  if (!r) return;
+  const d = $('#rd').value.trim(), dCh = d !== (r.dept || '');
+  if (dCh) { r.dept = d; log('Закрепление', `${key} → ${d}`); }
+  const sCh = setRoomSt(key, $('#rst').value, $('#rsr').value);
+  refresh();
+  toast(sCh && !uiRoomSt(r) ? 'Комната снова готова к заселению' : sCh ? 'Состояние комнаты сохранено' : dCh ? 'Департамент комнаты сохранён' : 'Изменений нет');
+}
 function setOut(id, v) {
   const p = DB.people.find((x) => x.id == id);
   log('Дата выезда', `${nm(p)} (${kd(p.key)}): ${fd(p.out)} → ${fd(v)}`);
@@ -1310,12 +1339,12 @@ function fillIn(n, u, s, e) {
 async function askMove(p, key) {
   const n = DB.people.filter((x) => x.key == key).length;
   if (n >= 2) { toast('В комнате ' + kd(key) + ' нет мест — переселить нельзя'); return false; }
-  const t = p.out && p.out > today() ? p.out : today(), L = freeAt(key, today(), t) < 1 ? bookIn(key, today(), t) : [];
+  const t = p.out && p.out > today() ? p.out : today(), L = freeAt(key, today(), t) < 1 ? bookIn(key, today(), t) : [], ns = uiRoomSt(DB.rooms[key]);
   const ok = await uiDialog({
     title: 'Переселить сотрудника?',
     body: `<p><b>${esc(nm(p))}</b>${p.emp ? ' · таб. № ' + esc(p.emp) : ''} сейчас живёт в комнате <b>${kd(p.key)}</b>${p.out ? ', выезд ' + fdy(p.out) : ''}.</p>
-      <p>Переселить в комнату <b>${kd(key)}</b>?</p>${L.length ? uiBookBox(DB, L, true, 'На эти даты в ' + kd(key) + ' есть бронь') : ''}`,
-    ok: L.length ? 'Всё равно переселить' : 'Переселить', cancel: 'Отмена', danger: !!L.length,
+      <p>Переселить в комнату <b>${kd(key)}</b>?</p>${ns ? `<p class="c r" style="white-space:normal">Комната ${kd(key)} отмечена: ${esc(uiRoomStText(DB.rooms[key]))}</p>` : ''}${L.length ? uiBookBox(DB, L, true, 'На эти даты в ' + kd(key) + ' есть бронь') : ''}`,
+    ok: L.length || ns ? 'Всё равно переселить' : 'Переселить', cancel: 'Отмена', danger: !!L.length || !!ns,
   });
   if (!ok) return false;
   if (DB.people.filter((x) => x.key == key).length >= 2) { toast('В комнате ' + kd(key) + ' уже нет мест'); return false; }
@@ -1348,6 +1377,7 @@ async function doIn(key) {
   const lives = p.emp && DB.people.find((x) => normEmp(x.emp) === normEmp(p.emp));
   if (lives) return lives.key === key ? toast(nm(lives) + ' уже живёт в этой комнате') : askMove(lives, key);
   if (DB.people.filter((x) => x.key == key).length >= 2) return toast('Мест нет — сначала выселите жильца');
+  if (!(await uiRoomStOk(DB, key, nm(p)))) return;
   // конфликт с бронью: брони могли появиться с другого компьютера, пока форма была открыта
   if (freeAt(key, p.in, p.out || p.in) < 1) {
     const L = bookIn(key, p.in, p.out || p.in);
@@ -1932,10 +1962,12 @@ function checkInBookClose(done) {
   closeM();
   if (k && DB.rooms[k]) openRoom(k, done ? 'res' : undefined);
 }
-function checkInBookGo(id) {
+async function checkInBookGo(id) {
   const b = bk().find((x) => x.id == id);
   if (!b) return checkInBookClose();
   if (DB.people.filter((p) => p.key == b.key).length >= 2) return toast('Сейчас нет места — сначала выселите соседа');
+  if (!(await uiRoomStOk(DB, b.key, nm(b)))) return;
+  if (!bk().some((x) => x.id == id) || DB.people.filter((p) => p.key == b.key).length >= 2) return toast('Бронь или места изменились — откройте ещё раз');
   const p = { id: newId(), key: b.key, name: b.name, sur: b.sur, emp: b.emp, comp: b.comp, dept: b.dept, shift: b.shift, in: today(), out: b.to };
   staySet(DB, p, stayRead('bk-st'));
   p.at = new Date().toISOString();
@@ -2147,7 +2179,7 @@ function histDraw() {
   const L = histList(), shown = L.slice(0, HS.n), cloud = window.sbHistCloud && sbHistCloud();
   const more = L.length > HS.n ? `<button class="b" onclick="HS.n+=200;histDraw()">Показать ещё (${L.length - HS.n})</button>`
     : cloud && !HS.end ? `<button class="b" ${HS.busy ? 'disabled' : ''} onclick="histOlder()">${HS.busy ? 'Загрузка…' : 'Показать более ранние'}</button>` : '';
-  el.innerHTML = shown.length ? tw(['Когда', 'Кто', 'Действие', 'Подробности'], shown.map((h) => `<tr><td class="nw">${histT(h.at)}</td><td>${histWho(h.u)}</td><td><b>${esc(h.a)}</b></td><td class="hist-d">${esc(h.d)}</td></tr>`).join(''),
+  el.innerHTML = shown.length ? tw(['Когда', 'Кто', 'Действие', 'Подробности'], shown.map((h) => `<tr><td class="nw">${histT(h.at)}</td><td>${histWho(h.u)}</td><td><b>${esc(h.a)}</b>${uiUndoCan(h) ? `<div><button class="b s undo" onclick="uiUndo('${h.id}')" title="Вернуть данные к состоянию до этого действия (${UNDO_MIN} минут после действия)">${ico('undo', 'sm')}Отменить</button></div>` : ''}</td><td class="hist-d">${esc(h.d)}</td></tr>`).join(''),
     `<span class="mu">Показано ${shown.length} из ${L.length}</span> ${more}`) : `<div class="mu" style="margin:10px 0">${HS.q || HS.u || HS.from || HS.to ? 'Ничего не найдено' : 'Пусто'}</div>${more}`;
 }
 async function histOlder() {
@@ -2266,8 +2298,10 @@ function runSearch() {
     I = idx(DB.people),
     A = idx(DB.assign),
     L = [];
+  let nsN = 0;
   Object.values(DB.rooms).forEach((r) => {
     if (b && r.b != b) return;
+    if (uiRoomSt(r)) return void nsN++;           // уборка / ремонт — не предлагаем
     const res = I[r.key] || [],
       busy = res.filter((p) => !p.out || p.out >= f),
       fr = 2 - busy.length - bk().filter((x) => x.key === r.key && x.from <= f && x.to >= f).length;
@@ -2278,6 +2312,7 @@ function runSearch() {
 
   $('#res').innerHTML =
     `<h3>Свободных комнат <span class="cnt">${L.length}</span></h3>` +
+    (nsN ? `<div class="mu" style="margin:-6px 0 10px">Не показаны комнаты на уборке или ремонте: ${nsN}.</div>` : '') +
     tw(['Комната', 'Мест', 'Департамент', 'Сейчас живут'],
       L.slice(0, 150).map((x) => `<tr class="k" onclick="openRoom('${x.r.key}')"><td><b>${x.r.b}-${x.r.n}</b></td>
         <td><span class="c ${x.fr == 2 ? 'g' : 'y'}">${x.fr == 2 ? '2 места' : '1 место'}</span></td>

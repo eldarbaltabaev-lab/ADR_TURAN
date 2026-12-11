@@ -153,6 +153,14 @@
       if (i >= 0) a[i] = data; else a.push(data);
     }
   }
+  // отмена действия (ui.js → uiUndo): текущие записи таблицы и возврат записи к прежнему виду (null — удалить)
+  window.sbRows = (t) => rowsOf(t);
+  window.sbApply = (t, id, j) => {
+    if (j != null) return dbPut(t, id, JSON.parse(j));
+    if (t === 'kv') { delete DB[id]; return; }
+    dbRemove(t, id);
+    if (t === 'people') DB.left = (DB.left || []).filter((x) => String(x.id) !== id);
+  };
   function dbRemove(t, id) {
     if (OBJ[t]) { if (DB[OBJ[t]]) delete DB[OBJ[t]][id]; }
     else if (t !== 'kv') DB[t] = (DB[t] || []).filter((x) => String(x.id) !== id);
@@ -173,6 +181,9 @@
       if (t === 'hist') {
         if (auto.length && !window.__histMark && window.uiHistAuto) { try { const e = uiHistAuto(auto); if (e) uiLog(e.a, e.d); } catch (x) { console.warn('история', x); } }
         window.__histMark = false;
+        // «было → стало» этого действия — для кнопки «Отменить» в истории
+        if (auto.length && window.uiUndoKeep) { try { uiUndoKeep(auto); } catch (x) { console.warn('отмена', x); } }
+        window.__histNew = [];
       }
       const cur = rowsOf(t), prev = LOCAL[t] || new Map();
       cur.forEach((j, id) => { if (prev.get(id) !== j) { ch.push([t, id, j]); PEER.delete(K(t, id)); if (!SOCIAL.has(t) && !(t === 'kv' && id === 'hist')) auto.push([t, id, prev.get(id), j]); } });
