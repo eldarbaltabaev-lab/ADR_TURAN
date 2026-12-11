@@ -600,11 +600,12 @@ const PAGES = {
   depts: ['Департаменты', 'Справочник департаментов'],
   comments: ['Комментарии', 'Замечания по комнатам от всех пользователей'],
   data: ['Данные', 'Импорт, экспорт, резервные копии и история'],
+  admin: ['Администратор', 'Все городки и сервер — только просмотр'],
 };
 const isPage = (p) => Object.prototype.hasOwnProperty.call(PAGES, p);   // не «constructor», «toString» и т.п. из прототипа
 function go(p) {
   const prev = S.page, h = location.hash.slice(1);
-  if (!isPage(p)) p = 'dashboard';
+  if (!isPage(p) || (p === 'admin' && !window.sbIsAdmin)) p = 'dashboard';
   DUP = null;
   S.page = p;
   if (!S.blk) S.blk = BL()[0] || '';
@@ -632,6 +633,7 @@ function go(p) {
   $('#stats').innerHTML = `<div class="kp">Занято<b>${n} / ${t}</b></div><div class="kp">Свободно<b>${Math.max(0, t - n)}</b></div><div class="kp${l ? ' w' : ''}">Выезд ≤ 2 дн.<b>${l}</b></div>`;
   ({
     dashboard: pDashboard,
+    admin: pAdmin,
     board,
     search: pSearch,
     assign: pAssign,
@@ -3133,36 +3135,117 @@ function sendMsg() {
 
 // ── пользователи и роли (Данные → Пользователи) ──
 const ROLE_T = { editor: 'Полный доступ', viewer: 'Только просмотр' };
+// администраторы (таблица admins в Supabase) — их видят все, а изменить с сайта не может никто, и сам администратор тоже
+const admList = () => Object.entries((window.sbAdmins && sbAdmins()) || {}).sort((a, b) => a[0].localeCompare(b[0]));
+const isAdm = (e) => admList().some(([x]) => x === e);
+// когда администратор назначен, список пользователей меняет только он (так же проверяет и сервер)
+const usrCan = () => !admList().length || !!window.sbIsAdmin;
+const USR_NO = 'Пользователей и роли меняет только администратор';
 function usersCard() {
-  const R = DB.roles || {}, L = Object.entries(R).sort((a, b) => a[0].localeCompare(b[0]));
-  return `<div class="card edit"><h4>${ico('shield', 'sm')}Пользователи и доступ ${uiTip('Пока список пуст — у всех полный доступ. Когда он заполнен, аккаунты, которых в нём нет, могут только смотреть. «Только просмотр» — видит всё, оставляет комментарии к комнатам и пишет сообщения, но ничего не меняет. Имя из списка показывается в истории изменений («Кто»).')}</h4>
-    <div class="mu">Вы вошли как <b>${esc(me())}</b>.</div>
+  const R = DB.roles || {}, L = Object.entries(R).filter(([e]) => !isAdm(e)).sort((a, b) => a[0].localeCompare(b[0])), A = admList(), can = usrCan();
+  return `<div class="card edit"><h4>${ico('shield', 'sm')}Пользователи и доступ ${uiTip('Пока список пуст — у всех полный доступ. Когда он заполнен, аккаунты, которых в нём нет, могут только смотреть. «Только просмотр» — видит всё, оставляет комментарии к комнатам и пишет сообщения, но ничего не меняет. Имя из списка показывается в истории изменений («Кто»). Администратор назначается только в Supabase и с сайта не меняется.')}</h4>
+    <div class="mu">Вы вошли как <b>${esc(me())}</b>${window.sbIsAdmin ? ' · администратор' : ''}.</div>
+    ${A.length ? `<div class="lst" style="margin-top:12px">${A.map(([e, u]) => `<div class="it"><div style="flex:1;min-width:180px"><b>${esc(u.name || e)}</b><div class="mu">${esc(e)}${e === me() ? ' · это вы' : ''}</div></div>
+      <span class="adm-lock" title="Меняется только в Supabase">${ico('shield', 'sm')}Администратор</span></div>`).join('')}</div>` : ''}
     ${L.length ? `<div class="lst" style="margin-top:12px">${L.map(([e, u]) => `<div class="it"><div style="flex:1;min-width:180px"><b>${esc(u.name || e)}</b><div class="mu">${esc(e)}${e === me() ? ' · это вы' : ''}</div></div>
-      <select onchange="usrSet(decodeURIComponent('${qa(e)}'),this.value)" style="width:180px">${Object.entries(ROLE_T).map(([v, t]) => `<option value="${v}" ${u.role === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
-      <button class="b s d ic" title="Убрать" onclick="usrDel(decodeURIComponent('${qa(e)}'))">${ico('x', 'sm')}</button></div>`).join('')}</div>` : ''}
-    <div class="grid3" style="margin-top:12px">${fld('Почта аккаунта', '<input id="u-e" type="email" placeholder="admin@example.com">')}${fld('Имя', '<input id="u-n" placeholder="Например, Админ">')}${fld('Доступ', `<select id="u-r">${Object.entries(ROLE_T).map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select>`)}</div>
-    <div class="mf"><button class="b p" onclick="usrAdd()">${ico('plus', 'sm')}Добавить</button></div></div>`;
+      ${can ? `<select onchange="usrSet(decodeURIComponent('${qa(e)}'),this.value)" style="width:180px">${Object.entries(ROLE_T).map(([v, t]) => `<option value="${v}" ${u.role === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
+      <button class="b s d ic" title="Убрать" onclick="usrDel(decodeURIComponent('${qa(e)}'))">${ico('x', 'sm')}</button>` : `<span class="mu">${ROLE_T[u.role] || ROLE_T.editor}</span>`}</div>`).join('')}</div>` : ''}
+    ${can ? `<div class="grid3" style="margin-top:12px">${fld('Почта аккаунта', '<input id="u-e" type="email" placeholder="admin@example.com">')}${fld('Имя', '<input id="u-n" placeholder="Например, Админ">')}${fld('Доступ', `<select id="u-r">${Object.entries(ROLE_T).map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select>`)}</div>
+    <div class="mf"><button class="b p" onclick="usrAdd()">${ico('plus', 'sm')}Добавить</button></div>` : `<div class="mu" style="margin-top:12px">${USR_NO}.</div>`}</div>`;
 }
 function usrAdd() {
+  if (!usrCan()) return toast(USR_NO);
   const e = $('#u-e').value.trim().toLowerCase(), n = $('#u-n').value.trim(), r = $('#u-r').value;
   if (!/^\S+@\S+\.\S+$/.test(e)) return toast('Укажите почту аккаунта');
+  if (isAdm(e)) return toast('Это администратор — его доступ на сайте не меняется');
   const R = (DB.roles = { ...(DB.roles || {}) });
-  // первым в список всегда попадает текущий пользователь с полным доступом — чтобы не потерять права
-  if (window.sbEmail && !R[window.sbEmail] && e !== window.sbEmail) R[window.sbEmail] = { role: 'editor', name: '' };
+  // первым в список всегда попадает текущий пользователь с полным доступом — чтобы не потерять права (администратору не нужно)
+  if (window.sbEmail && !window.sbIsAdmin && !R[window.sbEmail] && e !== window.sbEmail) R[window.sbEmail] = { role: 'editor', name: '' };
   R[e] = { role: r, name: n };
   log('Доступ', `${e}: ${ROLE_T[r]}`); save(); pData(); toast('Добавлен: ' + e);
 }
 function usrSet(e, r) {
+  if (!usrCan() || isAdm(e)) { toast(isAdm(e) ? 'Доступ администратора на сайте не меняется' : USR_NO); return pData(); }
   if (e === me() && r === 'viewer' && !confirm('Вы снимаете полный доступ с себя. Продолжить?')) return pData();
   DB.roles = { ...(DB.roles || {}), [e]: { ...(DB.roles || {})[e], role: r } };
   log('Доступ', `${e}: ${ROLE_T[r]}`); save(); pData();
 }
 function usrDel(e) {
+  if (!usrCan() || isAdm(e)) return toast(isAdm(e) ? 'Администратора с сайта не убрать' : USR_NO);
   // себя: если в списке останутся другие, у вас будет только просмотр, и вернуть доступ сможет только другой администратор
   const self = e === me() && Object.keys(DB.roles || {}).some((x) => x !== e);
   if (!confirm(self ? `Вы убираете из списка себя (${e}). После этого у вас останется только просмотр, вернуть полный доступ сможет только другой пользователь с полным доступом. Продолжить?` : 'Убрать ' + e + ' из списка?')) return;
   const R = { ...(DB.roles || {}) }; delete R[e]; DB.roles = R;
   log('Доступ', `${e}: убран`); save(); pData();
+}
+
+// ───────── АДМИНИСТРАТОР: все городки и сервер (только просмотр) ─────────
+// Данные других городков читаются из облака (их таблицы rooms, people, book, kv, comments, hist), ничего не меняется.
+const ADM = { busy: false, d: null, err: '' };
+const ADM_T = ['rooms', 'people', 'assign', 'book', 'enc', 'kv', 'comments', 'hist'];
+const ADM_SH = ['msgs', 'rates'];                       // общие на все городки
+// адрес сайта другого городка: тот же адрес, ADR_TURAN → ADR_PERMANENT / ADR_KEREGE
+const admUrl = (c) => { const u = location.href.split('#')[0]; return /ADR_(TURAN|PERMANENT|KEREGE)/i.test(u) ? u.replace(/ADR_(TURAN|PERMANENT|KEREGE)/i, 'ADR_' + c.name) : ''; };
+async function admLoad() {
+  if (ADM.busy || !window.sbIsAdmin) return;
+  ADM.busy = true; ADM.err = '';
+  if (S.page === 'admin') pAdmin();
+  try {
+    if (!window.sbCamp || !sbCamp.ok()) throw new Error('нет связи с облаком');
+    const t0 = iso(new Date());
+    const camps = await Promise.all(CAMP_LIST.map(async (c) => {
+      const get = async (t) => { try { return await sbCamp.fetch(c.prefix, t); } catch (e) { return null; } };
+      const cnt = async (t, p = c.prefix) => { try { return await sbCamp.count(p, t); } catch (e) { return null; } };
+      const [rooms, people, book, kv, comments] = await Promise.all(['rooms', 'people', 'book', 'kv', 'comments'].map(get));
+      let hist = null;
+      try { hist = await sbCamp.hist(c.prefix, 300); } catch (e) { hist = null; }
+      const kvv = (id) => ((kv || []).find((r) => r.id === id)?.data || {}).v;
+      if (!hist) hist = (kvv('hist') || []).slice().sort((a, b) => String(b.at).localeCompare(String(a.at)));
+      const counts = {}; await Promise.all(ADM_T.map(async (t) => (counts[t] = await cnt(t))));
+      const D = (L) => (L || []).map((r) => r.data).filter(Boolean);
+      const P = D(people), B = D(book), N = (rooms || []).length;
+      const last = {};
+      hist.forEach((h) => { const k = /^Импорт ADR/.test(h.a) ? 'ADR' : /People On Board/.test(h.a) ? 'POB' : /^Импорт WFM/.test(h.a) ? 'WFM' : /^Справочник сотрудников/.test(h.a) ? 'Справочник' : /^Отчёт закрыт/.test(h.a) ? 'Отчёт дня' : ''; if (k && !last[k]) last[k] = h; });
+      return { c, ok: rooms != null && people != null, rooms: N, places: N * 2, people: P.length, free: Math.max(0, N * 2 - P.length),
+        out0: P.filter((p) => p.out && p.out <= t0).length, book: B.filter((b) => !b.co).length, cobook: B.filter((b) => b.co).length, book0: B.filter((b) => b.from === t0).length,
+        cm: D(comments).filter((x) => !x.done).length, roles: kvv('roles') || {}, hist: hist.slice(0, 15), last, counts, url: c.id === CAMP.id ? '' : admUrl(c) };
+    }));
+    const shared = {}; await Promise.all(ADM_SH.map(async (t) => { try { shared[t] = await sbCamp.count('', t); } catch (e) { shared[t] = null; } }));
+    ADM.d = { at: new Date().toISOString(), camps, shared };
+  } catch (e) { ADM.err = e.message || String(e); }
+  finally { ADM.busy = false; }
+  if (S.page === 'admin') pAdmin();
+}
+function pAdmin() {
+  if (!window.sbIsAdmin) return go('dashboard');
+  const d = ADM.d, st = window.sbStatus ? sbStatus() : null, ev = (h) => `<div><span class="mu">${fdt(h.at)}</span> · <b>${esc(h.a || '')}</b> ${esc(String(h.d || '').slice(0, 160))} <span class="mu">— ${esc(userName(h.u || ''))}</span></div>`;
+  const bar = `<div class="bar"><button class="b p ro-ok" onclick="admLoad()" ${ADM.busy ? 'disabled' : ''}>${ico('undo', 'sm')}${ADM.busy ? 'Загрузка…' : 'Обновить'}</button>
+    <span class="mu">${d ? 'Данные на ' + fdt(d.at) : ''}${ADM.err ? ` · <span style="color:var(--rd,#d33)">Ошибка: ${esc(ADM.err)}</span>` : ''}</span></div>`;
+  if (!d) { $('#main').innerHTML = bar + `<div class="mu">${ADM.busy ? 'Загружаем данные всех городков…' : 'Нажмите «Обновить».'}</div>`; if (!ADM.busy && !ADM.err) admLoad(); return; }
+  const camp = (x) => `<div class="card"><h4>${ico('building', 'sm')}${esc(x.c.title)}${x.c.id === CAMP.id ? ' <span class="mu">· этот сайт</span>' : ''}${x.url ? ` <a class="mu" href="${esc(x.url)}" target="_blank" rel="noopener">открыть ${ico('extlink', 'sm')}</a>` : ''}</h4>
+    ${x.ok ? `<div class="adm-k"><div>Комнат<b>${x.rooms}</b></div><div>Проживают<b>${x.people} / ${x.places}</b></div><div>Свободно<b>${x.free}</b></div>
+      <div>Брони<b>${x.book}</b></div><div>Брони компаний<b>${x.cobook}</b></div><div>Заезд сегодня<b>${x.book0}</b></div>
+      <div>Выезд сегодня и раньше<b>${x.out0}</b></div><div>Открытые комментарии<b>${x.cm}</b></div><div>Пользователей<b>${Object.keys(x.roles).length}</b></div></div>
+      <table class="adm-t"><tr><th>Последний импорт</th><th>Когда</th><th>Кто</th></tr>${['ADR', 'POB', 'Справочник', 'WFM', 'Отчёт дня'].map((k) => `<tr><td>${k}</td><td>${x.last[k] ? fdt(x.last[k].at) : '<span class="mu">—</span>'}</td><td>${x.last[k] ? esc(userName(x.last[k].u || '')) : ''}</td></tr>`).join('')}</table>
+      <div class="sec-t" style="margin:12px 0 6px">Последние действия</div><div class="adm-ev">${x.hist.map(ev).join('') || '<span class="mu">Нет событий</span>'}</div>`
+      : '<div class="mu">Таблицы городка недоступны (нет таблиц в Supabase или нет доступа).</div>'}</div>`;
+  const tbl = `<table class="adm-t"><tr><th>Таблица</th>${d.camps.map((x) => `<th>${esc(x.c.title)}</th>`).join('')}</tr>
+    ${ADM_T.map((t) => `<tr><td>${t}</td>${d.camps.map((x) => `<td class="n">${x.counts[t] == null ? '<span class="bad">нет</span>' : x.counts[t]}</td>`).join('')}</tr>`).join('')}
+    ${ADM_SH.map((t) => `<tr><td>${t} <span class="mu">(общая)</span></td><td class="n" colspan="${d.camps.length}">${d.shared[t] == null ? '<span class="bad">нет</span>' : d.shared[t]}</td></tr>`).join('')}</table>`;
+  const yn = (v) => (v ? 'да' : '<span style="color:var(--rd,#d33)">нет</span>');
+  const sync = st ? `<table class="adm-t"><tr><td>Облако</td><td>${st.ready ? 'подключено' : 'нет'}${st.live ? ', живое обновление' : ''}</td></tr>
+    <tr><td>Неотправленные изменения</td><td>${st.pending}${st.pushing ? ' (отправляются)' : ''}${st.pushFailed ? ' <span style="color:var(--rd,#d33)">— последняя отправка не удалась</span>' : ''}</td></tr>
+    <tr><td>Последняя отправка</td><td>${st.lastPushAt ? fdt(st.lastPushAt) : '—'}</td></tr><tr><td>Последнее получение</td><td>${st.lastPullAt ? fdt(st.lastPullAt) : '—'}</td></tr>
+    <tr><td>Столбец updated_at (быстрый вход)</td><td>${yn(st.hasTs)}</td></tr>
+    <tr><td>Таблицы comments / msgs / rates / hist</td><td>${['comments', 'msgs', 'rates', 'hist'].map((t) => t + ': ' + yn(st.avail[t])).join(', ')}</td></tr>
+    <tr><td>Таблица admins</td><td>${yn(st.adminsOk)}${st.admins.length ? ' · ' + st.admins.map(esc).join(', ') : ''}</td></tr></table>` : '<div class="mu">Сайт работает без облака.</div>';
+  const users = `<table class="adm-t"><tr><th>Почта</th><th>Имя</th>${d.camps.map((x) => `<th>${esc(x.c.title)}</th>`).join('')}</tr>
+    ${admList().map(([e, u]) => `<tr><td>${esc(e)}</td><td>${esc(u.name || '')}</td><td colspan="${d.camps.length}"><span class="adm-lock">${ico('shield', 'sm')}Администратор во всех городках</span></td></tr>`).join('')}
+    ${[...new Set(d.camps.flatMap((x) => Object.keys(x.roles)))].filter((e) => !isAdm(e)).sort().map((e) => `<tr><td>${esc(e)}</td><td>${esc(d.camps.map((x) => x.roles[e]?.name).find(Boolean) || '')}</td>${d.camps.map((x) => `<td>${x.roles[e] ? ROLE_T[x.roles[e].role] || ROLE_T.editor : `<span class="mu">${Object.keys(x.roles).length ? 'просмотр (нет в списке)' : '—'}</span>`}</td>`).join('')}</tr>`).join('')}</table>`;
+  $('#main').innerHTML = bar + `<div class="adm-g">${d.camps.map(camp).join('')}</div>
+    <div class="adm-g"><div class="card"><h4>${ico('db', 'sm')}Сервер: таблицы Supabase ${uiTip('Число строк в каждой таблице каждого городка. «нет» — таблицы нет в базе или к ней нет доступа: выполните SQL из папки supabase/ в Supabase → SQL Editor.')}</h4>${tbl}</div>
+    <div class="card"><h4>${ico('clock', 'sm')}Синхронизация этого компьютера</h4>${sync}</div></div>
+    <div class="card"><h4>${ico('users', 'sm')}Пользователи всех городков ${uiTip('Администратор назначается только в Supabase (таблица admins) — на сайте его не изменить. Остальных пользователей каждого городка меняет администратор на странице «Данные → Пользователи».')}</h4>${users}</div>`;
 }
 
 // Не забудь про эти две строчки в самом конце файла!
@@ -3318,6 +3401,8 @@ function importPob(file) {
   reader.readAsArrayBuffer(file);
 }
 window.importPob = importPob;
+window.pAdmin = pAdmin;
+window.admLoad = admLoad;
 
 // уже загруженные данные: «день» / «ночь» / «обучение» в департаментах (жильцы, брони, комнаты, справочник) —
 // переносим в смену и комментарий, справочник департаментов чистим от таких записей

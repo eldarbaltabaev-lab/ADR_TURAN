@@ -488,3 +488,17 @@ td.ck, th.ck { width: 34px }
 .achk-l td { vertical-align: middle }
 .achk-k { display: inline-flex; align-items: center; gap: 6px; margin: 2px 10px 2px 0; white-space: nowrap }
 button.achip { border: 0; cursor: pointer; margin-top: 4px; font: inherit; font-size: 12px }
+
+/* ───── Администратор ───── */
+body:not(.adm) #side nav button[data-p="admin"] { display: none }
+.adm-g { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; margin-bottom: 18px }
+.adm-k { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0 }
+.adm-k div { background: var(--bg2, #f6f7f9); border-radius: 8px; padding: 8px 10px; font-size: 12px; color: var(--mu, #667) }
+.adm-k b { display: block; font-size: 18px; color: var(--tx, #111) }
+.adm-t { width: 100%; border-collapse: collapse; font-size: 13px }
+.adm-t th, .adm-t td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--bd, #e5e7eb); vertical-align: top }
+.adm-t td.n { text-align: right; font-variant-numeric: tabular-nums }
+.adm-t .bad { color: var(--rd, #d33) }
+.adm-ev { font-size: 12px; line-height: 1.45; max-height: 260px; overflow: auto }
+.adm-ev div { padding: 3px 0; border-bottom: 1px dashed var(--bd, #e5e7eb) }
+.adm-lock { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--mu, #667) }
