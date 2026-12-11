@@ -354,6 +354,19 @@ function adrOffs(raw, ws) {
   const L = h < 0 ? [] : raw[h].map((x, j) => (isR(x) && !cols[j + 1]?.hidden ? j : -1)).filter((j) => j >= 0);
   return L.length ? L : CAMP.offs;
 }
+// Туран, Перманент: колонки департамента и закреплений крыла — по шапке. У листов Перманента порядок разный:
+// A1–A12 — «Department» и «Вахта А / В» в J, K–L, M–N; C1–C5 — «Position» в J, «Administrator Reception» (департамент комнаты) в K,
+// вахты на колонку правее; B1, B1.1, B3 — «Company» в K и вахты тоже правее. Нет шапки (наша выгрузка без вахт) — по настройке городка.
+function adrCols(raw, o, end) {
+  const h = raw.findIndex((r, i) => i < 15 && /^resident/i.test(String(r[o] ?? '').trim()));
+  const H = (j) => String((h >= 0 && raw[h][o + j]) ?? '').trim().toLowerCase(), J = [];
+  for (let j = 8; j < Math.min(end - o, 16); j++) J.push(j);
+  const f = (re) => J.find((j) => re.test(H(j)));
+  const dc = f(/department|administrator/) ?? f(/^position/) ?? 9;
+  const a = f(/^вахта\s*[аa]$/), b = f(/^вахта\s*[вb]$/);
+  // «Administrator Reception» — департамент всей комнаты (записан в первой строке), а не каждого жильца
+  return { dc, rdc: /administrator/.test(H(dc)), asg: a != null && b != null ? [[a, 'A'], [b, 'B']] : CAMP.assign };
+}
 function importXlsx(f) {
   if (!f) return;
   const r = new FileReader();
@@ -399,7 +412,7 @@ function importXlsx(f) {
             }),
             b = sn.trim().toUpperCase();
           // крылья / этажи листа и их колонки: Туран, Перманент — по настройке городка; Кереге — по шапке каждого листа
-          const wings = CAMP.auto ? adrWings(raw) : adrOffs(raw, wb.Sheets[sn]).map((o) => ({ o, pos: CAMP.posCol, plans: CAMP.planCol != null ? [{ c: CAMP.planCol, s: 'A' }] : [], asg: CAMP.assign, beds: 2 }));
+          const wings = CAMP.auto ? adrWings(raw) : adrOffs(raw, wb.Sheets[sn]).map((o, i, A) => ({ o, pos: CAMP.posCol, plans: CAMP.planCol != null ? [{ c: CAMP.planCol, s: 'A' }] : [], beds: 2, ...adrCols(raw, o, A[i + 1] ?? o + 16) }));
           wings.forEach((W, fi) => {
             const o = W.o;
             let cur = null,
@@ -416,8 +429,12 @@ function importXlsx(f) {
                 k = 0;
               }
               if (!cur || k++ >= W.beds) continue;
-              const dcol = W.pos != null ? W.pos : CAMP.auto ? null : 9;   // Кереге без колонки должности — департамента нет
-              if (!cur.dept && !cur.cmt && dcol === 9 && c(9)) { const d9 = deptParse(c(9)); cur.dept = d9.dept; if (!d9.dept && d9.cmt) cur.cmt = d9.cmt; }
+              const dcol = W.pos != null ? W.pos : CAMP.auto ? null : W.dc;   // Кереге без колонки должности — департамента нет
+              if (!cur.dept && !cur.cmt && W.dc != null && c(W.dc)) {
+                // пометка комнаты («С4/3» — переедут из C4, комнаты 3; «Туран») в нашей выгрузке стоит в столбце департамента — снова в комментарий
+                if (/^[A-CА-С]\d+(\.\d+)?\s*\/\s*\d+$|^(туран|перманент|кереге)$/i.test(c(W.dc))) cur.cmt = c(W.dc);
+                else { const d9 = deptParse(c(W.dc)); cur.dept = d9.dept; if (!d9.dept && d9.cmt) cur.cmt = d9.cmt; }
+              }
               // пометка вместо жильца («изоляция», «ремонт»): одно слово с маленькой буквы, без фамилии и таб. №
               // (Туран, Перманент — в комментарий комнаты, в выгрузке остаётся в столбце департамента; Кереге — как раньше)
               if (c(2) && !c(3) && /^[а-яёa-z][а-яёa-z\s.-]*$/.test(c(2))) {
@@ -446,7 +463,7 @@ function importXlsx(f) {
                 const key = cur.key,
                   o2 = (old[key + '|' + (name + ' ' + sur).trim().toLowerCase()] || []).find((x) => !usedP.has(x.id));
                 const kd = CAMP.dateCol != null ? fwd(xd(r[CAMP.dateCol + o])) : '';
-                const dp = dcol == null ? { dept: '' } : deptParse(c(dcol));
+                const dp = dcol == null ? { dept: '' } : W.rdc ? { dept: cur.dept || '' } : deptParse(c(dcol));
                 // «Nikolay Maltsev 11/12»: дата рядом с именем — человек только заедет в этот день.
                 // Сегодня или позже — бронь (место не занято жильцом), раньше — уже заехал (дата заезда)
                 // признак «заедет»: ячейка имени пустая, имя, фамилия и дата — в ячейке фамилии (в ADR такая строка не считается занятым местом).
@@ -462,10 +479,13 @@ function importXlsx(f) {
                 if (bare || one || zero) addCmt(cur, (c(2) + ' ' + c(3)).trim());
                 else if (arr && !isP && !isCompanySlot({ name, sur })) addCmt(cur, (c(2) + ' ' + c(3)).trim());          // «Заедет 10/12», «ППР 14/12» — пометка комнаты
                 else if (noteName({ name, sur, emp: CAMP.empCol != null ? c(CAMP.empCol) : '' })) addCmt(cur, (c(2) + ' ' + c(3)).trim());   // заметка, а не жилец
-                else if (arr && arr >= iso(new Date())) {               // по календарю, не по рабочему дню
-                  const ob = (DB.book || []).find((b) => b.src === 'adr' && b.key === key && nmK(nm(b)) === nmK(name + ' ' + sur));
-                  books.push({ id: ob ? ob.id : newId(), key, name, sur, emp: emp1, comp: c(5), dept: dp.dept, shift: '', from: arr, to: kd && kd > arr ? kd : uiAddDays(arr, 14),
-                    ...(dp.wk || wkS || wkN ? { wk: dp.wk || wkS || wkN } : {}), ...(notes.length ? { cmt: notes.join(' ') } : {}), src: 'adr', by: 'ADR', at: ob?.at || new Date().toISOString() });
+                // место компании вместо имени («ТОО "Компания"») — бронь на сотрудников этой компании, а не жилец: с сегодняшнего дня
+                // (или с даты рядом, если она позже); заедут — заселяются по брони
+                else if ((arr && arr >= iso(new Date())) || (isCompanySlot({ name, sur }) && !emp1)) {   // по календарю, не по рабочему дню
+                  const co = isCompanySlot({ name, sur }), t0 = iso(new Date()), from = arr && arr > t0 ? arr : t0;
+                  const ob = (DB.book || []).find((b) => b.src === 'adr' && b.key === key && nmK(nm(b)) === nmK(name + ' ' + sur) && !books.some((x) => x.id === b.id));
+                  books.push({ id: ob ? ob.id : newId(), key, name, sur, emp: emp1, comp: c(5) || (co ? (name + ' ' + sur).trim() : ''), dept: dp.dept, shift: '', from, to: kd && kd > from ? kd : uiAddDays(from, 14),
+                    ...(co ? { co: true } : {}), ...(dp.wk || wkS || wkN ? { wk: dp.wk || wkS || wkN } : {}), ...(notes.length ? { cmt: notes.join(' ') } : {}), src: 'adr', by: 'ADR', at: ob?.at || new Date().toISOString() });
                 }
                 else people.push({
                   // тот же человек в той же комнате — тот же номер записи (иначе каждый импорт заново создаёт все записи)
@@ -534,7 +554,7 @@ function importXlsx(f) {
       if (oP || oR) {
         const few = oP >= 20 && people.length < oP / 2, k = Math.round(oP / Math.max(1, people.length));
         const rz = k % 10 >= 2 && k % 10 <= 4 && (k % 100 < 12 || k % 100 > 14) ? 'раза' : 'раз';
-        if (!confirm(`Импорт заменит данные проживания.\n\nСейчас: ${oR} комнат, ${oP} проживающих, ${(DB.assign || []).length} закреплений.\nВ файле: ${nR} комнат, ${people.length} проживающих, ${assign.length} закреплений${books.length ? `, ${books.length} заедут (будут бронями)` : ''}.` +
+        if (!confirm(`Импорт заменит данные проживания.\n\nСейчас: ${oR} комнат, ${oP} проживающих, ${(DB.assign || []).length} закреплений.\nВ файле: ${nR} комнат, ${people.length} проживающих, ${assign.length} закреплений${books.some((b) => !b.co) ? `, ${books.filter((b) => !b.co).length} заедут (будут бронями)` : ''}${books.some((b) => b.co) ? `, ${books.filter((b) => b.co).length} мест — брони на компании` : ''}.` +
           (few ? `\n\n⚠ ${people.length ? `Проживающих в файле в ${k} ${rz} меньше, чем сейчас` : 'В файле нет ни одного проживающего'}. Проверьте, тот ли это файл.` : '') +
           '\n\nЗаселённые позже, которых нет в файле, пропадут. Перед заменой будет скачана резервная копия. Продолжить?')) return;
         backup();
@@ -555,7 +575,7 @@ function importXlsx(f) {
       DB.book = [...manual, ...books.filter((b) => !manual.some((m) => m.key === b.key && nmK(nm(m)) === nmK(nm(b))))];
       DB.assign = assign;
       DB.nid = nid;
-      log('Импорт ADR', `${f.name}: ${Object.keys(rooms).length} комнат, ${people.length} проживающих, ${assign.length} закреплений` + (books.length ? `, заедут (брони): ${books.length}` : '') + (nE ? `, таб. № подставлен в ${nE}` : '') + (oP || oR ? ` (было: ${oR} комнат, ${oP} проживающих)` : ''));
+      log('Импорт ADR', `${f.name}: ${Object.keys(rooms).length} комнат, ${people.length} проживающих, ${assign.length} закреплений` + (books.some((b) => !b.co) ? `, заедут (брони): ${books.filter((b) => !b.co).length}` : '') + (books.some((b) => b.co) ? `, брони на компании: ${books.filter((b) => b.co).length}` : '') + (nE ? `, таб. № подставлен в ${nE}` : '') + (oP || oR ? ` (было: ${oR} комнат, ${oP} проживающих)` : ''));
       save();
       S.blk = BL()[0] || '';
       toast('Импорт завершён');
@@ -1006,9 +1026,10 @@ function adrPlan(src = DB) {
           const rr = r1 + j, p = res[j], a1 = as.A[j], a2 = as.B[j];
           const T = (v) => (v === undefined || v === null || v === '' ? null : v);
           put(sh, rr, c(1), F(`IF(${L(KG ? 3 : 9)}${rr}="","",IF(COUNTIFS('${ADR_LIST}'!$A$2:$A$${NL},${L(3)}${rr}&"",'${ADR_LIST}'!$B$2:$B$${NL},${L(4)}${rr}&"",'${ADR_LIST}'!$C$2:$C$${NL},${L(5)}${rr}&"")>1,"❌","✅"))`), { fill: ADR_FILL.blue });
-          put(sh, rr, c(3), p ? T(p.name) : null, { fill: bg });
-          const bq = !p ? bks[j - res.length] : null;
-          put(sh, rr, c(4), p ? T(p.sur) : bq ? `${nm(bq)} ${bq.from.slice(8, 10)}/${bq.from.slice(5, 7)}` : null, { fill: bg });
+          // бронь на компанию, которая уже действует, — название компании в ячейке имени, как в ADR
+          const bq = !p ? bks[j - res.length] : null, bqC = bq && bq.co && bq.from <= iso(new Date());
+          put(sh, rr, c(3), p ? T(p.name) : bqC ? nm(bq) : null, { fill: bg });
+          put(sh, rr, c(4), p ? T(p.sur) : bq && !bqC ? `${nm(bq)} ${bq.from.slice(8, 10)}/${bq.from.slice(5, 7)}` : null, { fill: bg });
           // Перманент: в колонке «Ключ» — дата выезда
           put(sh, rr, c(5), p ? T(CAMP.dateCol != null ? (p.out ? p.out.split('-').reverse().join('.') : '') : p.emp) : null, { fill: bg });
           put(sh, rr, c(6), p ? T(p.comp) : null, { fill: bg });
@@ -2241,6 +2262,8 @@ function checkInBook(id) {
   S.open = null;
   $('#md').innerHTML = `<div class="mh"><div><h2>Заселение по брони</h2><div class="mu">${esc(nm(b))}${b.emp ? ' · таб. № ' + esc(b.emp) : ''} → комната ${kd(b.key)} · до ${fd(b.to)}</div></div>
     <button class="b g ic x" onclick="checkInBookClose()">${ico('x')}</button></div>
+    ${b.co ? `<div class="mu" style="margin-bottom:8px">Бронь на компанию — укажите, кто из её сотрудников заселяется.</div>
+    <div class="row"><input id="bk-n" placeholder="Имя"><input id="bk-s" placeholder="Фамилия"><input id="bk-e" placeholder="Таб. №" style="max-width:110px"></div>` : ''}
     ${stayField('bk-st', b, DB)}
     ${rtField('bk-rt', rOf(b))}
     <div class="mf"><button class="b" onclick="checkInBookClose()">Отмена</button><button class="b p" onclick="checkInBookGo(${b.id})">${ico('check', 'sm')}Заселить</button></div>`;
@@ -2259,11 +2282,16 @@ async function checkInBookGo(id) {
   if (!(await uiRoomStOk(DB, b.key, nm(b)))) return;
   if (!bk().some((x) => x.id == id) || DB.people.filter((p) => p.key == b.key).length >= 2) return toast('Бронь или места изменились — откройте ещё раз');
   const p = { id: newId(), key: b.key, name: b.name, sur: b.sur, emp: b.emp, comp: b.comp, dept: b.dept, shift: b.shift, in: today(), out: b.to };
+  if (b.co) {                                  // бронь на компанию: заселяется её сотрудник
+    const v = (k) => ($('#' + k)?.value || '').trim();
+    if (!v('bk-n') || !v('bk-s')) return toast('Укажите имя и фамилию сотрудника');
+    Object.assign(p, { name: v('bk-n'), sur: v('bk-s'), emp: v('bk-e').replace(/\s+/g, '') });
+  }
   staySet(DB, p, stayRead('bk-st'));
   p.at = new Date().toISOString();
   DB.people.push(p);
   DB.book = bk().filter((x) => x.id != id);
-  log('Заселение по брони', `${nm(b)} → ${b.key}, до ${b.to}`);
+  log('Заселение по брони', `${nm(p)}${b.co ? ' (' + nm(b) + ')' : ''} → ${b.key}, до ${b.to}`);
   const v = rtRead('bk-rt');
   if (rtSet(DB, p, v)) log('Рейтинг', `${nm(p)}: ${v.s}/5 (при заселении)`);
   save();
