@@ -766,3 +766,60 @@ async function uiUndo(id) {
   else { apply(); if (typeof refresh === 'function') refresh(); }
   say('Действие отменено');
 }
+
+// ── жильцы других городков: поиск и сообщение о переселении ──
+// Данные других городков читаются из облака (только чтение) и кэшируются на 2 минуты.
+const XC = { at: 0, L: null, busy: null };
+const uiXNrm = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
+const uiXEmp = (e) => String(e ?? '').trim().replace(/\s+/g, '').replace(/^0+(?=\d)/, '').toLowerCase();
+async function uiXPeople(force) {
+  if (!window.sbCamp || !sbCamp.ok()) return null;
+  if (!force && XC.L && Date.now() - XC.at < 120000) return XC.L;
+  if (XC.busy) return XC.busy;
+  XC.busy = (async () => {
+    const out = [];
+    for (const c of CAMP_LIST.filter((x) => x.id !== CAMP.id)) {
+      try {
+        const rows = await sbCamp.fetch(c.prefix, 'people');
+        rows.forEach((r) => { const p = r && r.data; if (p && p.key && (p.name || p.sur)) out.push({ ...p, xc: c.id, xt: c.title }); });
+      } catch (e) { /* таблицы городка нет или нет связи — пропускаем */ }
+    }
+    XC.L = out; XC.at = Date.now();
+    return out;
+  })();
+  try { return await XC.busy; } finally { XC.busy = null; }
+}
+// тот же человек: по табельному №, а если его нет у одного из двух — по имени и фамилии
+function uiXSame(a, b) {
+  const ea = uiXEmp(a.emp), eb = uiXEmp(b.emp);
+  if (ea && eb) return ea === eb;
+  return !!(a.name && a.sur && b.name && b.sur) && uiXNrm(a.name + ' ' + a.sur) === uiXNrm(b.name + ' ' + b.sur);
+}
+const uiXRoom = (k) => String(k || '').replace('|', '-');
+// после заселения: человек ещё числится в другом городке — сообщаем ресепшену того городка
+async function uiXMove(p) {
+  let L;
+  try { L = await uiXPeople(true); } catch (e) { return; }
+  const F = (L || []).filter((x) => uiXSame(x, p));
+  if (!F.length) return;
+  const who = [p.name, p.sur].filter(Boolean).join(' ') + (p.emp ? ' (таб. ' + p.emp + ')' : '');
+  const here = CAMP.title + ', комната ' + uiXRoom(p.key);
+  const ok = await uiDialog({
+    title: 'Переселение из другого городка',
+    body: `<p><b>${esc(who)}</b> ещё числится ${F.map((x) => `в <b>${esc(x.xt)}</b>, комната <b>${esc(uiXRoom(x.key))}</b>`).join(' и ')}.</p>
+      <p>Отправить ресепшену ${F.length > 1 ? 'этих городков' : 'этого городка'} сообщение о выселении там?</p>`,
+    ok: 'Отправить сообщение', cancel: 'Не отправлять',
+  });
+  if (!ok) return;
+  DB.msgs = DB.msgs || [];
+  const at = new Date().toISOString();
+  [...new Set(F.map((x) => x.xc))].forEach((c, i) => {
+    const rooms = F.filter((x) => x.xc === c).map((x) => uiXRoom(x.key)).join(', ');
+    DB.msgs.push({ id: Date.now() * 10 + i, from: window.sbEmail || 'local', camp: CAMP.id, to: 'camp:' + c, at, read: [window.sbEmail || 'local'], xmv: 1,
+      text: `Переселение: ${who} теперь живёт в ${here}. У вас ещё числится в комнате ${rooms} — выселите, пожалуйста.` });
+  });
+  if (typeof log === 'function') log('Сообщение о переселении', `${who}: ${F.map((x) => x.xt + ' ' + uiXRoom(x.key)).join(', ')}`);
+  save();
+  XC.L = null;
+  if (typeof toast === 'function') toast('Сообщение отправлено');
+}

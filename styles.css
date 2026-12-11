@@ -224,12 +224,13 @@ h3 .cnt { background: #e7ebf1; color: var(--tx2); border-radius: var(--r-sm); pa
 .fr { color: #9aa3b2 }
 
 /* ───────── Бейджи ───────── */
-.c { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 500; padding: 2px 9px; border-radius: var(--r-sm); white-space: nowrap; line-height: 1.5 }
-.c.g { background: var(--gr-s); color: #157347 }
-.c.y { background: var(--yl-s); color: #9a6300 }
-.c.r { background: var(--rd-s); color: #b03232 }
-.c.n { background: #eef1f5; color: var(--mu) }
-.c.a { background: var(--ac-s); color: var(--ac) }
+.c { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 500; padding: 1px 8px; border-radius: var(--r-sm); white-space: nowrap; line-height: 1.5; border: 1px solid var(--bd2); background: transparent; color: var(--tx2) }
+/* сдержанные плашки: тонкая цветная рамка, почти без заливки */
+.c.g { border-color: #b9e0cb; background: #f7fcf9; color: #157347 }
+.c.y { border-color: #ecd3a4; background: #fffcf5; color: #8a5a00 }
+.c.r { border-color: #efc0c0; background: #fffafa; color: #b03232 }
+.c.n { border-color: var(--bd2); background: transparent; color: var(--mu) }
+.c.a { border-color: var(--ac-b); background: #f8fbfe; color: var(--ac) }
 .sh { display: inline-grid; place-items: center; min-width: 22px; height: 20px; font-size: 11px; font-weight: 700; padding: 0 5px; border-radius: var(--r); background: var(--ac-s); color: var(--ac) }
 .sh.B { background: var(--vi-s); color: var(--vi) }
 

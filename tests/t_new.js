@@ -1,0 +1,132 @@
+// Диапазон закреплений, бронь на компанию и на несколько комнат, овертайм, печать Enclosement, импорт и история — только администратор
+const H = require('./harness'), fs = require('fs');
+(async () => { H.makePages();
+  const b = await H.launch(); const srv = new H.Server(); const errs = []; const now = srv.now();
+  const C = await H.computer(b, srv, 'A');
+  const p = await H.open(C, 'turan', 'index', 'assign'); p.on('pageerror', (e) => errs.push(e.message));
+  await H.seedTuran(p); await H.settle(p, 300);
+
+  H.section('Закрепление департамента диапазоном', 'turan');
+  await p.evaluate(() => go('assign'));
+  await p.evaluate(() => { DB.rooms['A1|105'].dept = 'Старый'; $('#gb').value = 'A1'; $('#gr').value = '101 - 106, 110, 150'; $('#gd').value = 'Обогатительная фабрика'; gDept(); });
+  await p.waitForSelector('#uidlg .dlg'); let t = await p.evaluate(() => $('#uidlg').textContent);
+  H.check('перед закреплением — список комнат, перезапись чужого департамента, отсутствующие номера', /101, 102, 103, 104, 105, 106, 110/.test(t) && /Старый/.test(t) && /Нет в блоке: 150/.test(t), t.slice(0, 300));
+  await p.click('#uidlg button[data-v="1"]'); await p.waitForTimeout(200);
+  t = await p.evaluate(() => ({ d: ['101', '102', '103', '104', '105', '106', '110'].map((n) => DB.rooms['A1|' + n].dept), o: DB.rooms['A1|107'].dept, h: uiHistNow(DB)[0] }));
+  H.check('7 комнат закреплены одним действием, остальные не тронуты, в истории одна запись', t.d.every((x) => x === 'Обогатительная фабрика') && t.o !== 'Обогатительная фабрика' && /A1: 101, 102, 103, 104, 105, 106, 110 → Обогатительная фабрика \(7 комнат\)/.test(t.h.d), JSON.stringify(t));
+  t = await p.evaluate(() => { $('#gr').value = '101-ab'; gDept(); return document.querySelector('#uidlg')?.style.display; });
+  H.check('непонятный диапазон — отказ без изменений', t !== 'block', '');
+  await p.evaluate(() => { $('#gr').value = '107'; $('#gd').value = 'Геология'; gDept(); }); await p.waitForTimeout(150);
+  t = await p.evaluate(() => ({ d: DB.rooms['A1|107'].dept, dlg: document.querySelector('#uidlg')?.style.display === 'block' }));
+  H.check('одна комната с другим департаментом — спросит о перезаписи', t.dlg || t.d === 'Геология', JSON.stringify(t));
+  await p.evaluate(() => { const d = document.querySelector('#uidlg'); if (d && d.style.display === 'block') d.querySelector('button[data-v="1"]').click(); });
+
+  H.section('Бронь на компанию', 'turan');
+  const free = await p.evaluate(() => Object.keys(DB.rooms).find((k) => DB.people.filter((x) => x.key === k).length === 0 && !bk().some((b) => b.key === k)));
+  await p.evaluate((k) => { S.bkCo = true; openRoom(k, 'book'); }, free);
+  t = await p.evaluate(() => ({ name: !!$('#bn'), q: !!$('#bq'), co: [...document.querySelectorAll('.bk-who .pill')].map((x) => x.className) }));
+  H.check('в форме брони — «На компанию»: без имени, с числом мест', !t.name && t.q && /on/.test(t.co[1]), JSON.stringify(t));
+  t = await p.evaluate((k) => { $('#bc').value = 'ТОО "Компания"'; $('#bq').value = '2'; addBook(k); return bk().filter((b) => b.key === k).map((b) => ({ co: b.co, n: nm(b), c: b.comp })); }, free);
+  H.check('бронь на компанию без имени — 2 места', t.length === 2 && t.every((x) => x.co && x.c === 'ТОО "Компания"'), JSON.stringify(t));
+  const free2 = await p.evaluate((k0) => Object.keys(DB.rooms).find((k) => k !== k0 && DB.people.filter((x) => x.key === k).length === 0 && !bk().some((b) => b.key === k)), free);
+  t = await p.evaluate((k) => { S.bkCo = false; openRoom(k, 'book'); $('#bc').value = 'ТОО "Другая"'; addBook(k); return bk().filter((b) => b.key === k).map((b) => ({ co: b.co, c: b.comp })); }, free2);
+  H.check('«На человека» без имени, но с компанией — бронь на компанию (раньше: «Укажите имя»)', t.length === 1 && t[0].co, JSON.stringify(t));
+  await p.evaluate(() => closeM());
+
+  H.section('Бронь нескольких комнат', 'turan');
+  await p.evaluate(() => go('book'));
+  const st = await p.evaluate(() => ['201', '202', '203', '204', '205', '206'].map((n) => freeAt('A2|' + n, today(), addDays(today(), 15))));
+  await p.evaluate(() => { $('#mb-b').value = 'A2'; $('#mb-r').value = '201-206'; $('#mb-c').value = 'ТОО "Подрядчик"'; bookMany(); });
+  await p.waitForSelector('#uidlg .dlg'); const dt = await p.evaluate(() => $('#uidlg').textContent);
+  await p.click('#uidlg button[data-v="1"]'); await p.waitForTimeout(200);
+  t = await p.evaluate(() => ({ n: bk().filter((b) => b.co && b.comp === 'ТОО "Подрядчик"').length, rooms: [...new Set(bk().filter((b) => b.comp === 'ТОО "Подрядчик"').map((b) => b.key))].length, h: uiHistNow(DB)[0].d }));
+  const exp = st.reduce((a, x) => a + Math.max(0, x), 0), full = st.filter((x) => x < 1).length;
+  H.check('все свободные места в 201–206 забронированы за компанией, занятые комнаты — в списке пропущенных', t.n === exp && t.rooms === 6 - full && (full ? /свободных мест/.test(dt) : true) && /Подрядчик/.test(t.h), JSON.stringify({ t, st, exp }));
+  t = await p.evaluate(() => { $('#mb-b').value = 'A2'; $('#mb-r').value = '201-206'; $('#mb-c').value = 'ТОО "Подрядчик"'; bookMany(); return true; });
+  await p.waitForSelector('#uidlg .dlg'); t = await p.evaluate(() => $('#uidlg').textContent); await p.click('#uidlg button[data-v="1"]');
+  H.check('повторно на те же даты — «Свободных мест нет»', /Свободных мест нет/.test(t), t.slice(0, 120));
+  const bkid = await p.evaluate(() => bk().find((b) => b.comp === 'ТОО "Подрядчик"').id);
+  await p.evaluate((id) => checkInBook(id), bkid);
+  t = await p.evaluate(() => !!$('#bk-n') && !!$('#bk-e')); await p.evaluate(() => checkInBookClose());
+  H.check('заселение по такой брони спрашивает ФИО и таб. №', t, '');
+
+  H.section('Овертайм', 'turan');
+  await p.evaluate(() => go('search'));
+  const pr = await p.evaluate(() => { const x = DB.people.find((y) => y.name === 'Aidar' && y.out); return { id: x.id, key: x.key, out: x.out, sur: x.sur }; });
+  await p.fill('.card.warn input', 'айдар ' + pr.sur.slice(0, 4).toLowerCase()); await p.waitForTimeout(200);
+  t = await p.evaluate(() => [...document.querySelectorAll('#ot-person-result .it b')].map((x) => x.textContent));
+  H.check('умный поиск: кириллицей по латинскому имени, начало фамилии', t.some((x) => /^Aidar /.test(x)), JSON.stringify(t.slice(0, 5)));
+  await p.evaluate((id) => { S.otSel = id; otDraw(); }, pr.id);
+  t = await p.evaluate(() => ({ to: !!$('#ot-to'), opts: [...$('#ot-room').options].length, first: $('#ot-room').options[0].textContent }));
+  H.check('у выбранного — дата и комната: по умолчанию «Остаётся в своей», ниже свободные', t.to && t.opts > 5 && /Остаётся в своей/.test(t.first), JSON.stringify(t));
+  t = await p.evaluate(() => { const x = DB.people.find((y) => y.id == S.otSel), o = x.out; $('#ot-to').value = addDays(today(), 0); otGo(S.otSel); return x.out === o; });
+  H.check('дата раньше текущего выезда — отказ', t, '');
+  const to1 = await p.evaluate((o) => addDays(o, 3), pr.out);
+  await p.evaluate((d) => { $('#ot-to').value = d; otGo(S.otSel); }, to1); await p.waitForTimeout(200);
+  t = await p.evaluate((id) => { const x = DB.people.find((y) => y.id == id); return { key: x.key, out: x.out, h: uiHistNow(DB)[0].d }; }, pr.id);
+  H.check('комната не выбрана — продлён в своей комнате', t.key === pr.key && t.out === to1 && /в своей комнате/.test(t.h), JSON.stringify(t));
+  await p.evaluate((id) => { S.qOt = 'aidar'; S.otSel = id; otDraw(); }, pr.id);
+  const to2 = await p.evaluate((d) => addDays(d, 4), to1);
+  const target = await p.evaluate((d) => { $('#ot-to').value = d; otRooms(S.otSel); const k = $('#ot-room').options[1].value; $('#ot-room').value = k; window.__tt = []; const t0 = toast; otGo(S.otSel); return k; }, to2);
+  await p.waitForSelector('#uidlg .dlg'); await p.click('#uidlg button[data-v="1"]'); await p.waitForTimeout(200);
+  t = await p.evaluate((id) => { const x = DB.people.find((y) => y.id == id); return { key: x.key, out: x.out, mv: x.mvFrom, h: uiHistNow(DB)[0].d }; }, pr.id);
+  H.check('выбрана свободная комната — продлён и переселён', t.key === target && t.out === to2 && t.mv === pr.key && /переселён/.test(t.h), JSON.stringify(t));
+
+  H.section('Печать Enclosement', 'turan');
+  const e = await H.open(C, 'turan', 'enclosement'); e.on('pageerror', (x) => errs.push(x.message));
+  await e.evaluate(() => {
+    const d = S.date, R = [
+      ['in', 1, 'Иванов', 'Пётр', 'Сергеевич', '11111', 'KAL', 'A1', '101'], ['in', 2, 'Petrov', 'Ivan', '', '', 'ТОО EURASIA SERVICE SOLUTIONS', 'A1', '102'],
+      ['in', 3, 'Сидоров', 'Олег', '', '', 'ТОО "Подрядчик"', 'A2', '201'], ['in', 4, 'Ким', 'Анна', '', '22222', 'KAL', '', '', 'permanent'],
+      ['in', 5, 'Ахметов', 'Ерлан', '', '', 'EUSS', 'B1', '105'], ['out', 1, 'Смирнов', 'Олег', '', '33333', 'KAL'], ['out', 2, 'Омаров', 'Асет', '', '', 'Eurasia Service Solutions LLP'], ['out', 3, 'Пак', 'Дана', '', '44444', 'KAL', '', '', 'kerege']];
+    R.forEach(([type, n, sur, name, mid, emp, comp, block, room, vg], i) => DB.enc.push({ id: 900 + i, type, n, date: d, time: '', sur, name, mid, emp, comp, block: block || '', room: room || '', done: false, ...(vg ? { vg, vgRoom: 'B2-7' } : {}) }));
+    save(); render();
+  });
+  t = await e.evaluate(() => !!document.querySelector('button[onclick="openPrint()"]'));
+  H.check('в Enclosement есть кнопка «Печать»', t, '');
+  await e.evaluate(() => openPrint()); t = await e.evaluate(() => $('#pk').textContent); await e.evaluate(() => closePicker());
+  H.check('выбор: Прибытие (5) / Отправление (3)', /Прибытие \(5\)/.test(t) && /Отправление \(3\)/.test(t), t.slice(0, 200));
+  const hi = await e.evaluate(() => encPrintHtml('in')), ho = await e.evaluate(() => encPrintHtml('out'));
+  const secs = (h) => h.split('<section').slice(1), nums = (s) => [...s.matchAll(/<tr style="height:[\d.]+pt"><td style="[^"]*">(\d+)<\/td>/g)].map((m) => +m[1]);
+  const [i1, i2] = secs(hi), [o1, o2] = secs(ho);
+  H.check('прибытие, лист 1 — акт приема-передачи ключей как в шаблоне (колонка «Комната» пустая), все кроме EUSS, № как в Enclosement (ушедший в Перманент — на своём месте)', /АКТ ПРИЕМА-ПЕРЕДАЧИ КЛЮЧЕЙ/.test(i1) && /6 190/.test(i1) && JSON.stringify(nums(i1)) === '[1,3,4]' && /Комната/.test(i1) && !/Permanent|A1-101|B2-7/.test(i1) && /Иванов Пётр Сергеевич/.test(i1) && /92D050/.test(i1), JSON.stringify(nums(i1)));
+  H.check('прибытие, лист 2 — EUSS: «КЕЛУ/ ПРИБЫТИЕ/ ARRIVAL», № 2 и 5', /КЕЛУ\/ ПРИБЫТИЕ\/ ARRIVAL/.test(i2) && /EURASIA SERVICE SOLUTIONS/.test(i2) && JSON.stringify(nums(i2)) === '[2,5]', JSON.stringify(nums(i2)));
+  H.check('отправление: лист 1 «ЖӨНЕЛТУ» с таб. № (№ 1, 3), лист 2 — EUSS (№ 2)', /ЖӨНЕЛТУ\/ ОТПРАВЛЕНИЕ\/ DEPARTURE/.test(o1) && /ТАБ. Номер/.test(o1) && JSON.stringify(nums(o1)) === '[1,3]' && /Компания/.test(o2) && JSON.stringify(nums(o2)) === '[2]', JSON.stringify([nums(o1), nums(o2)]));
+  await e.evaluate(() => { window.__pr = 0; encPrint('in'); const f = document.getElementById('prf'); f.contentWindow.print = () => { window.__pr++; }; });
+  await e.waitForTimeout(400);
+  t = await e.evaluate(() => ({ pr: window.__pr, ttl: document.getElementById('prf').contentDocument.title }));
+  H.check('«Печать» открывает печать браузера с этим листом', t.pr === 1 && /Прибытие/.test(t.ttl), JSON.stringify(t));
+  await e.close();
+
+  H.section('Импорт и история — только администратор', 'turan');
+  srv.tbl('admins').set('boss@test.kz', { id: 'boss@test.kz', data: { name: 'Главный' }, updated_at: now });
+  const C2 = await H.computer(b, srv, 'B');
+  const q = await H.open(C2, 'turan', 'index', 'data', 'ed@test.kz'); q.on('pageerror', (x) => errs.push(x.message));
+  await q.evaluate(() => { S.dt = 'files'; go('data'); });
+  t = await q.evaluate(() => ({ files: document.querySelectorAll('#main input[type=file]').length, no: document.querySelectorAll('#main .imp-no').length, role: sbRole }));
+  H.check('администратор назначен: у редактора нет кнопок импорта, вместо них «только администратор»', t.role === 'editor' && t.files === 0 && t.no === 4, JSON.stringify(t));
+  t = await q.evaluate(() => { const n = DB.people.length; importXlsx(new File(['x'], 'a.xlsx')); importStaff(new File(['x'], 'a.xlsx')); importPob(new File(['x'], 'a.xlsx')); importWfmJson(new File(['x'], 'a.json')); restore(new File(['{}'], 'a.json')); return n === DB.people.length; });
+  await q.waitForTimeout(300);
+  H.check('импорт в обход кнопок — отказ', t && (await q.evaluate(() => !document.querySelector('#uidlg') || document.querySelector('#uidlg').style.display !== 'block')), '');
+  await q.evaluate(() => { S.dt = 'out'; go('data'); });
+  t = await q.evaluate(() => document.querySelectorAll('#main input[type=file]').length);
+  H.check('«Восстановить из файла» — тоже только администратор', t === 0, '');
+  await q.evaluate(() => { S.dt = 'hist'; go('data'); }); await q.waitForTimeout(200);
+  t = await q.evaluate(() => ({ dl: !!document.querySelector('#main button[onclick="histXlsx()"]'), arch: /Скачать архив и начать заново/.test($('#main').textContent), rows: document.querySelectorAll('#hist-l tr').length, msg: /может только администратор/.test($('#main').textContent) }));
+  const dl = await q.evaluate(async () => { const r = await uiHistXlsx([{ at: new Date().toISOString(), a: 'x', d: 'y' }], 't', 'h.xlsx'); return r; });
+  H.check('история видна всем, но скачать и очистить — только администратор', !t.dl && !t.arch && t.rows > 0 && t.msg && dl === false, JSON.stringify(t));
+  const a = await H.open(C2, 'turan', 'index', 'data', 'boss@test.kz'); a.on('pageerror', (x) => errs.push(x.message));
+  await a.evaluate(() => { S.dt = 'files'; go('data'); });
+  t = await a.evaluate(() => document.querySelectorAll('#main input[type=file]').length);
+  await a.evaluate(() => { S.dt = 'hist'; go('data'); }); await a.waitForTimeout(200);
+  const t2 = await a.evaluate(() => ({ dl: !!document.querySelector('#main button[onclick="histXlsx()"]'), arch: /Скачать архив и начать заново/.test($('#main').textContent) }));
+  H.check('администратор: импорт, скачать и очистить историю — доступны', t === 4 && t2.dl && t2.arch, JSON.stringify([t, t2]));
+  srv.tbl('admins').clear();
+  const r = await H.open(C2, 'kerege', 'index', 'data', 'ed@test.kz'); r.on('pageerror', (x) => errs.push(x.message));
+  await r.evaluate(() => { S.dt = 'files'; go('data'); });
+  t = await r.evaluate(() => document.querySelectorAll('#main input[type=file]').length);
+  H.check('администратор не назначен — импорт у всех с полным доступом, как раньше', t === 4, String(t));
+
+  H.check('нет ошибок JS', !errs.length && !C.errors.length && !C2.errors.length, errs.concat(C.errors, C2.errors).join('; ').slice(0, 400));
+  console.log(`\nИтого: ${H.R.ok} ok / ${H.R.fail} fail`); await b.close(); process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });

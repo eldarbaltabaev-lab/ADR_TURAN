@@ -1,0 +1,7 @@
+# автотесты: реальные файлы данных, результаты, зависимости
+tests/data/
+tests/out/
+tests/results/
+tests/node_modules
+_t/
+shots/

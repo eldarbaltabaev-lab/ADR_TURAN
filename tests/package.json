@@ -1,0 +1,14 @@
+{
+  "name": "adr-tests",
+  "private": true,
+  "description": "Автотесты ADR (Playwright + тестовый сервер Supabase в памяти)",
+  "scripts": {
+    "test": "node run.js t_new t_pwd t_lock m_unit t_copy t_backup t_xcamp",
+    "test:all": "node run.js t_new t_cols t_admin t_pwd t_lock t_pob t_cobook t_asg t_dept t_undo t_hist m_unit func m_enc t_encname t_copy m_sync stress m_close t_close t_day m_roles m_staffwfm t_staffedit t_name m_ui m_layout m_perf m_sec m_edge t_backup t_xcamp"
+  },
+  "devDependencies": {
+    "playwright": "1.63.0",
+    "xlsx": "0.18.5",
+    "exceljs": "4.4.0"
+  }
+}

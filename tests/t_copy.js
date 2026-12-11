@@ -1,0 +1,22 @@
+// Enclosement: иконка копирования «Имя, Фамилия»
+const H = require('./harness');
+(async () => { H.makePages(); const b = await H.launch(); const srv = new H.Server(); const errs = [];
+  H.section('Копирование имени', 'turan');
+  const C1 = await H.computer(b, srv, 'A');
+  const p = await H.open(C1, 'turan', 'enclosement', '', 'ed@test.kz'); p.on('pageerror', (e) => errs.push(e.message));
+  await p.evaluate(() => { const d = uiOpDay();
+    DB.enc.push({ id: 9001, n: 1, type: 'in', date: d, name: 'Пётр', sur: 'Иванов', emp: '123', comp: 'ТОО "Компания"' }, { id: 9002, n: 2, type: 'out', date: d, name: 'Анна', sur: 'Смирнова', mid: 'Сергеевна', emp: '', comp: '' }); render(); window.__clip = ''; navigator.clipboard.writeText = async (x) => { __clip = x; }; });
+  await H.settle(p, 300);
+  const n = await p.evaluate(() => document.querySelectorAll('button.cp').length);
+  H.check('иконка копирования у каждой записи', n >= 2, String(n));
+  await p.click('button.cp >> nth=0'); await H.settle(p, 200);
+  let t = await p.evaluate(() => __clip);
+  H.check('копируется «Имя, Фамилия»', t === 'Пётр, Иванов', t);
+  await p.evaluate(() => encCopy(9002)); await H.settle(p, 200);
+  t = await p.evaluate(() => ({ c: __clip, toast: $('#toast').textContent }));
+  t.c = await p.evaluate(() => __clip);
+  H.check('с отчеством — тоже «Имя, Фамилия»; сообщение «Скопировано»', t.c === 'Анна, Смирнова' && /Скопировано: Анна, Смирнова/.test(t.toast), JSON.stringify(t));
+  await p.setViewportSize({ width: 1280, height: 600 }); await p.screenshot({ path: __dirname + '/out/Enclosement_копирование.png', clip: { x: 0, y: 0, width: 1280, height: 600 } });
+  H.check('нет ошибок JS', errs.length === 0, errs.join(' | '));
+  console.log(`\nИтого: ${H.R.ok} ok / ${H.R.fail} fail`); await b.close(); process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });
