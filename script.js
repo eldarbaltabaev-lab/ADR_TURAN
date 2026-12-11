@@ -2657,7 +2657,7 @@ const DUP_KEYS = {
   enc: (e) => e.type + '|' + e.date + '|' + (e.emp ? 'e' + e.emp : nm(e).toLowerCase().split(/\s+/).sort().join(' ')),
 };
 // место за компанией («ТОО Ostara Group» на две койки) — не дубль
-const isCompanySlot = (x) => /["«»]|(^|\s)(т[оo]{2}|llc|ооо|ltd|ао|ип|group|groups)(\s|$)/i.test(nm(x));
+const isCompanySlot = (x) => /["«»]|(^|\s)(т[оo]{2}|too|llc|ооо|ltd|ао|ao|ип|group|groups)(\s|$)/i.test(nm(x));
 function dupFind() {
   const r = { total: 0 };
   for (const t in DUP_KEYS) {
