@@ -560,7 +560,7 @@ function editCompanies() {
   if (!pk) { pk = document.createElement('div'); pk.id = 'pk'; pk.className = 'pk'; pk.onclick = (e) => { if (e.target === pk) closePicker(); }; document.body.appendChild(pk); }
   pk.innerHTML = `<div class="pkb"><div class="row"><b class="big">Компании (${companies().length})</b><button class="b g ic" style="margin-left:auto" title="Закрыть" onclick="closePicker()">${ico('x')}</button></div>
   <div class="mu">Одна компания на строке. Можно вставить весь список из Excel (столбцом).</div>
-  <textarea id="cl" style="width:100%;height:340px;margin-top:8px;background:var(--cd);color:var(--tx);border:1px solid var(--bd);border-radius:8px;padding:8px">${esc(companies().join('\n'))}</textarea>
+  <textarea id="cl" style="width:100%;height:340px;margin-top:8px;background:var(--cd);color:var(--tx);border:1px solid var(--bd);border-radius:2px;padding:8px">${esc(companies().join('\n'))}</textarea>
   <div class="row"><button class="b p" style="margin-left:auto" onclick="saveCompanies()">Сохранить</button></div></div>`;
   pk.style.display = 'block';
 }

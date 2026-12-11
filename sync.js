@@ -118,7 +118,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
     let b = document.getElementById('sb-badge');
     if (!b) {
       b = document.createElement('div'); b.id = 'sb-badge';
-      b.style.cssText = 'position:fixed;left:10px;bottom:10px;z-index:60;font-size:11px;background:var(--sf,#161b22);border:1px solid var(--bd,#2a3040);border-radius:8px;padding:4px 10px;color:var(--mu,#7d8590)';
+      b.style.cssText = 'position:fixed;left:10px;bottom:10px;z-index:60;font-size:11px;background:var(--sf,#161b22);border:1px solid var(--bd,#2a3040);border-radius:2px;padding:4px 10px;color:var(--mu,#7d8590)';
       document.body.appendChild(b);
     }
     const t = { ok: '☁ синхронизировано', pending: '☁ отправка…', load: '☁ загрузка…', off: '☁ ' + (msg || 'не подключено'), err: '⚠ нет связи — данные сохранены на этом компьютере' }[state];
