@@ -354,6 +354,19 @@ function adrOffs(raw, ws) {
   const L = h < 0 ? [] : raw[h].map((x, j) => (isR(x) && !cols[j + 1]?.hidden ? j : -1)).filter((j) => j >= 0);
   return L.length ? L : CAMP.offs;
 }
+// Туран, Перманент: колонки департамента и закреплений крыла — по шапке. У листов Перманента порядок разный:
+// A1–A12 — «Department» и «Вахта А / В» в J, K–L, M–N; C1–C5 — «Position» в J, «Administrator Reception» (департамент комнаты) в K,
+// вахты на колонку правее; B1, B1.1, B3 — «Company» в K и вахты тоже правее. Нет шапки (наша выгрузка без вахт) — по настройке городка.
+function adrCols(raw, o, end) {
+  const h = raw.findIndex((r, i) => i < 15 && /^resident/i.test(String(r[o] ?? '').trim()));
+  const H = (j) => String((h >= 0 && raw[h][o + j]) ?? '').trim().toLowerCase(), J = [];
+  for (let j = 8; j < Math.min(end - o, 16); j++) J.push(j);
+  const f = (re) => J.find((j) => re.test(H(j)));
+  const dc = f(/department|administrator/) ?? f(/^position/) ?? 9;
+  const a = f(/^вахта\s*[аa]$/), b = f(/^вахта\s*[вb]$/);
+  // «Administrator Reception» — департамент всей комнаты (записан в первой строке), а не каждого жильца
+  return { dc, rdc: /administrator/.test(H(dc)), asg: a != null && b != null ? [[a, 'A'], [b, 'B']] : CAMP.assign };
+}
 function importXlsx(f) {
   if (!f) return;
   const r = new FileReader();
@@ -399,7 +412,7 @@ function importXlsx(f) {
             }),
             b = sn.trim().toUpperCase();
           // крылья / этажи листа и их колонки: Туран, Перманент — по настройке городка; Кереге — по шапке каждого листа
-          const wings = CAMP.auto ? adrWings(raw) : adrOffs(raw, wb.Sheets[sn]).map((o) => ({ o, pos: CAMP.posCol, plans: CAMP.planCol != null ? [{ c: CAMP.planCol, s: 'A' }] : [], asg: CAMP.assign, beds: 2 }));
+          const wings = CAMP.auto ? adrWings(raw) : adrOffs(raw, wb.Sheets[sn]).map((o, i, A) => ({ o, pos: CAMP.posCol, plans: CAMP.planCol != null ? [{ c: CAMP.planCol, s: 'A' }] : [], beds: 2, ...adrCols(raw, o, A[i + 1] ?? o + 16) }));
           wings.forEach((W, fi) => {
             const o = W.o;
             let cur = null,
@@ -416,8 +429,12 @@ function importXlsx(f) {
                 k = 0;
               }
               if (!cur || k++ >= W.beds) continue;
-              const dcol = W.pos != null ? W.pos : CAMP.auto ? null : 9;   // Кереге без колонки должности — департамента нет
-              if (!cur.dept && !cur.cmt && dcol === 9 && c(9)) { const d9 = deptParse(c(9)); cur.dept = d9.dept; if (!d9.dept && d9.cmt) cur.cmt = d9.cmt; }
+              const dcol = W.pos != null ? W.pos : CAMP.auto ? null : W.dc;   // Кереге без колонки должности — департамента нет
+              if (!cur.dept && !cur.cmt && W.dc != null && c(W.dc)) {
+                // пометка комнаты («С4/3» — переедут из C4, комнаты 3; «Туран») в нашей выгрузке стоит в столбце департамента — снова в комментарий
+                if (/^[A-CА-С]\d+(\.\d+)?\s*\/\s*\d+$|^(туран|перманент|кереге)$/i.test(c(W.dc))) cur.cmt = c(W.dc);
+                else { const d9 = deptParse(c(W.dc)); cur.dept = d9.dept; if (!d9.dept && d9.cmt) cur.cmt = d9.cmt; }
+              }
               // пометка вместо жильца («изоляция», «ремонт»): одно слово с маленькой буквы, без фамилии и таб. №
               // (Туран, Перманент — в комментарий комнаты, в выгрузке остаётся в столбце департамента; Кереге — как раньше)
               if (c(2) && !c(3) && /^[а-яёa-z][а-яёa-z\s.-]*$/.test(c(2))) {
@@ -446,7 +463,7 @@ function importXlsx(f) {
                 const key = cur.key,
                   o2 = (old[key + '|' + (name + ' ' + sur).trim().toLowerCase()] || []).find((x) => !usedP.has(x.id));
                 const kd = CAMP.dateCol != null ? fwd(xd(r[CAMP.dateCol + o])) : '';
-                const dp = dcol == null ? { dept: '' } : deptParse(c(dcol));
+                const dp = dcol == null ? { dept: '' } : W.rdc ? { dept: cur.dept || '' } : deptParse(c(dcol));
                 // «Nikolay Maltsev 11/12»: дата рядом с именем — человек только заедет в этот день.
                 // Сегодня или позже — бронь (место не занято жильцом), раньше — уже заехал (дата заезда)
                 // признак «заедет»: ячейка имени пустая, имя, фамилия и дата — в ячейке фамилии (в ADR такая строка не считается занятым местом).
