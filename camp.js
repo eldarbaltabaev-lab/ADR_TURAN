@@ -19,6 +19,7 @@
       sheet: /^[ABC]\d+(\.\d+)?$/i, offs: [0, 15], room: /^\d{1,3}$/,
       floors: false,         // этажей нет: комнаты блока делятся на 2 ровных ряда по номерам
       empCol: null, dateCol: 4, col5: 'Ключ',     // в шаблоне Перманента вместо таб. № — колонка «Ключ» (дата)
+      cntCol: 6,             // «Number for total amount control»: 0 — Excel не считает место занятым
       assign: [[10, 'A'], [12, 'B']],
       order: null,
     },

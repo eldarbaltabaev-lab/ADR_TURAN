@@ -344,12 +344,22 @@ function adrWings(raw) {
     return { o, pos, plans, asg: [], beds, stop };
   });
 }
+// Туран, Перманент: этажи (Туран) / крылья (Перманент) листа — по ячейкам «Resident№» в шапке. У разных листов они стоят по-разному:
+// в Перманенте у B1, B1.1, B3 второе крыло сдвинуто на колонку (Q, а не P). Крыло со скрытой колонкой комнат пропускаем:
+// у A1, A4, A5, A7 Перманента скрыты колонки AE–AO — остаток шаблона Турана, таких комнат в Перманенте нет.
+// Шапки нет (старая выгрузка) — смещения из настроек городка.
+function adrOffs(raw, ws) {
+  const isR = (x) => /^resident/i.test(String(x ?? '').trim()), cols = (ws && ws['!cols']) || [];
+  const h = raw.findIndex((r, i) => i < 15 && isR(r[0]));
+  const L = h < 0 ? [] : raw[h].map((x, j) => (isR(x) && !cols[j + 1]?.hidden ? j : -1)).filter((j) => j >= 0);
+  return L.length ? L : CAMP.offs;
+}
 function importXlsx(f) {
   if (!f) return;
   const r = new FileReader();
   r.onload = (e) => {
     try {
-      const wb = XLSX.read(e.target.result, { type: 'array' }),
+      const wb = XLSX.read(e.target.result, { type: 'array', cellStyles: true }),   // cellStyles — чтобы видеть скрытые колонки
         rooms = {},
         books = [],                                                  // «Имя Фамилия 11/12» — заедет: брони из ADR
         people = [],
@@ -389,7 +399,7 @@ function importXlsx(f) {
             }),
             b = sn.trim().toUpperCase();
           // крылья / этажи листа и их колонки: Туран, Перманент — по настройке городка; Кереге — по шапке каждого листа
-          const wings = CAMP.auto ? adrWings(raw) : CAMP.offs.map((o) => ({ o, pos: CAMP.posCol, plans: CAMP.planCol != null ? [{ c: CAMP.planCol, s: 'A' }] : [], asg: CAMP.assign, beds: 2 }));
+          const wings = CAMP.auto ? adrWings(raw) : adrOffs(raw, wb.Sheets[sn]).map((o) => ({ o, pos: CAMP.posCol, plans: CAMP.planCol != null ? [{ c: CAMP.planCol, s: 'A' }] : [], asg: CAMP.assign, beds: 2 }));
           wings.forEach((W, fi) => {
             const o = W.o;
             let cur = null,
@@ -445,7 +455,12 @@ function importXlsx(f) {
                 if (arr) notes.splice(di, 1);
                 const isP = (name + ' ' + sur).split(/\s+/).some((w) => ADR_TITLE.test(w) && !NOTE_W.test(w));
                 const emp1 = (CAMP.empCol != null && /^\d{3,}$/.test(c(CAMP.empCol).replace(/\.0$/, '')) ? c(CAMP.empCol).replace(/\.0$/, '') : '') || o2?.emp || '';
-                if (arr && !isP && !isCompanySlot({ name, sur })) addCmt(cur, (c(2) + ' ' + c(3)).trim());          // «Заедет 10/12», «ППР 14/12» — пометка комнаты
+                // не жилец, а пометка комнаты: «С4/3», «В1/12» (без имени после чистки), одно слово «Туран» без фамилии и таб. №,
+                // Перманент: ячейка имени пустая и Excel не считает место занятым («Иванов Пётр», «ТОО Компания» с 0 в контрольной колонке)
+                const bare = !(name + sur).trim(), one = !sur && !emp1 && /^[А-ЯЁӘҒҚҢӨҰҮҺІ][а-яёәғқңөұүһі]+$/.test(name);
+                const zero = CAMP.cntCol != null && !c(2) && !arr && String(r[CAMP.cntCol + o] ?? '').trim() === '0';
+                if (bare || one || zero) addCmt(cur, (c(2) + ' ' + c(3)).trim());
+                else if (arr && !isP && !isCompanySlot({ name, sur })) addCmt(cur, (c(2) + ' ' + c(3)).trim());          // «Заедет 10/12», «ППР 14/12» — пометка комнаты
                 else if (noteName({ name, sur, emp: CAMP.empCol != null ? c(CAMP.empCol) : '' })) addCmt(cur, (c(2) + ' ' + c(3)).trim());   // заметка, а не жилец
                 else if (arr && arr >= iso(new Date())) {               // по календарю, не по рабочему дню
                   const ob = (DB.book || []).find((b) => b.src === 'adr' && b.key === key && nmK(nm(b)) === nmK(name + ' ' + sur));
@@ -534,7 +549,9 @@ function importXlsx(f) {
       ]);
       DB.people = people;
       // брони из ADR («заедет 11/12») заменяются новыми; созданные вручную — остаются (повтор того же человека в комнате не добавляется)
-      const manual = (DB.book || []).filter((b) => b.src !== 'adr');
+      // брони из People On Board тех, кто уже живёт по ADR, больше не нужны
+      const liveN = new Set(people.map((x) => nmK(nm(x))));
+      const manual = (DB.book || []).filter((b) => b.src !== 'adr' && !(b.src === 'pob' && liveN.has(nmK(nm(b)))));
       DB.book = [...manual, ...books.filter((b) => !manual.some((m) => m.key === b.key && nmK(nm(m)) === nmK(nm(b))))];
       DB.assign = assign;
       DB.nid = nid;
@@ -2551,6 +2568,9 @@ function pData() {
   <div class="card edit"><h4>${ico('file', 'sm')}Даты выезда из WFM ${uiTip('Ставит даты выезда всем найденным проживающим (по таб. № и ФИО). Подходит и общий файл на все 3 городка — берутся строки этого городка. JSON берётся из DevTools: Network → Copy response.')}</h4>
     <div class="mu">Файл JSON из WFM.</div>
     ${fileBtn('Выбрать файл .json', '.json', 'importWfmJson(this.files[0])')}</div>
+  <div class="card edit"><h4>${ico('users', 'sm')}People On Board ${uiTip('Выгрузка жильцов из системы заявок (People_On_Board_List.xlsx), можно общий файл на 3 городка — берутся строки этого городка. Ставит даты заезда и выезда; комнату из POB (закреплённую) сверяет с закреплениями ADR; показывает, кого нет в ADR и кого нет в POB; заезды сегодня и позже — бронями.')}</h4>
+    <div class="mu">Файл People_On_Board_List.xlsx.</div>
+    ${fileBtn('Выбрать файл .xlsx', '.xlsx', 'importPob(this.files[0])')}</div>
   </div>`,
     out: `<div class="cards2">
   <div class="card"><h4>${ico('down', 'sm')}Отчёт в Excel (формат ADR) ${uiTip('Весь лагерь в формате ADR. Чтобы выгрузить один департамент или компанию — выберите их на дашборде.')}</h4>
@@ -3119,6 +3139,158 @@ function usrDel(e) {
 
 // Не забудь про эти две строчки в самом конце файла!
 window.importWfmJson = importWfmJson;
+
+// ───────── PEOPLE ON BOARD (выгрузка жильцов из системы заявок) ─────────
+// Один файл на все городки: строки-секции «KAZ MINERALS -> AKTOGAY -> TURAN / AKTOGAY / KEREGE», под ними жильцы:
+// корпус, комната («102-A»: комната 102, место A), «Имя, Фамилия», компания, отдел, должность, заявка SR, даты с — по.
+// Берём строки своего городка: найденным проживающим ставим даты заезда/выезда и компанию (если нет),
+// комната в POB — закреплённая: сверяем с закреплениями ADR (проживание не трогаем), новых с заездом сегодня и позже — бронью.
+const POB_CAMP = { turan: /TURAN/i, permanent: /AKTOGAY\s*$|PERMANENT/i, kerege: /KEREGE/i };
+// «BLOCK NC A7» → A7, «BLOCK A09» → A9, «BLOCK B1.1» → B1.1, «BLOCK K2.D» → 2D
+function pobBlock(s) {
+  const b = String(s || '').toUpperCase().replace(/\bBLOCK\b|\bNC\b/g, '').trim().replace(/[АВС]/g, (c) => ({ А: 'A', В: 'B', С: 'C' })[c]);
+  const k = /^K(\d+)\.?([A-Z])$/.exec(b);
+  return k ? k[1] + k[2] : b.replace(/^([A-Z])0+(\d)/, '$1$2');
+}
+// дата: текст «06/11/2026» или число Excel → 2026-11-06
+function pobDate(v) {
+  if (typeof v === 'number' && v > 43831) return new Date(Math.round((v - 25569) * 864e5)).toISOString().slice(0, 10);
+  const m = /^(\d{1,2})[./](\d{1,2})[./](\d{4})/.exec(String(v ?? '').trim());
+  return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : '';
+}
+// латиница для сравнения ФИО: «Иванов» → ivanov
+const POB_TR = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'yo', ж: 'zh', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'kh', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'sch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya', ә: 'a', ғ: 'g', қ: 'k', ң: 'n', ө: 'o', ұ: 'u', ү: 'u', һ: 'h', і: 'i' };
+const pobLat = (s) => String(s || '').toLowerCase().replace(/[а-яёәғқңөұүһі]/g, (c) => POB_TR[c] ?? c).replace(/[^a-z\s-]/g, ' ');
+const pobWords = (s) => pobLat(s).split(/[\s-]+/).filter((w) => w.length > 1);
+function pobLev(a, b) {
+  if (Math.abs(a.length - b.length) > 2) return 9;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length];
+}
+// похожие ФИО: каждое слово короткого ФИО (не меньше двух слов) есть в другом с опечаткой (1 буква, в длинных словах 2);
+// лишние слова (отчество, «Ночник») не мешают. Возвращает сумму опечаток (не больше 3) или -1
+function pobNear(A, B) {
+  const [s, l] = A.length <= B.length ? [A, B] : [B, A];
+  if (s.length < 2) return -1;
+  const used = new Set();
+  let tot = 0;
+  for (const w of s) {
+    let best = 9, bi = -1;
+    l.forEach((v, i) => { if (used.has(i)) return; const d = pobLev(w, v); if (d < best) { best = d; bi = i; } });
+    if (best > (w.length >= 7 ? 2 : 1)) return -1;
+    used.add(bi); tot += best;
+  }
+  return tot <= 3 ? tot : -1;
+}
+function pobParse(raw) {
+  const h = raw.findIndex((r, i) => i < 20 && r.some((x) => /employee\s*name/i.test(String(x ?? ''))));
+  if (h < 0) return null;
+  const H = raw[h].map((x) => String(x ?? '').trim().toLowerCase()), col = (re) => H.findIndex((x) => re.test(x));
+  const C = { b: col(/^building/), r: col(/^room/), n: col(/employee\s*name/), comp: col(/^company/), dept: col(/^department/), pos: col(/^position/), sr: col(/request/), fr: col(/^start/), to: col(/^end/) };
+  const out = [];
+  let sec = '';
+  for (let i = h + 1; i < raw.length; i++) {
+    const r = raw[i], v = (k) => (C[k] < 0 ? '' : String(r[C[k]] ?? '').trim());
+    if (String(r[0] ?? '').includes('->')) { sec = String(r[0]).split('->').pop().trim(); continue; }
+    const m = /^(\d{1,3})/.exec(v('r'));
+    if (!v('n') || !m) continue;
+    const [n1, n2] = v('n').split(',').map((x) => x.trim());
+    const name = n2 != null ? n1 : v('n').split(/\s+/)[0], sur = n2 != null ? n2 : v('n').split(/\s+/).slice(1).join(' ');
+    out.push({ sec, key: pobBlock(v('b')) + '|' + +m[1], room: v('r'), name, sur, comp: v('comp'), dept: v('dept'), pos: v('pos'), sr: v('sr'),
+      fr: pobDate(r[C.fr]), to: pobDate(r[C.to]) });
+  }
+  return out;
+}
+function importPob(file) {
+  if (!file) return;
+  if (!canEdit()) return toast('Режим просмотра: изменять данные нельзя');
+  const reader = new FileReader();
+  reader.onload = async (ev) => {
+    try {
+      const wb = XLSX.read(ev.target.result, { type: 'array' });
+      const all = pobParse(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '' }));
+      if (!all) return alert('Это не файл People On Board: нет столбца «Employee Name».\n\nБаза не изменена.');
+      const secs = [...new Set(all.map((x) => x.sec).filter(Boolean))], re = POB_CAMP[CAMP.id];
+      const rows = secs.length ? all.filter((x) => re.test(x.sec)) : all;
+      if (!rows.length) return alert(`В файле нет жильцов ${CAMP.title}. Городки в файле: ${secs.join(', ') || 'нет'}.\n\nБаза не изменена.`);
+      const t0 = iso(new Date());
+      // ФИО сравниваем латиницей («Иванов Пётр» = «Petr, Ivanov»); не нашлось точно — ищем с опечаткой («Ivanoff» = «Ivanov»)
+      // человек — и когда ФИО целиком в ячейке имени («Иванов Пётр Сергеевич»); места компаний и пометки — нет
+      const isPer = (p) => wfmIsPerson(p) || (!isCompanySlot(p) && !noteName(p) && pobWords(nm(p)).length >= 2);
+      const kL = (x) => nmK(pobLat(x)), persons = DB.people.filter(isPer);
+      const byN = new Map();
+      persons.forEach((p) => { const k = kL(nm(p)); (byN.get(k) || byN.set(k, []).get(k)).push(p); });
+      // комната в POB — закреплённая (а живёт человек может временно в другой, например блок на дезинфекции):
+      // сравниваем её с закреплениями ADR, место проживания не трогаем
+      const asgN = new Map();
+      (DB.assign || []).forEach((a) => { const k = kL(nm(a)); (asgN.get(k) || asgN.set(k, []).get(k)).push(a); });
+      const seen = new Set(), newB = [], gone = [], noRoom = [], away = [], aDiff = [], aNone = [], typo = [];
+      let dIn = 0, dOut = 0, dComp = 0, same = 0;
+      const upd = [];                                             // [проживающий, строка POB] — применяются после подтверждения
+      const hit = (p, x) => { seen.add(p.id); upd.push([p, x]); if (p.key === x.key) same++; else away.push({ p, x }); };
+      const left = [];
+      rows.forEach((x) => {
+        const k = kL(x.name + ' ' + x.sur), L = (byN.get(k) || []).filter((y) => !seen.has(y.id));
+        const AS = asgN.get(k) || [];
+        if (DB.rooms[x.key] && !AS.some((a) => a.key === x.key)) (AS.length ? aDiff : aNone).push({ x, a: AS[0] });
+        const p = L.find((y) => y.key === x.key) || (L.length === 1 ? L[0] : null);
+        if (p) hit(p, x); else left.push(x);
+      });
+      const rest = persons.filter((p) => !seen.has(p.id)).map((p) => ({ p, w: pobWords(nm(p)) }));
+      left.forEach((x) => {
+        const w = pobWords(x.name + ' ' + x.sur);
+        const C = rest.filter((c) => !seen.has(c.p.id)).map((c) => ({ p: c.p, d: pobNear(w, c.w) })).filter((c) => c.d >= 0)
+          .sort((a, b) => a.d - b.d || (a.p.key === x.key ? -1 : b.p.key === x.key ? 1 : 0));
+        if (C[0] && !(C[1] && C[1].d === C[0].d && C[1].p.key !== x.key && C[0].p.key !== x.key)) { typo.push({ p: C[0].p, x }); hit(C[0].p, x); return; }
+        if (!DB.rooms[x.key]) noRoom.push(x);
+        else if (x.fr && x.fr >= t0) newB.push(x);
+        else gone.push(x);
+      });
+      upd.forEach(([p, x]) => { if (x.fr && p.in !== x.fr) dIn++; if (x.to && p.out !== x.to) dOut++; if (!p.comp && x.comp) dComp++; });
+      const miss = persons.filter((p) => !seen.has(p.id));
+      const who = (p) => `<b>${esc(nm(p))}</b> <span class="mu">${kd(p.key)}${p.comp ? ' · ' + esc(p.comp) : ''}</span>`;
+      const pw = (x) => `<b>${esc(x.name + ' ' + x.sur)}</b> <span class="mu">${kd(x.key)} · ${esc(x.comp)} · ${uiFdy(x.fr)} — ${uiFdy(x.to)}</span>`;
+      const box = (t, L) => L.length ? `<div class="bkw"><div class="bkw-h">${t}</div><div class="bkw-i" style="max-height:220px;overflow:auto">${L.join('<br>')}</div></div>` : '';
+      const awayB = [...new Set(away.map((m) => m.x.key.split('|')[0]))].map((b) => `${b}: ${away.filter((m) => m.x.key.split('|')[0] === b).length}`).join(', ');
+      const ok = await uiDialog({
+        title: 'People On Board', ok: 'Применить', cancel: 'Отмена',
+        body: `<p>Строк ${esc(CAMP.title)} в файле: <b>${rows.length}</b>${secs.length > 1 ? ` <span class="mu">(всего в файле ${all.length}, городки: ${esc(secs.join(', '))})</span>` : ''}.</p>
+          <p>Найдено проживающих: <b>${upd.length}</b> — живут в закреплённой комнате ${same}, временно в другой ${away.length}.</p>
+          <p>Будет изменено: дата заезда — <b>${dIn}</b>, дата выезда — <b>${dOut}</b>${dComp ? `, компания заполнена — ${dComp}` : ''}. Новые брони (заезд сегодня и позже): <b>${newB.length}</b>.</p>
+          ${box(`ФИО написано иначе — сопоставлено (проверьте): ${typo.length}`, typo.map((t) => `${who(t.p)} = ${pw(t.x)}`))}
+          ${box(`Закреплённая комната по POB не совпадает с закреплением в ADR: ${aDiff.length}`, aDiff.map((d) => `${pw(d.x)} ← в ADR закреплён: <b>${kd(d.a.key)}</b>`))}
+          ${box(`По POB закреплён, в ADR закрепления нет: ${aNone.length}`, aNone.map((d) => pw(d.x)))}
+          ${box(`Заедут — будут бронями на закреплённую комнату: ${newB.length}`, newB.map(pw))}
+          ${box(`${ico('alert', 'sm')}По POB живут, а в ADR их нет: ${gone.length}`, gone.map(pw))}
+          ${box(`В ADR живут, а в POB их нет: ${miss.length}`, miss.sort((a, b) => a.key.localeCompare(b.key, 0, { numeric: true })).map(who))}
+          ${box(`Живут не в закреплённой комнате (переселены временно) — ${away.length}${awayB ? ` <span class="mu">(закреплены в ${esc(awayB)})</span>` : ''}`, away.map((m) => `${who(m.p)} ← закреплён: <b>${kd(m.x.key)}</b>`))}
+          ${box(`Комнаты нет в ADR: ${noRoom.length}`, noRoom.map((x) => pw(x) + ` <span class="mu">(${esc(x.room)})</span>`))}`,
+      });
+      if (!ok) return;
+      upd.forEach(([p, x]) => {
+        if (x.fr) p.in = x.fr;
+        if (x.to) p.out = x.to;
+        if (!p.comp && x.comp) p.comp = x.comp;
+      });
+      // брони из прошлой загрузки POB заменяются новыми; ручные и из ADR остаются (повтор того же человека не добавляется)
+      const keep = bk().filter((b) => b.src !== 'pob');
+      DB.book = [...keep, ...newB.filter((x) => !keep.some((b) => nmK(nm(b)) === nmK(x.name + ' ' + x.sur) && b.to >= t0)).map((x) => ({
+        id: newId(), key: x.key, name: x.name, sur: x.sur, emp: '', comp: x.comp, dept: '', shift: '', from: x.fr, to: x.to && x.to > x.fr ? x.to : uiAddDays(x.fr, 14),
+        ...(x.sr ? { cmt: x.sr } : {}), src: 'pob', by: 'People On Board', at: new Date().toISOString() }))];
+      log('Импорт People On Board', `${file.name}: найдено ${upd.length} из ${rows.length} (с опечаткой в ФИО ${typo.length}), заезд ${dIn}, выезд ${dOut}, брони ${newB.length}, закрепление не совпало ${aDiff.length}, нет в ADR ${gone.length}`);
+      save(); go(S.page);
+      toast(`People On Board: обновлено ${upd.length}${newB.length ? `, броней ${newB.length}` : ''}`);
+    } catch (err) { console.error(err); alert('Ошибка People On Board: ' + err.message); }
+  };
+  reader.readAsArrayBuffer(file);
+}
+window.importPob = importPob;
+
 // уже загруженные данные: «день» / «ночь» / «обучение» в департаментах (жильцы, брони, комнаты, справочник) —
 // переносим в смену и комментарий, справочник департаментов чистим от таких записей
 function fixDepts() {
