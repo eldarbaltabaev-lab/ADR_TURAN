@@ -179,6 +179,51 @@ function rerender() {
 
 // ───────── ИМПОРТ EXCEL ─────────
 // столбец департамента в ADR: «день» / «ночь» — смена сотрудника, «обучение» — комментарий; в департаменте их не оставляем
+const DEPT_NOTE = /^(?:[\d\s.,/\\-]+|(?:до|с|со|по|овер|over|завтра|сегодня|послезавтра)(?=$|[\s\d.,/])[\s\S]*)$|(?:^|\s)ключ(?:и|ей)?(?=$|[\s.,])|нужен|нужна|сломан|не работает|нет кровати/i;
+// ключ сравнения департаментов: «Admin» = «ADMIN», «MMA» (латиница) = «ММА» (кириллица), «PLANT1, 2» = «PLANT1 2»,
+// «Повара и помощники поваров» = «Повара, помощники поваров», переносы строк и лишние пробелы не важны
+const DK_LAT = { а: 'a', в: 'b', е: 'e', ё: 'e', к: 'k', м: 'm', н: 'h', о: 'o', р: 'p', с: 'c', т: 't', у: 'y', х: 'x' };
+const deptKey = (s) => unmix(String(s || '')).toLowerCase().replace(/[авеёкмнорстух]/g, (c) => DK_LAT[c])
+  .replace(/[^\p{L}\p{N}&]+/gu, ' ').replace(/(^|\s)(и|and)(?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim();
+const deptRules = () => DB.deptRules || (DB.deptRules = { map: {}, del: [] });
+// Варианты одного департамента → одно написание во всех записях (комнаты, жильцы, брони, справочник).
+// Написание: выбранное раньше (объединение на странице «Департаменты» или прошлый импорт), иначе самое частое.
+// Удалённые на странице «Департаменты» — очищаются. Возвращает число изменённых записей.
+function deptNorm(rooms, people, book) {
+  const R0 = deptRules(), map = { ...(R0.map || {}) }, del = new Set(R0.del || []), cnt = {};
+  const all = [...rooms, ...people, ...book];
+  all.forEach((o) => {
+    if (!o.dept) return;
+    const v = unmix(String(o.dept)).replace(/\s+/g, ' ').trim(), k = deptKey(v);
+    if (!k) return;
+    ((cnt[k] = cnt[k] || {})[v] = (cnt[k][v] || 0) + 1);
+  });
+  let ch = 0, rule = false;
+  Object.entries(cnt).forEach(([k, vs]) => {
+    if (map[k] || del.has(k)) return;
+    const best = Object.entries(vs).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0][0];
+    if (Object.keys(vs).length > 1) { map[k] = best; rule = true; }   // вариантов несколько — запоминаем выбранное написание
+  });
+  all.forEach((o) => {
+    if (!o.dept) return;
+    const v = unmix(String(o.dept)).replace(/\s+/g, ' ').trim(), k = deptKey(v);
+    const to = del.has(k) ? '' : map[k] || v;
+    if (to !== o.dept) { o.dept = to; ch++; }
+  });
+  if (rule) DB.deptRules = { map, del: [...del] };
+  return ch;
+}
+// справочник департаментов: по одному названию на вариант, без удалённых и пометок
+function deptList(L) {
+  const R0 = deptRules(), del = new Set(R0.del || []), seen = new Map();
+  L.forEach((d) => {
+    const v = unmix(String(d || '')).replace(/\s+/g, ' ').trim(), k = deptKey(v);
+    if (!k || del.has(k) || DEPT_NOTE.test(v)) return;
+    const to = (R0.map || {})[k] || v, k2 = deptKey(to);            // объединённые — под названием, в которое объединили
+    if (!seen.has(k2)) seen.set(k2, to);
+  });
+  return [...seen.values()];
+}
 function deptParse(raw) {
   let wk = '';
   const cm = [];
@@ -189,6 +234,8 @@ function deptParse(raw) {
       return pre;
     })
     .replace(/\([\s,;/]*\)/g, ' ').replace(/\s*[,;/]\s*(?=[,;/]|$)/g, '').replace(/^[\s,;/\-–—]+|[\s,;/\-–—]+$/g, '').replace(/\s{2,}/g, ' ').trim();
+  // пометка о сроке или о комнате вместо департамента («до 15», «12,12», «до завтра», «1 ключ», «нужен ремонт») — в комментарий
+  if (dept && DEPT_NOTE.test(dept)) return { dept: '', wk, cmt: [...cm, dept].join(', ') };
   return { dept, wk, cmt: cm.join(', ') };
 }
 // пометки рядом с именем в ADR: «ночь» / «день» — смена, «ключ» — заметка. Возвращает [имя без пометок, смена, заметки]
@@ -265,9 +312,14 @@ function importXlsx(f) {
               }
               if (!cur || k++ >= 2) continue;
               const dcol = CAMP.posCol == null ? 9 : CAMP.posCol;
-              if (!cur.dept && CAMP.posCol == null && c(9)) cur.dept = deptParse(c(9)).dept;
+              if (!cur.dept && !cur.cmt && CAMP.posCol == null && c(9)) { const d9 = deptParse(c(9)); cur.dept = d9.dept; if (!d9.dept && d9.cmt) cur.cmt = d9.cmt; }
               // пометка вместо жильца («изоляция», «ремонт»): одно слово с маленькой буквы, без фамилии и таб. №
-              if (c(2) && !c(3) && /^[а-яёa-z][а-яёa-z\s.-]*$/.test(c(2))) { if (!cur.dept) cur.dept = deptParse(c(2)).dept; continue; }
+              // (Туран, Перманент — в комментарий комнаты, в выгрузке остаётся в столбце департамента; Кереге — как раньше)
+              if (c(2) && !c(3) && /^[а-яёa-z][а-яёa-z\s.-]*$/.test(c(2))) {
+                const d2 = deptParse(c(2));
+                if (CAMP.posCol != null) { if (!cur.dept) cur.dept = d2.dept; } else if (!cur.dept && !cur.cmt) cur.cmt = d2.dept || d2.cmt;
+                continue;
+              }
               if (c(2) || c(3)) {
                 // пометки после фамилии: «over» — овертайм, «А8/1» — переедет в A8, комнату 1, когда она освободится
                 const [sur0, wkS, nS] = nameTags(c(3)), [name0, wkN, nN] = nameTags(c(2));
@@ -350,15 +402,12 @@ function importXlsx(f) {
       }
       Object.values(rooms).forEach((r) => { const o = (DB.rooms || {})[r.key]; if (o && o.st) r.st = o.st; });   // состояние комнаты (уборка, ремонт) — не из файла
       DB.rooms = rooms;
-      DB.depts = [
-        ...new Set(
-          [
-            ...(DB.depts || []).map((d) => deptParse(d).dept),
-            ...Object.values(rooms).map((r) => r.dept),
-            ...people.map((p) => p.dept),
-          ].filter(Boolean)
-        ),
-      ];
+      deptNorm(Object.values(rooms), people, DB.book || []);           // варианты написания → одно, удалённые — убраны
+      DB.depts = deptList([
+        ...(DB.depts || []).map((d) => deptParse(d).dept),
+        ...Object.values(rooms).map((r) => r.dept),
+        ...people.map((p) => p.dept),
+      ]);
       DB.people = people;
       DB.assign = assign;
       DB.nid = nid;
@@ -826,7 +875,7 @@ function adrPlan(src = DB) {
             continue;
           }
           put(sh, rr, c(9), F(`IF(OR(ISBLANK(${L(3)}${rr}),ISBLANK(${L(4)}${rr})),"",CONCATENATE(${L(3)}${rr}," ",${L(4)}${rr},"",${L(5)}${rr}))`), { fill: ADR_FILL.mid, bd: 'none' });
-          put(sh, rr, c(10), T((p && p.dept) || r.dept), { b: true, fill: ADR_FILL.pos });
+          put(sh, rr, c(10), T((p && p.dept) || r.dept || (!p && r.cmt) || ''), { b: true, fill: ADR_FILL.pos });
           put(sh, rr, c(11), a1 ? T(a1.name) : null, { b: true, fill: ADR_FILL.wa });
           put(sh, rr, c(12), a1 ? T(a1.sur) : null, { b: true, fill: ADR_FILL.wa });
           put(sh, rr, c(13), a2 ? T(a2.name) : null, { b: true, fill: ADR_FILL.wb });
@@ -1831,41 +1880,116 @@ function listRating() {
 }
 
 // ───────── ДЕПАРТАМЕНТЫ ─────────
-function pDepts() {
-  const ds = depts(), R = {}, P = {};
+// Справочник департаментов. Разные написания одного департамента сайт объединяет сам (deptNorm) — при импорте и
+// при открытии сайта. Здесь: фильтр «Не используются», отметка галочками, «Удалить» и «Объединить в…».
+// Удалённые и объединённые названия запоминаются (DB.deptRules): повторный импорт ADR их не вернёт.
+const DS = { f: 'all', q: '', sel: new Set() };
+function deptStat() {
+  const R = {}, P = {};
   Object.values(DB.rooms).forEach((r) => { if (r.dept) R[r.dept] = (R[r.dept] || 0) + 1; });
   DB.people.forEach((p) => { if (p.dept) P[p.dept] = (P[p.dept] || 0) + 1; });
+  const all = deptList([...depts(), ...Object.keys(R), ...Object.keys(P)]).sort((a, b) => a.localeCompare(b, 'ru'));
+  return { R, P, all };
+}
+function pDepts() {
+  const { R, P, all } = deptStat(), q = DS.q.trim().toLowerCase();
+  const unused = all.filter((d) => !R[d] && !P[d]);
+  DS.sel = new Set([...DS.sel].filter((d) => all.includes(d)));
+  const L = (DS.f === 'unused' ? unused : all).filter((d) => !q || d.toLowerCase().includes(q));
+  const n = DS.sel.size, ed = canEdit();
   $('#main').innerHTML =
     `<div class="bar edit"><input id="nd" placeholder="Название нового департамента" style="width:320px" onkeydown="if(event.key==='Enter')addDept()">
-    <button class="b p" onclick="addDept()">${ico('plus', 'sm')}Добавить</button><span class="sp"></span><span class="mu">Всего: <b>${ds.length}</b></span></div>` +
-    tw(['Департамент', ['Комнат', 'num'], ['Людей', 'num'], ''],
-      ds.map((d, i) => `<tr><td><b>${esc(d)}</b></td><td class="num">${R[d] || 0}</td><td class="num">${P[d] || 0}</td>
-      <td class="act"><button class="b s ro-ok" onclick="S.dashDept=depts()[${i}];go('dashboard')" title="Показать на дашборде">Комнаты</button><button class="b s ic" title="Переименовать" onclick="renameDept(${i})">${ico('edit', 'sm')}</button><button class="b s d ic" title="Удалить" onclick="delDept(${i})">${ico('x', 'sm')}</button></td></tr>`).join('') || noRows(4, 'Департаментов пока нет'));
+    <button class="b p" onclick="addDept()">${ico('plus', 'sm')}Добавить</button><span class="sp"></span>
+    <span class="mu">Всего: <b>${all.length}</b> ${uiTip('Разные написания одного департамента («Admin» и «ADMIN», «MMA» латиницей и «ММА» кириллицей, с запятыми и без) сайт объединяет сам — при импорте ADR и при открытии сайта. Пометки о сроках и о комнате («до 15», «12,12», «до завтра», «1 ключ») переносятся в комментарий жильца или комнаты — в выгрузке ADR они остаются на месте. Удалённые и объединённые здесь названия повторный импорт не вернёт.')}</span></div>
+    <div class="bar dt-bar">${[['all', 'Все', all.length], ['unused', 'Не используются', unused.length]].map(([k, t, c]) => `<button class="pill ${DS.f === k ? 'on' : ''}" onclick="DS.f='${k}';pDepts()">${t}<span class="n">${c}</span></button>`).join('')}
+      <input placeholder="Найти…" value="${esc(DS.q)}" oninput="DS.q=this.value;clearTimeout(window.dqT);window.dqT=setTimeout(()=>{pDepts();const x=document.querySelector('.dt-bar input');if(x){x.focus();x.setSelectionRange(x.value.length,x.value.length)}},250)" style="width:200px;margin-left:auto">
+    </div>
+    ${ed ? `<div class="bar dsel${n ? ' on' : ''}"><span class="mu">Отмечено: <b>${n}</b></span>
+      <button class="b" ${n ? '' : 'disabled'} onclick="deptMergeAsk()">Объединить в…</button>
+      <button class="b d" ${n ? '' : 'disabled'} onclick="deptDelSel()">${ico('x', 'sm')}Удалить</button>
+      ${n ? `<button class="b g" onclick="DS.sel.clear();pDepts()">Снять отметки</button>` : ''}</div>` : ''}` +
+    tw([[ed ? `<input type="checkbox" title="Отметить все в списке" ${L.length && L.every((d) => DS.sel.has(d)) ? 'checked' : ''} onchange="deptSelAll(this.checked)">` : '', 'ck'], 'Департамент', ['Комнат', 'num'], ['Людей', 'num'], ''],
+      L.map((d) => { const a = qa(d); return `<tr><td class="ck">${ed ? `<input type="checkbox" ${DS.sel.has(d) ? 'checked' : ''} onchange="deptSel(decodeURIComponent('${a}'),this.checked)">` : ''}</td><td><b>${esc(d)}</b></td><td class="num">${R[d] || 0}</td><td class="num">${P[d] || 0}</td>
+      <td class="act"><button class="b s ro-ok" onclick="S.dashDept=decodeURIComponent('${a}');go('dashboard')" title="Показать на дашборде">Комнаты</button><button class="b s ic" title="Переименовать или объединить с другим" onclick="renameDept(decodeURIComponent('${a}'))">${ico('edit', 'sm')}</button><button class="b s d ic" title="Удалить" onclick="delDept(decodeURIComponent('${a}'))">${ico('x', 'sm')}</button></td></tr>`; }).join('') ||
+        noRows(5, DS.f === 'unused' ? 'Все департаменты используются' : q ? 'Ничего не найдено' : 'Департаментов пока нет'));
+}
+function deptSel(d, on) { if (on) DS.sel.add(d); else DS.sel.delete(d); pDepts(); }
+function deptSelAll(on) {
+  const { R, P, all } = deptStat(), q = DS.q.trim().toLowerCase();
+  (DS.f === 'unused' ? all.filter((d) => !R[d] && !P[d]) : all).filter((d) => !q || d.toLowerCase().includes(q)).forEach((d) => (on ? DS.sel.add(d) : DS.sel.delete(d)));
+  pDepts();
 }
 function addDept() {
-  const v = $('#nd').value.trim();
+  const v = unmix($('#nd').value).replace(/\s+/g, ' ').trim();
   if (!v) return;
-  if (depts().some((d) => d.toLowerCase() === v.toLowerCase())) return toast('Такой департамент уже есть');
+  const k = deptKey(v), R0 = deptRules();
+  if (depts().some((d) => deptKey(d) === k)) return toast('Такой департамент уже есть: ' + depts().find((d) => deptKey(d) === k));
+  DB.deptRules = { map: { ...(R0.map || {}) }, del: (R0.del || []).filter((x) => x !== k) };   // был удалён — снова разрешён
+  if ((R0.map || {})[k]) delete DB.deptRules.map[k];
   DB.depts.push(v); log('Департамент', 'добавлен: ' + v); save(); toast('Добавлен'); pDepts();
 }
-function delDept(i) {
-  const d = depts()[i];
-  const rc = Object.values(DB.rooms).filter((r) => r.dept === d).length;
-  const pc = DB.people.filter((p) => p.dept === d).length;
-  if (!confirm(`Удалить «${d}»?` + (rc || pc ? `\nОн указан у комнат: ${rc}, людей: ${pc}. У них департамент будет очищен.` : ''))) return;
-  DB.depts = DB.depts.filter((x) => x !== d);
-  Object.values(DB.rooms).forEach((r) => { if (r.dept === d) r.dept = ''; });
-  DB.people.forEach((p) => { if (p.dept === d) p.dept = ''; });
-  log('Департамент', 'удалён: ' + d); save(); go('depts');
+// заменить департаменты L на «to» у комнат, жильцов, броней; запомнить правило
+function deptApply(L, to) {
+  const k = (d) => deptKey(d), keys = new Set(L.map(k)), R0 = deptRules(), map = { ...(R0.map || {}) };
+  let del = new Set(R0.del || []), nr = 0, np = 0;
+  if (to) { keys.forEach((x) => (map[x] = to)); map[k(to)] = to; del.delete(k(to)); }
+  else keys.forEach((x) => { del.add(x); delete map[x]; });
+  Object.values(DB.rooms).forEach((r) => { if (r.dept && keys.has(k(r.dept)) && r.dept !== to) { r.dept = to; nr++; } });
+  DB.people.forEach((p) => { if (p.dept && keys.has(k(p.dept)) && p.dept !== to) { p.dept = to; np++; } });
+  (DB.book || []).forEach((b) => { if (b.dept && keys.has(k(b.dept)) && b.dept !== to) b.dept = to; });
+  DB.deptRules = { map, del: [...del] };
+  DB.depts = deptList([...(DB.depts || []).filter((d) => !keys.has(k(d))), ...(to ? [to] : [])]);
+  return { nr, np };
 }
-function renameDept(i) {
-  const d = depts()[i], v = (prompt('Новое название:', d) || '').trim();
+function delDept(d) { if (typeof d === "number") d = depts()[d]; DS.sel = new Set([d]); return deptDelSel(); }
+async function deptDelSel() {
+  const L = [...DS.sel];
+  if (!L.length) return;
+  const { R, P } = deptStat(), rc = L.reduce((s, d) => s + (R[d] || 0), 0), pc = L.reduce((s, d) => s + (P[d] || 0), 0);
+  const ok = await uiDialog({
+    title: L.length === 1 ? `Удалить «${esc(L[0])}»?` : `Удалить департаменты: ${L.length}?`,
+    body: `${L.length > 1 ? `<p>${L.slice(0, 12).map(esc).join(', ')}${L.length > 12 ? ` и ещё ${L.length - 12}` : ''}</p>` : ''}
+      ${rc || pc ? `<p>Указан у комнат: <b>${rc}</b>, людей: <b>${pc}</b> — у них департамент будет очищен.</p>` : '<p>Нигде не используется.</p>'}
+      <p class="mu">Повторный импорт ADR это название не вернёт.</p>`,
+    ok: 'Удалить', cancel: 'Отмена', danger: true,
+  });
+  if (!ok) return;
+  deptApply(L, '');
+  log('Департамент', `удалён${L.length > 1 ? 'ы' : ''}: ${L.join(', ')}` + (rc || pc ? ` (комнат: ${rc}, людей: ${pc})` : ''));
+  DS.sel.clear(); save(); go('depts');
+}
+async function deptMergeAsk() {
+  const L = [...DS.sel];
+  if (!L.length) return;
+  const { R, P } = deptStat(), best = L.slice().sort((a, b) => (R[b] || 0) + (P[b] || 0) - (R[a] || 0) - (P[a] || 0))[0];
+  const ok = await uiDialog({
+    title: 'Объединить в один департамент',
+    body: `<p>Выбрано: ${L.map((d) => `<b>${esc(d)}</b> <span class="mu">(${R[d] || 0} комн., ${P[d] || 0} чел.)</span>`).join(', ')}.</p>
+      <label class="fld"><span>Оставить название</span><input id="dm-to" list="dl-dm" value="${esc(best)}"></label>
+      <datalist id="dl-dm">${[...new Set([...L, ...depts()])].map((d) => `<option value="${esc(d)}">`).join('')}</datalist>
+      <p class="mu">Можно выбрать одно из отмеченных или написать новое. У всех комнат и людей департамент заменится на него; повторный импорт ADR будет сразу ставить это название.</p>`,
+    ok: 'Объединить', cancel: 'Отмена',
+  });
+  if (!ok) return;
+  deptMerge(L, ($('#dm-to') || {}).value || best);
+}
+function deptMerge(L, to0) {
+  const to = unmix(String(to0 || '')).replace(/\s+/g, ' ').trim();
+  if (!to) return toast('Укажите название');
+  const { nr, np } = deptApply(L, to);
+  log('Департамент', `объединены в «${to}»: ${L.filter((d) => d !== to).join(', ')} (комнат: ${nr}, людей: ${np})`);
+  DS.sel.clear(); save(); go('depts');
+  toast(`Объединено в «${to}»`);
+}
+async function renameDept(d) {
+  if (typeof d === 'number') d = depts()[d];
+  const v = unmix(prompt('Новое название (можно ввести существующее — департаменты объединятся):', d) || '').replace(/\s+/g, ' ').trim();
   if (!v || v === d) return;
-  if (depts().some((x) => x.toLowerCase() === v.toLowerCase())) return toast('Такой департамент уже есть');
-  DB.depts = DB.depts.map((x) => (x === d ? v : x));
-  Object.values(DB.rooms).forEach((r) => { if (r.dept === d) r.dept = v; });
-  DB.people.forEach((p) => { if (p.dept === d) p.dept = v; });
-  log('Департамент', `${d} → ${v}`); save(); go('depts');
+  const ex = deptStat().all.find((x) => x !== d && deptKey(x) === deptKey(v)) || deptStat().all.find((x) => x !== d && x.toLowerCase() === v.toLowerCase());
+  if (ex && !(await uiDialog({ title: 'Такой департамент уже есть', body: `<p>«${esc(ex)}» уже есть. Объединить «${esc(d)}» с ним?</p>`, ok: 'Объединить', cancel: 'Отмена' }))) return;
+  if (ex) return deptMerge([d, ex], ex);
+  const { nr, np } = deptApply([d], v);
+  log('Департамент', `${d} → ${v} (комнат: ${nr}, людей: ${np})`); save(); go('depts');
 }
 
 // ───────── БРОНИ ─────────
@@ -2699,18 +2823,25 @@ function fixDepts() {
     const d = deptParse(o.dept);
     if (!d.wk && !d.cmt) return;
     o.dept = d.dept;
-    if (person) { if (d.wk && !o.wk) o.wk = d.wk; if (d.cmt && !o.cmt) o.cmt = d.cmt; }
+    const addC = () => { if (d.cmt && !String(o.cmt || '').includes(d.cmt)) o.cmt = o.cmt ? o.cmt + ', ' + d.cmt : d.cmt; };
+    if (person) { if (d.wk && !o.wk) o.wk = d.wk; addC(); }
+    else if (d.cmt && !d.dept) addC();           // пометка комнаты — остаётся в выгрузке ADR
     ch++;
   };
   DB.people.forEach((p) => fx(p, true));
   (DB.book || []).forEach((b) => fx(b, true));
   Object.values(DB.rooms || {}).forEach((r) => fx(r, false));
+  // варианты написания одного департамента → одно (только у кого полный доступ: правки смотрителя всё равно откатятся)
+  const nm0 = canEdit() ? deptNorm(Object.values(DB.rooms || {}), DB.people, DB.book || []) : 0;
   if (DB.depts) {
-    const n = [...new Set(DB.depts.map((d) => deptParse(d).dept).filter(Boolean))];
+    const n = deptList(DB.depts.map((d) => deptParse(d).dept));
     if (n.length !== DB.depts.length || n.some((d, i) => d !== DB.depts[i])) { DB.depts = n; ch++; }
   }
-  if (ch && canEdit()) { log('Департаменты', `смена/обучение вынесены из департамента: ${ch}`); save(); }
-  return ch;
+  if ((ch || nm0) && canEdit()) {
+    log('Департаменты', [ch && `смена, обучение и пометки о сроках вынесены из департамента: ${ch}`, nm0 && `разные написания объединены: ${nm0} записей`].filter(Boolean).join('; '));
+    save();
+  }
+  return ch + nm0;
 }
 // обновление экрана, когда из облака пришли чужие изменения (sync.js)
 // комнаты, где жильцов больше двух (кроме отмеченных «третьим») — бывает, если два компьютера заселили одновременно
