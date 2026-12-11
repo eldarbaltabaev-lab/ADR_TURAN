@@ -32,7 +32,7 @@ if (one) {                                                    // дочерни�
     if (needData && !fs.existsSync(path.join(DATA, 'names.json'))) { console.log(`— ${s}: пропущен (нет файлов данных в ${DATA})`); continue; }
     const r = cp.spawnSync(process.execPath, [__filename], { env: { ...process.env, ADR_RUN_ONE: s, SUITE: s }, encoding: 'utf8', timeout: 20 * 60e3, maxBuffer: 1 << 28 });
     const out = (r.stdout || '') + (r.stderr || '');
-    const tot = (out.match(/Итого[^\n]*/g) || []).pop() || '';
+    const tot = (out.match(/Итого[^\n]*|^\d+ ok \/ \d+ fail.*$/gm) || []).pop() || '';
     const fails = out.split('\n').filter((l) => l.startsWith('❌'));
     const fl = /(\d+) (fail|с ошибк)/.exec(tot), ok = r.status === 0 && tot && (!fl || +fl[1] === 0);
     if (!ok) { bad++; fs.mkdirSync(path.join(DIR, 'out'), { recursive: true }); fs.writeFileSync(path.join(DIR, 'out', s + '.log'), out); }
