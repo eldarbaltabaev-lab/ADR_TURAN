@@ -213,7 +213,7 @@ function trAdr(recs, otherDB) {
     if (ad.length) L = ad;
     if (!L.length || !one(L)) return;
     const best = L[0];
-    if (best.name !== r.name || best.sur !== r.sur) { r.trName = r.sur + ' ' + r.name; r.name = best.name; r.sur = best.sur; r.adrN = 1; fixed++; }
+    if (best.name !== r.name || best.sur !== r.sur) { r.trName = r.sur + ' ' + r.name; r.o = { name: r.name, sur: r.sur, emp: r.emp }; r.name = best.name; r.sur = best.sur; r.adrN = 1; fixed++; }
     if (!r.emp && best.emp) r.emp = best.emp;
   });
   return fixed ? `<div class="mu" style="margin:-4px 0 8px">ФИО записаны как в ADR / справочнике: <b>${fixed}</b> (например, «${esc(recs.find((r) => r.adrN).trName)}» → «${esc((({ sur, name }) => sur + ' ' + name)(recs.find((r) => r.adrN)))}»)</div>` : '';

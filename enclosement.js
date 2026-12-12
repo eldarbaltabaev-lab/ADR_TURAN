@@ -326,14 +326,16 @@ function mergeEnc(list, recs) {
   let add = 0, upd = 0;
   recs.forEach((r) => {
     // таб. № подставлен из ADR, а запись загружена раньше без него — это тот же человек
-    const x = by[idk(r)] || (r.adrN && r.emp ? by[idk({ ...r, emp: '' })] : undefined);
+    // запись загружена раньше с написанием из файла / без таб. № — это тот же человек (отметки сохраняем)
+    const x = by[idk(r)] || (r.adrN && r.emp ? by[idk({ ...r, emp: '' })] : undefined) ||
+      (r.o ? by[idk({ ...r, ...r.o })] || by[idk({ ...r, ...r.o, emp: '' })] : undefined);
     if (x && x.del) return;                                   // удалён вручную — не возвращаем
     // ФИО исправлено по ADR (Travel) — у уже загруженной записи тоже меняем написание
     if (x && r.adrN && !x.done) { x.name = r.name; x.sur = r.sur; if (!x.emp && r.emp) x.emp = r.emp; }
     if (x) { ['time', 'train', 'route', 'bus', 'comp', 'mid', 'ru', 'pos', 'vg', 'vgRoom'].forEach((k) => { if (r[k] && !(k[0] === 'v' && x.done)) x[k] = r[k]; }); if (!x.block && r.block) { x.block = r.block; x.room = r.room; } upd++; return; }
     const n = Math.max(0, ...list.filter((e) => e.date === r.date && e.type === r.type).map((e) => e.n || 0)) + 1;
     const e = { ...r, id: newId(), n, out: r.out || '', done: false, src: 'file' };
-    delete e.adrN;
+    delete e.adrN; delete e.o;
     list.push(e); by[idk(e)] = e; add++;
   });
   return { add, upd };
