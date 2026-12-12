@@ -37,6 +37,14 @@ const H = require('./harness'), fs = require('fs'), ExcelJS = require('exceljs')
   await H.importFile(p, 'importXlsx', 'iso_p.xlsx'); await H.dlg(p, true).catch(() => {}); await H.settle(p, 1500);
   t = await p.evaluate((P) => P.map((x) => DB.people.find((y) => y.name === x.name && y.sur === x.sur)?.comp).join('|'), P);
   H.check('повторный импорт: компании сохранены из прежних записей', t === 'ТОО Справочник|ТОО Список|ТОО Позже', t);
+  // Кереге: «изоляция» вместо имени — отметка комнаты «место человека на изоляции», а не департамент
+  fs.copyFileSync(H.DATA + 'ADR_KEREGE_10.12.xlsx', H.REPO + '/_t/iso_k.xlsx');
+  const k = await H.open(C, 'kerege', 'index', 'board', 'ed@test.kz'); k.on('pageerror', (e) => errs.push(e.message));
+  await H.importFile(k, 'importXlsx', 'iso_k.xlsx'); await H.dlg(k, true).catch(() => {});
+  await k.waitForFunction(() => DB.people.length > 50, null, { timeout: 90000 }); await H.settle(k, 300);
+  t = await k.evaluate(() => [DB.rooms['1A|4']?.dept || '', DB.rooms['1A|4']?.cmt || '', depts().filter((d) => /изол/i.test(d)).length].join('|'));
+  H.check('Кереге 1A-4: отметка «место человека на изоляции», в департаментах изоляции нет', t === '|место человека на изоляции|0', t);
+  fs.rmSync(H.REPO + '/_t/iso_k.xlsx', { force: true });
   H.check('нет ошибок JS', errs.length === 0, errs.join(' | '));
   fs.rmSync(H.REPO + '/_t/iso_p.xlsx', { force: true });
   console.log(`\nИтого: ${H.R.ok} ok / ${H.R.fail} fail`); await b.close(); process.exit(0);
