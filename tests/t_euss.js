@@ -59,8 +59,8 @@ const H = require('./harness'), fs = require('fs'), path = require('path');
   H.check('в строке — ФИО из файла по-русски и «нет в ADR»', /Тамашов Жанболат Ерланұлы/.test(t) && /нет в ADR/.test(t));
   await p.evaluate(() => setTab('all')); t = await p.textContent('#main');
   H.check('вкладка «Все»: как раньше — все записи, Travel и импорт за день', /Kalov/.test(t) && /Tamashov/.test(t) && /Travel-календарь/.test(t) && /Импорт файла за день/.test(t));
-  const no = await p.evaluate(() => { const L = DB.enc.filter((e) => e.date === S.date && !e.del && e.type === 'in' && !vgOf(e)); return L.map(encNo).join(','); });
-  H.check('нумерация общая: 1, 2, 3 у своих прибытий', no === '1,2,3', no);
+  const no = await p.evaluate(() => { const L = DB.enc.filter((e) => e.date === S.date && !e.del && e.type === 'in' && !vgOf(e)); return L.filter((e) => !isEuss(e)).map(encNo).join(',') + '|' + L.filter(isEuss).map(encNo).join(','); });
+  H.check('нумерация: обычные 1, у EUSS своя — 1, 2', no === '1|1,2', no);
   // повторная загрузка того же файла — без дублей
   await p.evaluate(() => { setTab('euss'); importEuss(_f); }); await H.dlg(p, true); await H.dlg(p, true); await H.settle(p, 400);
   const n2 = await p.evaluate(() => DB.enc.filter((e) => e.date === '2026-12-12' && !e.del).length);
