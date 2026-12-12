@@ -90,8 +90,11 @@ const CP_KEY = () => 'encCp:' + CAMP.id;
 let CPD = null;
 const cpSet = () => { if (!CPD) { try { CPD = new Set(JSON.parse(localStorage.getItem(CP_KEY()) || '[]').map(String)); } catch (_) { CPD = new Set(); } } return CPD; };
 const cpd = (e) => cpSet().has(String(e.id));
+const CP_UNDO = [];                                           // отметки этого сеанса — для Ctrl+Z
 function cpMark(id) {
-  const S0 = cpSet(); S0.delete(String(id)); S0.add(String(id));
+  const S0 = cpSet();
+  if (!S0.has(String(id))) CP_UNDO.push(String(id));          // отменять имеет смысл только новую отметку
+  S0.delete(String(id)); S0.add(String(id));
   const L = [...S0].slice(-3000); CPD = new Set(L);           // храним последние 3000
   try { localStorage.setItem(CP_KEY(), JSON.stringify(L)); } catch (_) {}
 }
@@ -757,6 +760,20 @@ function pkShow(h) {
 function closePicker() { P.for = null; const pk = document.getElementById('pk'); if (pk) pk.style.display = 'none'; }
 // Esc закрывает верхнее окно: выбор комнаты / Travel (#pk) лежит поверх «Новой записи» (#am).
 // Окно подтверждения (#uidlg) закрывается своим обработчиком — окна под ним не трогаем
+// Ctrl+Z (⌘Z) — снять последнюю отметку «скопировано» (кроме ввода в полях — там своя отмена текста)
+document.addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || (e.code !== 'KeyZ' && !/^[zя]$/i.test(e.key))) return;
+  const t = e.target, tag = (t && t.tagName) || '';
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(tag) || (t && t.isContentEditable)) return;
+  if (!CP_UNDO.length) return;
+  e.preventDefault();
+  const id = CP_UNDO.pop(), S0 = cpSet();
+  S0.delete(id);
+  try { localStorage.setItem(CP_KEY(), JSON.stringify([...S0])); } catch (_) {}
+  const x = DB.enc.find((y) => String(y.id) === id);
+  render();
+  toast('Отметка «скопировано» снята' + (x ? ': ' + full(x) : ''));
+});
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   const vis = (id) => { const x = document.getElementById(id); return !!x && x.style.display === 'block'; };
