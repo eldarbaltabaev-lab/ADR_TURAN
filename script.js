@@ -183,14 +183,18 @@ function rerender() {
 }
 
 // ───────── ИМПОРТ EXCEL ─────────
-// компания человека на изоляции (в ADR вместо компании — «изоляция»): прежняя запись, справочник, список активных
-function isoComp(x, prev) {
-  if (prev && prev.comp && !uiIsol(prev.comp)) return prev.comp;
-  const s = staffByEmp(x.emp) || null, f = s ? null : staffFor(x);
-  if (s && s.comp) return s.comp;
-  if (f && f.c) return f.c;
-  const a = actByEmp(x.emp) || (ACT.L.length ? (actIx().byN.get(nmK(nm(x))) || []).map((y) => y.p)[0] : null);
-  return a ? a.comp : '';
+// человек на изоляции (в ADR вместо компании — «изоляция»): компания и таб. № — из прежней записи, справочника,
+// списка активных сотрудников. Таб. № по ФИО — только если у всех однофамильцев с этим ФИО он один и тот же
+function isoWho(x, prev) {
+  const o = { comp: '', emp: '' };
+  if (prev && prev.comp && !uiIsol(prev.comp)) o.comp = prev.comp;
+  if (prev && prev.emp) o.emp = prev.emp;
+  const s = staffByEmp(x.emp), f = s ? null : staffFor(x);
+  const A = actByEmp(x.emp) ? [actByEmp(x.emp)] : ACT.L.length ? (actIx().byN.get(nmK(nm(x))) || []).map((y) => y.p) : [];
+  const one = (L) => { const u = [...new Set(L.filter(Boolean))]; return u.length === 1 ? u[0] : ''; };
+  o.comp = o.comp || (s && s.comp) || (f && f.c) || (A[0] && A[0].comp) || '';
+  o.emp = o.emp || (s && s.emp) || (f && f.e) || one(A.map((y) => y.emp)) || '';
+  return o;
 }
 // столбец департамента в ADR: «день» / «ночь» — смена сотрудника, «обучение» — комментарий; в департаменте их не оставляем
 const DEPT_NOTE = /^(?:[\d\s.,/\\-]+|(?:до|с|со|по|овер|over|завтра|сегодня|послезавтра)(?=$|[\s\d.,/])[\s\S]*)$|(?:^|\s)ключ(?:и|ей)?(?=$|[\s.,])|нужен|нужна|сломан|не работает|нет кровати/i;
@@ -511,9 +515,8 @@ function importXlsx(f) {
                   name,
                   sur,
                   // таб. № короче 3 цифр («1») — заглушка, а не номер
-                  emp: emp1,
-                  // «изоляция» вместо компании — настоящая компания (из прежней записи, справочника, списка активных) и пометка
-                  comp: iso ? isoComp({ name, sur, emp: emp1, key }, o2) : c(5),
+                  // «изоляция» вместо компании — настоящие компания и таб. № (из прежней записи, справочника, списка активных) и пометка
+                  ...(() => { if (!iso) return { emp: emp1, comp: c(5) }; const w = isoWho({ name, sur, emp: emp1, key }, o2); return { emp: emp1 || w.emp, comp: w.comp }; })(),
                   ...(iso ? { iso: iso.pl, isoRaw: iso.raw, ...(iso.key ? { isoKey: true } : {}) } : {}),
                   dept: dp.dept,
                   ...(dp.wk || wkS || wkN || o2?.wk ? { wk: dp.wk || wkS || wkN || o2.wk } : {}),
@@ -1341,7 +1344,8 @@ function roomTabRes(r, key, res) {
       const rt = rOf(p);
       return `<div class="res">
       <div class="hd"><b>${esc(nm(p))}</b>${otTag(p)}${dupIcon(p)}${p.shift ? `<span class="c a">Вахта ${p.shift}</span>` : ''}${stayTags(p)}${chip(p)}
-        <button class="b g s ic" style="margin-left:auto" onclick="editPerson(${p.id})" title="Редактировать">${ico('edit', 'sm')}</button></div>
+        ${p.iso ? `<button class="b s p" style="margin-left:auto" onclick="isoBack(${p.id})" title="Снять метку «на изоляции» — человек снова живёт в комнате">Вернулся с изоляции</button>` : ''}
+        <button class="b g s ic" style="${p.iso ? '' : 'margin-left:auto'}" onclick="editPerson(${p.id})" title="Редактировать">${ico('edit', 'sm')}</button></div>
       <div class="meta"><span>Таб. № <b>${esc(p.emp) || '—'}</b></span><span>Компания <b>${esc(p.comp) || '—'}</b></span><span>Департамент <b>${esc(p.dept) || '—'}</b></span><span>Заезд <b>${fd(p.in)}</b></span></div>
       <div class="row" style="margin:0 0 12px">${stars(rt?.s, rk(p))}${rt?.s ? `<span class="rt-n">${rt.s}/5</span>` : '<span class="mu">нет оценки</span>'}
         ${rt?.note ? `<span class="rt-note" title="${esc(rt.note)}">${esc(rt.note)}</span>` : ''}
@@ -1502,10 +1506,10 @@ function roomTabAssign(r, key, res, as) {
     (as.length
       ? `<div class="lst">${as.map((a) => {
           const here = res.some((p) => nm(p).toLowerCase() == nm(a).toLowerCase());
-          const emp = asgEmp(a);
-          return `<div class="it">${shB(a.shift)}<b>${esc(nm(a))}</b>${emp ? `<span class="mu">таб. № ${esc(emp)}</span>` : ''}<span style="margin-left:auto"></span>${
+          const emp = asgEmp(a), co = asgComp(a);
+          return `<div class="it">${shB(a.shift)}<b>${esc(nm(a))}</b>${emp ? `<span class="mu">таб. № ${esc(emp)}</span>` : ''}${co ? `<span class="mu">${esc(co)}</span>` : ''}<span style="margin-left:auto"></span>${
             here ? '<span class="c g">живёт здесь</span>'
-            : res.length < 2 ? `<button class="b s p" onclick="fillIn('${qa(a.name)}','${qa(a.sur)}','${a.shift}','${qa(emp)}')">Заселить</button>` : ''
+            : res.length < 2 ? `<button class="b s p" onclick="fillIn('${qa(a.name)}','${qa(a.sur)}','${a.shift}','${qa(emp)}','${qa(co)}')">Заселить</button>` : ''
           }<button class="b s d ic" title="Снять закрепление" onclick="delA(${a.id})">${ico('x', 'sm')}</button></div>`;
         }).join('')}</div>`
       : '<div class="mu" style="margin-bottom:14px">Нет закреплений за людьми</div>') +
@@ -1555,7 +1559,9 @@ function findByEmp(emp) {
   const e = normEmp(emp);
   if (!e) return null;
   const m = (x) => normEmp(x.emp) === e;
-  return DB.people.find(m) || bk().find(m) || DB.assign.find(m) || staffByEmp(e) || Object.values(rts()).find(m) || actByEmp(e) || null;
+  const a = DB.people.find(m) || bk().find(m) ? null : DB.assign.find(m);
+  if (a) return { ...a, comp: asgComp(a) };                                  // в закреплении ADR нет компании — подставляем
+  return DB.people.find(m) || bk().find(m) || staffByEmp(e) || Object.values(rts()).find(m) || actByEmp(e) || null;
 }
 async function lookupEmp(e) {
   if (e.key !== 'Enter') return;
@@ -1654,13 +1660,14 @@ function inStay(p) {
   const rot = (p.rot || profGet(DB, p)?.rot);
   if (rot && $('#fo')) $('#fo').value = addDays(today(), uiRotDays(rot));
 }
-function fillIn(n, u, s, e) {
+function fillIn(n, u, s, e, c) {
   S.mt = 'in';
   if (S.open) openRoom(S.open);
   $('#fn').value = decodeURIComponent(n);
   $('#fu').value = decodeURIComponent(u);
   $('#fs').value = s;
   $('#fe').value = decodeURIComponent(e || '');
+  if (c) $('#fc').value = decodeURIComponent(c);
   inStay({ name: $('#fn').value, sur: $('#fu').value, emp: $('#fe').value });
   $('#fe').focus();
 }
@@ -1741,6 +1748,21 @@ function asgEmp(a, ix) {
   const L = n && (ix ? ix.get(n) || [] : DB.people.filter((p) => nm(p).toLowerCase() == n));
   const p = n && (L.find((p) => p.key == a.key) || L[0]);
   return (p && p.emp) || staffFor(a)?.e || '';
+}
+// компания закрепления (в ADR её нет): своя → тот же человек среди жильцов → справочник → список активных
+function asgComp(a) {
+  if (!a) return '';
+  if (a.comp) return a.comp;
+  const e = normEmp(asgEmp(a)), k = nmK(nm(a));
+  const p = DB.people.find((x) => (e && normEmp(x.emp) === e) || (k && nmK(nm(x)) === k && (!e || !x.emp)));
+  if (p && p.comp) return p.comp;
+  const s = (e && staffByEmp(e)) || null, f = s ? null : staffFor(a);
+  if (s && s.comp) return s.comp;
+  if (f && f.c) return f.c;
+  const x = (e && actByEmp(e)) || null;
+  if (x) return x.comp;
+  if (ACT.L.length) { const L = [...new Set((actIx().byN.get(k) || []).map((y) => y.comp))]; if (L.length === 1) return L[0]; }
+  return '';
 }
 // подставить имя по табельному в форму закрепления: px — префикс полей ('a' — в карточке комнаты, 'p' — на странице)
 function fillAsg(px) {
@@ -2039,14 +2061,19 @@ const actByEmp = (emp) => { const e = normEmp(emp), x = e && ACT.L.length ? actI
 async function actSet(o, store) {
   ACT = { v: o.v || '', at: o.at || '', by: o.by || '', file: o.file || '', n: o.L.length, L: o.L };
   ACT_IX = null; EMP_C = null;
-  if (store) {
-    await actIdb(ACT);
-    // на изоляции без компании (её не было в справочнике при импорте ADR) — компания из нового списка
-    let n = 0;
-    if (canEdit()) DB.people.forEach((p) => { if (p.iso && !p.comp) { const c = isoComp(p); if (c) { p.comp = c; n++; } } });
-    if (n) { log('Изоляция', `компания из списка активных сотрудников: ${n}`); save(); }
-  }
+  if (store) { await actIdb(ACT); isoFill(); }
   if ($('#eq')) listEmp();
+}
+// на изоляции без компании или таб. № (их не было в справочнике при импорте ADR) — из справочника и списка активных
+function isoFill() {
+  if (!canEdit() || !ACT.L.length) return;
+  let n = 0;
+  DB.people.forEach((p) => {
+    if (!p.iso || (p.comp && p.emp)) return;
+    const w = isoWho(p);
+    if ((!p.comp && w.comp) || (!p.emp && w.emp)) { p.comp = p.comp || w.comp; p.emp = p.emp || w.emp; n++; }
+  });
+  if (n) { log('Изоляция', `компания и таб. № из списка активных сотрудников: ${n}`); save(); }
 }
 actIdb().then((o) => { if (o && Array.isArray(o.L) && !ACT.L.length) actSet(o); });
 // запасной путь (обрыв realtime): проверка при возврате к окну, не чаще раза в 10 минут
@@ -2054,6 +2081,7 @@ window.addEventListener('focus', () => { if (Date.now() - (actSync.at || 0) > 6e
 // облако: самый свежий список из трёх городков (вызывает sync.js после входа и когда список изменился)
 async function actSync() {
   if (!window.sbAct || !sbAct.ok()) return;
+  if (!actSync.at) isoFill();                                              // после входа: роль известна — дозаполнить изоляцию
   if (actSync.busy) { actSync.again = true; return; }                       // пришло новое описание во время загрузки — повторим
   actSync.busy = true; actSync.at = Date.now();
   try {
@@ -2958,12 +2986,13 @@ function listA() {
   const ed = canEdit(), lim = S.alim || 300;
   $('#res').innerHTML =
     `<h3>Закреплений <span class="cnt">${L.length}</span>${Object.values(cnt).some((c) => c > 1) ? ` <button class="c y" style="border:0;cursor:pointer" onclick="S.af.st='dup';pAssign()" title="Показать дубли">есть дубли</button>` : ''}</h3>` +
-    tw(['Вахта', 'ФИО', 'Таб. №', 'Комната', 'Департамент комнаты', 'Сейчас живёт', ''],
+    tw(['Вахта', 'ФИО', 'Таб. №', 'Компания', 'Комната', 'Департамент комнаты', 'Сейчас живёт', ''],
       L.slice(0, lim).map(({ a, emp, p, s, dup, over }) => `<tr class="k" onclick="openRoom('${a.key}','assign')"><td>${shB(a.shift)}</td><td><b>${esc(nm(a))}</b></td>
         <td>${emp ? esc(emp) + (a.emp ? '' : ' <span class="sub" title="Найден по имени у проживающего или в справочнике">(по имени)</span>') : '<span class="mu">—</span>'}</td>
+        <td>${esc(asgComp(a)) || '<span class="mu">—</span>'}</td>
         <td>${kd(a.key)}${over ? ` <span class="c r" title="На вахту ${a.shift} в комнате закреплено больше двух человек">сверх мест</span>` : ''}</td><td>${esc(DB.rooms[a.key]?.dept)}</td>
         <td>${s == 'own' ? '<span class="c g">живёт</span>' : s == 'other' ? `<b>${kd(p.key)}</b> <span class="c y" title="Живёт не в закреплённой комнате">не своя</span>` : '<span class="mu">не проживает</span>'}${dup ? ' <span class="c y">дубль</span>' : ''}</td>
-        <td class="act">${ed ? `<button class="b s g" title="Перенести в другую комнату или вахту" onclick="event.stopPropagation();asgMove(${a.id})">✎</button> <button class="b s d ic" title="Снять закрепление" onclick="event.stopPropagation();delA(${a.id})">${ico('x', 'sm')}</button>` : ''}</td></tr>`).join('') || noRows(7),
+        <td class="act">${ed ? `<button class="b s g" title="Перенести в другую комнату или вахту" onclick="event.stopPropagation();asgMove(${a.id})">✎</button> <button class="b s d ic" title="Снять закрепление" onclick="event.stopPropagation();delA(${a.id})">${ico('x', 'sm')}</button>` : ''}</td></tr>`).join('') || noRows(8),
       L.length > lim ? `Показаны ${lim} из ${L.length} · <button class="b s" onclick="S.alim+=500;listA()">Показать ещё ${Math.min(500, L.length - lim)}</button> — или уточните фильтр` : '');
 }
 // перенести закрепление: другая комната и/или вахта
@@ -3436,6 +3465,8 @@ function editPerson(id) {
     ${fld('Дата заезда', `<input type="date" id="ep_in" value="${p.in}">`)}
     ${fld('Дата выезда', `<input type="date" id="ep_out" value="${p.out}">`)}
     ${fld('Комментарий', `<input id="ep_cmt" value="${esc(p.cmt || '')}" placeholder="Например: обучение">`)}
+    ${fld('Изоляция', `<select id="ep_iso">${[['', 'Нет — живёт в комнате'], ['med', 'Медпункт'], ['turan', 'Туран'], ['permanent', 'Перманент'], ['kerege', 'Кереге']].map(([v, t]) => `<option value="${v}" ${(p.iso || '') === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
+      <label class="mu" style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="ep_isok" ${p.isoKey ? 'checked' : ''}>ключи от комнаты не сдал</label>`)}
   </div>
   ${stayField('ep-st', p, DB, { id: 'ep_out', from: p.in || today() })}
   <div class="mf"><button class="b" onclick="closeM();openRoom('${p.key}')">Отмена</button><button class="b p" onclick="savePerson(${p.id})">Сохранить изменения</button></div>`;
@@ -3456,6 +3487,7 @@ function savePerson(id) {
   p.out = $('#ep_out').value;
   p.cmt = $('#ep_cmt').value.trim();
   if (!p.cmt) delete p.cmt;
+  isoSet(p, $('#ep_iso').value, $('#ep_isok').checked);
   staySet(DB, p, stayRead('ep-st'));
 
   log('Редактирование', `${nm(p)} обновлен`);
@@ -3465,6 +3497,29 @@ function savePerson(id) {
   toast('Данные сохранены');
   go(S.page);
   if (wasOpen) openRoom(k);
+}
+// метка «на изоляции»: pl — '' (нет), med, turan, permanent, kerege; key — ключи от комнаты не сдал.
+// isoRaw — как писать в колонке компании при выгрузке ADR («изоляция Туран ключ»)
+function isoSet(p, pl, key) {
+  if (!pl) { delete p.iso; delete p.isoKey; delete p.isoRaw; return; }
+  const same = p.iso === pl && !!p.isoKey === !!key;
+  p.iso = pl;
+  if (key) p.isoKey = true; else delete p.isoKey;
+  if (!same || !p.isoRaw) p.isoRaw = ['изоляция', pl === 'med' ? '' : UI_ISO_PL[pl], key ? 'ключ' : ''].filter(Boolean).join(' ');
+}
+// вернулся с изоляции: метка снимается, человек снова живёт в своей комнате (место за ним и так держалось)
+async function isoBack(id) {
+  const p = DB.people.find((x) => x.id == id);
+  if (!p || !p.iso) return;
+  if (!canEdit()) return toast('Режим просмотра: изменять данные нельзя');
+  const was = uiIsoTxt(p);
+  isoSet(p, '', false);
+  log('Изоляция', `${nm(p)} вернулся в ${kd(p.key)} (было: ${was})`);
+  save();
+  const k = p.key, wasOpen = !!S.open;
+  closeM(); go(S.page);
+  if (wasOpen) openRoom(k);
+  toast(`${nm(p)}: метка изоляции снята`);
 }
 // ───────── ИМПОРТ WFM (JSON): даты выезда всем проживающим ─────────
 // Каждого проживающего ищем в WFM: 1) по таб. № (свой или из справочника сотрудников);

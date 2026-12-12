@@ -15,28 +15,48 @@ const H = require('./harness'), fs = require('fs'), ExcelJS = require('exceljs')
   const C = await H.computer(b, srv, 'A');
   const p = await H.open(C, 'permanent', 'index', 'board', 'ed@test.kz'); p.on('pageerror', (e) => errs.push(e.message));
   // компания первого — в справочнике, второго — в списке активных, третьего — нигде
-  await p.evaluate((P) => { DB.staff = [{ e: '', n: P[0].name, s: P[0].sur, c: 'ТОО Справочник', k: '', w: '', x: '' }]; save(); }, P);
-  await p.evaluate((P) => actSet({ v: '1', at: new Date().toISOString(), L: [['', P[1].name, P[1].sur, 'ТОО Список', 'DEPT', '']] }, false), P);
+  await p.evaluate((P) => { DB.staff = [{ e: '7777', n: P[0].name, s: P[0].sur, c: 'ТОО Справочник', k: '', w: '', x: '' }]; save(); }, P);
+  await p.evaluate((P) => actSet({ v: '1', at: new Date().toISOString(), L: [['8888', P[1].name, P[1].sur, 'ТОО Список', 'DEPT', '']] }, false), P);
   await H.importFile(p, 'importXlsx', 'iso_p.xlsx'); await H.dlg(p, true).catch(() => {});
   await p.waitForFunction(() => DB.people.length > 50, null, { timeout: 90000 }); await H.settle(p, 300);
-  const got = await p.evaluate((P) => P.map((x) => { const q = DB.people.find((y) => y.name === x.name && y.sur === x.sur); return q ? [q.comp, q.iso, !!q.isoKey, stayTags(q).replace(/<[^>]+>/g, '|')].join(' ~ ') : 'нет'; }), P);
-  H.check('«изоляция ключ»: компания из справочника, медпункт, ключи не сдал', /^ТОО Справочник ~ med ~ true ~ .*на изоляции: медпункт · ключи не сдал/.test(got[0]), got[0]);
-  H.check('«ИЗОЛЯЦИЯ ТУРАН»: компания из списка активных, изоляция в Туране', /^ТОО Список ~ turan ~ false ~ .*на изоляции: Туран/.test(got[1]), got[1]);
-  H.check('«изоляция»: компании нигде нет — пусто (не «изоляция»), медпункт', /^ ~ med ~ false/.test(got[2]), got[2]);
+  const got = await p.evaluate((P) => P.map((x) => { const q = DB.people.find((y) => y.name === x.name && y.sur === x.sur); return q ? [q.comp + '#' + (q.emp || ''), q.iso, !!q.isoKey, stayTags(q).replace(/<[^>]+>/g, '|')].join(' ~ ') : 'нет'; }), P);
+  H.check('«изоляция ключ»: компания и таб. № из справочника, медпункт, ключи не сдал', /^ТОО Справочник#7777 ~ med ~ true ~ .*на изоляции: медпункт · ключи не сдал/.test(got[0]), got[0]);
+  H.check('«ИЗОЛЯЦИЯ ТУРАН»: компания и таб. № из списка активных, изоляция в Туране', /^ТОО Список#8888 ~ turan ~ false ~ .*на изоляции: Туран/.test(got[1]), got[1]);
+  H.check('«изоляция»: компании нигде нет — пусто (не «изоляция»), медпункт', /^# ~ med ~ false/.test(got[2]), got[2]);
   let t = await p.evaluate(() => DB.people.filter((x) => /изол/i.test(x.comp)).length);
   H.check('ни у кого компания не «изоляция»', t === 0, t);
   // список активных загружен позже — пустая компания заполняется
-  await p.evaluate((P) => actSet({ v: '2', at: new Date().toISOString(), L: [['', P[1].name, P[1].sur, 'ТОО Список', 'DEPT', ''], ['', P[2].name, P[2].sur, 'ТОО Позже', '', '']] }, true), P);
-  t = await p.evaluate((P) => DB.people.find((y) => y.name === P[2].name && y.sur === P[2].sur)?.comp, P);
-  H.check('список активных загружен после ADR — компания третьего заполнена', t === 'ТОО Позже', t);
+  await p.evaluate((P) => actSet({ v: '2', at: new Date().toISOString(), L: [['8888', P[1].name, P[1].sur, 'ТОО Список', 'DEPT', ''], ['9999', P[2].name, P[2].sur, 'ТОО Позже', '', '']] }, true), P);
+  t = await p.evaluate((P) => { const q = DB.people.find((y) => y.name === P[2].name && y.sur === P[2].sur); return q && q.comp + '#' + q.emp; }, P);
+  H.check('список активных загружен после ADR — компания и таб. № третьего заполнены', t === 'ТОО Позже#9999', t);
   // выгрузка ADR: в колонке компании снова пометка изоляции
   t = await p.evaluate(() => { const S = adrPlan(); const all = S.flatMap((s) => Object.values(s.cells).map((c) => String(c.val ?? ''))); return ['изоляция ключ', 'ИЗОЛЯЦИЯ ТУРАН', 'изоляция'].map((m) => all.filter((x) => x === m).length).join(','); });
   H.check('выгрузка ADR: «изоляция ключ», «ИЗОЛЯЦИЯ ТУРАН», «изоляция» на месте компании', !/(^|,)0(,|$)/.test(t), t);
   // повторный импорт того же файла — компания не теряется
   await p.evaluate(() => { DB.staff = []; ACT = { v: '', at: '', by: '', file: '', n: 0, L: [] }; ACT_IX = null; save(); });
   await H.importFile(p, 'importXlsx', 'iso_p.xlsx'); await H.dlg(p, true).catch(() => {}); await H.settle(p, 1500);
-  t = await p.evaluate((P) => P.map((x) => DB.people.find((y) => y.name === x.name && y.sur === x.sur)?.comp).join('|'), P);
-  H.check('повторный импорт: компании сохранены из прежних записей', t === 'ТОО Справочник|ТОО Список|ТОО Позже', t);
+  t = await p.evaluate((P) => P.map((x) => { const q = DB.people.find((y) => y.name === x.name && y.sur === x.sur); return q && q.comp + '#' + q.emp; }).join('|'), P);
+  H.check('повторный импорт: компании и таб. № сохранены из прежних записей', t === 'ТОО Справочник#7777|ТОО Список#8888|ТОО Позже#9999', t);
+  // компания есть, таб. № нет (метка до исправления) — таб. № из списка активных по ФИО
+  t = await p.evaluate((P) => { const q = DB.people.find((y) => y.name === P[1].name && y.sur === P[1].sur); q.emp = ''; ACT = { v: '3', at: '', by: '', file: '', n: 1, L: [['8888', P[1].name, P[1].sur, 'ТОО Список', '', '']] }; ACT_IX = null; isoFill(); return q.emp; }, P);
+  H.check('у изолированного с компанией, но без таб. № — таб. № дозаполнен', t === '8888', t);
+  // вернулся с изоляции: кнопка в окне комнаты снимает метку
+  const key0 = await p.evaluate((P) => DB.people.find((y) => y.name === P[0].name && y.sur === P[0].sur).key, P);
+  await p.evaluate((k) => openRoom(k), key0); await H.settle(p, 200);
+  const nb = () => p.evaluate(() => document.querySelectorAll('#md button').length && [...document.querySelectorAll('#md .res')].filter((r) => /Вернулся с изоляции/.test(r.textContent)).length);
+  const n0 = await nb();
+  await p.click('#md .res:has-text("' + P[0].sur + '") button:has-text("Вернулся с изоляции")'); await H.settle(p, 300);
+  const n1 = await nb();
+  t = await p.evaluate((P) => { const q = DB.people.find((y) => y.name === P[0].name && y.sur === P[0].sur); const r = [...document.querySelectorAll('#md .res')].find((x) => x.textContent.includes(P[0].sur)); return [q.key, q.iso || '', q.isoKey || '', q.comp, /на изоляции|Вернулся/.test(r ? r.textContent : '?')].join('|'); }, P);
+  H.check('«Вернулся с изоляции»: метка снята, комната и компания те же, у него кнопки больше нет', t === key0 + '|||ТОО Справочник|false' && n1 === n0 - 1, t + ' кнопок ' + n0 + '→' + n1);
+  t = await p.evaluate(() => (DB.hist || []).slice(0, 3).map((h) => h.a + ': ' + h.d).find((x) => /Изоляция/.test(x)) || '');
+  H.check('в истории — «вернулся» с прежней меткой', /вернулся в .*было: на изоляции: медпункт · ключи не сдал/.test(t), t);
+  // снова на изоляцию — через «Редактировать»: Туран, ключи не сдал
+  await p.evaluate((P) => editPerson(DB.people.find((y) => y.name === P[0].name && y.sur === P[0].sur).id), P);
+  await p.selectOption('#ep_iso', 'turan'); await p.check('#ep_isok');
+  await p.evaluate((P) => savePerson(DB.people.find((y) => y.name === P[0].name && y.sur === P[0].sur).id), P); await H.settle(p, 200);
+  t = await p.evaluate((P) => { const q = DB.people.find((y) => y.name === P[0].name && y.sur === P[0].sur); return [q.iso, q.isoKey, q.isoRaw, uiIsoTxt(q)].join('|'); }, P);
+  H.check('«Редактировать» → изоляция Туран + ключи: метка и пометка для выгрузки', t === 'turan|true|изоляция Туран ключ|на изоляции: Туран · ключи не сдал', t);
   // Кереге: «изоляция» вместо имени — отметка комнаты «место человека на изоляции», а не департамент
   fs.copyFileSync(H.DATA + 'ADR_KEREGE_10.12.xlsx', H.REPO + '/_t/iso_k.xlsx');
   const k = await H.open(C, 'kerege', 'index', 'board', 'ed@test.kz'); k.on('pageerror', (e) => errs.push(e.message));
