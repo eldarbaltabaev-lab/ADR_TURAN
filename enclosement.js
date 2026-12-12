@@ -30,6 +30,23 @@ const S = { date: '', q: '', tf: '', tt: '' };
 // Туран — главный городок: записи, ушедшие в другие ВГ, остаются в его списке (с пометкой «в Перманенте» и т.п.)
 const KEEP_VG = CAMP.id === 'turan';
 const vgOf = (e) => (e.vg && e.vg !== CAMP.id ? e.vg : '');
+// номер в списке дня: только записи этого городка, по порядку (переведённые в другой ВГ — без номера).
+// Один и тот же номер на сайте и на печати.
+let NO = null;
+function encNos() {
+  if (NO && NO.d === S.date && NO.L === DB.enc && NO.len === DB.enc.length && NO.sig === encSig()) return NO.m;
+  const m = new Map();
+  ['in', 'out'].forEach((t) => DB.enc.filter((e) => e.date === S.date && !e.del && e.type === t && !vgOf(e)).sort((a, b) => (a.n || 0) - (b.n || 0)).forEach((e, i) => m.set(e.id, i + 1)));
+  NO = { d: S.date, L: DB.enc, len: DB.enc.length, sig: encSig(), m };
+  return m;
+}
+const encSig = () => DB.enc.reduce((a, e) => a + (e.date === S.date ? (e.del ? 'd' : '') + (e.vg || '') + (e.n || 0) + ',' : ''), '');
+const encNo = (e) => (vgOf(e) ? '' : encNos().get(e.id) || '');
+// отметка галочками для массового перевода в другой ВГ
+const ESEL = new Set();
+function encSel(id, on) { if (on) ESEL.add(+id); else ESEL.delete(+id); render(); }
+function encSelAll(t, on) { encSelable(t).forEach((e) => (on ? ESEL.add(+e.id) : ESEL.delete(+e.id))); render(); }
+const encSelable = (t) => DB.enc.filter((e) => e.date === S.date && !e.del && !e.done && !vgOf(e) && (!t || e.type === t));
 const vgT = (id) => (CAMP_LIST.find((c) => c.id === id) || {}).title || id;
 load();
 S.date = S.tf = S.tt = today();                    // рабочий день берётся из данных городка (DB.repDay)
@@ -53,7 +70,7 @@ function row(e) {
   // отправление: время автобуса из этого городка (если есть в листе), ниже — время поезда
   const bt = !isIn && e.bus && e.bus[CAMP.id];
   const fio = [e.sur, e.name, e.mid].filter(Boolean).join(' ');
-  return `<tr class="${e.done ? 'dn' : ''}"><td class="mu">${e.n}</td><td style="white-space:nowrap">${bt ? `<b>${esc(bt)}</b><div class="sub">поезд ${esc(e.time) || '—'}</div>` : esc(e.time) || '—'}</td>
+  return `<tr class="${e.done ? 'dn' : ''}${ESEL.has(+e.id) ? ' sel' : ''}"><td class="ck">${e.done ? '' : `<input type="checkbox" ${ESEL.has(+e.id) ? 'checked' : ''} onchange="encSel(${e.id},this.checked)">`}</td><td class="mu">${encNo(e)}</td><td style="white-space:nowrap">${bt ? `<b>${esc(bt)}</b><div class="sub">поезд ${esc(e.time) || '—'}</div>` : esc(e.time) || '—'}</td>
   <td><b>${esc(e.mid ? fio : full(e))}</b>${cpBtn(e)}${e.fd ? ` <span class="c" title="Дата в Travel-календаре — загружено на ${fmtD(e.date)}">в файле ${fmtD(e.fd).slice(0, 5)}</span>` : ''}${e.from && e.from !== CAMP.id ? ` <span class="c" title="Пришла из другого ВГ">из ${esc((CAMP_LIST.find((c) => c.id === e.from) || {}).title || e.from)}</span>` : ''}<div class="sub">${[esc(e.emp), esc(e.comp), e.out ? 'выезд ' + e.out.split('-').reverse().slice(0, 2).join('.') : ''].filter(Boolean).join(' · ')}</div></td>
   <td>${roomCell(e)}${st ? `<div style="margin-top:4px">${st}</div>` : ''}</td>
   <td class="act"><div class="ea">${e.done ? `<button class="b s ic" title="Отменить отметку" onclick="undo(${e.id})">${ico('undo', 'sm')}</button>` : `<button class="b s p ea-m" onclick="${isIn ? 'arrive' : 'depart'}(${e.id})">${isIn ? 'Приехал' : 'Уехал'}</button>`}
@@ -75,7 +92,7 @@ async function encCopy(id) {
 // запись, ушедшая в другой ВГ: видна для сведения, отмечать «приехал/уехал» будут там
 function rowVg(e) {
   const fio = [e.sur, e.name, e.mid].filter(Boolean).join(' ');
-  return `<tr class="vgr"><td class="mu">${e.n}</td><td style="white-space:nowrap">${esc(e.time) || '—'}</td>
+  return `<tr class="vgr"><td class="ck"></td><td class="mu" title="Переведён в другой ВГ — не нумеруется">—</td><td style="white-space:nowrap">${esc(e.time) || '—'}</td>
   <td><b>${esc(e.mid ? fio : full(e))}</b>${cpBtn(e)}<div class="sub">${[esc(e.emp), esc(e.comp)].filter(Boolean).join(' · ')}</div></td>
   <td><span class="c a">${ico('extlink', 'sm')}${esc(vgT(e.vg))}</span>${e.vgRoom ? `<div class="sub">${esc(e.vgRoom)}</div>` : ''}</td>
   <td class="act"><div class="ea"><button class="b s g ic" title="Вернуть в ${esc(CAMP.title)}" onclick="vgBack(${e.id})">${ico('undo', 'sm')}</button><button class="b s g ic" title="Удалить" onclick="del(${e.id})">${ico('x', 'sm')}</button></div></td></tr>`;
@@ -86,13 +103,15 @@ const WD = ['воскресенье', 'понедельник', 'вторник'
 function render() {
   const q = S.q.toLowerCase().trim();
   const all = DB.enc.filter((e) => e.date === S.date && !e.del);
+  [...ESEL].forEach((id) => { const e = DB.enc.find((x) => x.id == id); if (!e || e.del || e.done || vgOf(e) || e.date !== S.date) ESEL.delete(id); });
   const ev = all.filter((e) => !q || uiFind(q, full(e) + ' ' + (e.mid || '') + ' ' + e.emp + ' ' + e.comp + ' ' + e.block + ' ' + e.room + ' ' + e.block + '-' + e.room)).sort((a, b) => a.n - b.n);
   const own = all.filter((e) => !vgOf(e)), nVg = all.length - own.length;
   const I = own.filter((e) => e.type === 'in'), O = own.filter((e) => e.type === 'out');
   const di = I.filter((e) => e.done).length, dout = O.filter((e) => e.done).length;
   const tbl = (t, title, ic) => {
     const L = ev.filter((e) => e.type === t).sort((a, b) => !!vgOf(a) - !!vgOf(b));
-    return `<section><h3>${ico(ic, 'sm')}${title} <span class="cnt">${L.length}</span></h3><div class="tw"><table class="enc"><thead><tr><th style="width:42px">№</th><th style="width:76px">Время</th><th>ФИО</th><th>Комната</th><th style="width:108px"></th></tr></thead><tbody>${L.map(row).join('') || `<tr><td colspan="5" class="mu" style="text-align:center;padding:32px">${all.length ? 'Ничего не найдено' : 'Нет записей'}</td></tr>`}</tbody></table></div></section>`;
+    const sl = encSelable(t), allOn = sl.length && sl.every((e) => ESEL.has(+e.id));
+    return `<section><h3>${ico(ic, 'sm')}${title} <span class="cnt">${L.length}</span></h3><div class="tw"><table class="enc"><thead><tr><th class="ck">${sl.length ? `<input type="checkbox" title="Отметить все" ${allOn ? 'checked' : ''} onchange="encSelAll('${t}',this.checked)">` : ''}</th><th style="width:42px">№</th><th style="width:76px">Время</th><th>ФИО</th><th>Комната</th><th style="width:108px"></th></tr></thead><tbody>${L.map(row).join('') || `<tr><td colspan="6" class="mu" style="text-align:center;padding:32px">${all.length ? 'Ничего не найдено' : 'Нет записей'}</td></tr>`}</tbody></table></div></section>`;
   };
   const isToday = S.date === today();
   $('#main').innerHTML = `
@@ -117,6 +136,9 @@ function render() {
     : `<div class="card empty">${ico('inbox')}<div class="big" style="color:var(--tx)">На ${fmtD(S.date)} записей нет</div>
        <div style="margin:6px 0 18px">Загрузите файл прибытий и отправлений — записи разложатся по таблицам.</div>
        <label class="b p">${ico('up', 'sm')}Импорт файла за день<input type="file" class="hid" accept=".xlsx" onchange="importXlsx(this.files[0]);this.value=''"></label></div>`}
+  ${ESEL.size ? `<div class="bar dsel float" style="left:50%"><span>Отмечено: <b>${ESEL.size}</b></span>
+    ${CAMP_LIST.filter((c) => c.id !== CAMP.id).map((c) => `<button class="b p" onclick="moveSelGo('${c.id}')">${ico('right', 'sm')}В ${esc(c.title)}</button>`).join('')}
+    <button class="b g" onclick="ESEL.clear();render()">Снять отметки</button></div>` : ''}
   <div class="enc-foot"><button class="b g s ro-ok" onclick="report()">${ico('down', 'sm')}Отчёт за день</button><button class="b g s" onclick="editCompanies()">Справочник компаний</button></div>`;
 }
 // окно «Добавить вручную» — отдельный слой, чтобы поверх него можно было открыть выбор комнаты
@@ -218,7 +240,7 @@ function addEv() {
 // удалённая запись остаётся скрытой отметкой: повторный импорт того же листа не вернёт человека, номера не сдвигаются
 const del = async (id) => {
   const e = DB.enc.find((x) => x.id == id);
-  if (!e || !(await uiDialog({ title: 'Удалить запись?', body: `<p><b>${esc(e.mid ? [e.sur, e.name, e.mid].join(' ') : full(e))}</b> — ${e.type === 'in' ? 'прибытие' : 'отправление'} ${fmtD(e.date)}, № ${e.n}.</p><div class="mu">Номера остальных не изменятся. При повторном импорте этого листа человек не вернётся.</div>`, ok: 'Удалить', danger: true }))) return;
+  if (!e || !(await uiDialog({ title: 'Удалить запись?', body: `<p><b>${esc(e.mid ? [e.sur, e.name, e.mid].join(' ') : full(e))}</b> — ${e.type === 'in' ? 'прибытие' : 'отправление'} ${fmtD(e.date)}, № ${encNo(e) || '—'}.</p><div class="mu">Номера остальных сдвинутся по порядку. При повторном импорте этого листа человек не вернётся.</div>`, ok: 'Удалить', danger: true }))) return;
   mut(() => { const x = DB.enc.find((y) => y.id == id); if (x) x.del = true; });
 };
 
@@ -417,6 +439,22 @@ async function moveCampGo(id, cid) {
   mut(() => { if (KEEP_VG) { const x = DB.enc.find((y) => y.id == id); x.vg = cid; x.vgRoom = ''; } else DB.enc = DB.enc.filter((x) => x.id != id); log('Перевод в ' + c.title, `${full(e)} (${e.type === 'in' ? 'прибытие' : 'отправление'} ${e.date})`); });
   toast('Переведён в ' + c.title);
 }
+// массовый перевод отмеченных в другой городок
+async function moveSelGo(cid) {
+  load();
+  const c = CAMP_LIST.find((x) => x.id === cid), L = DB.enc.filter((e) => ESEL.has(+e.id) && !e.done && !e.del && !vgOf(e));
+  if (!c || !L.length) return;
+  if (!(window.sbCamp && sbCamp.ok())) return toast('Нет связи с базой — перевод невозможен');
+  if (!(await uiDialog({ title: 'Перевести в ' + c.title + '?', body: `<p>Записей: <b>${L.length}</b>. Они уйдут в Enclosement ${esc(c.title)}${KEEP_VG ? ' и останутся здесь с пометкой, без номера' : ' и исчезнут отсюда'}. Номера остальных сдвинутся по порядку.</p>`, ok: 'Перевести' }))) return;
+  const recs = L.map((e) => { const { id: _i, n: _n, done: _d, block: _b, room: _r, pid: _p, snap: _s, ...rest } = e; return { ...rest, from: CAMP.id }; });
+  const r = await sendToCamp(c, recs);
+  if (r.err) return uiDialog({ title: 'Не удалось перевести', body: `<p>${esc(r.err)}</p><div class="mu">Возможно, нет прав на запись в ${esc(c.title)} — выполните SQL из supabase/enc_cross_camp.sql.</div>`, ok: 'Понятно', cancel: '' });
+  const ids = new Set(L.map((e) => e.id));
+  mut(() => { if (KEEP_VG) DB.enc.forEach((x) => { if (ids.has(x.id)) { x.vg = cid; x.vgRoom = ''; } }); else DB.enc = DB.enc.filter((x) => !ids.has(x.id));
+    log('Перевод в ' + c.title, `${L.length} записей: ${L.slice(0, 10).map(full).join(', ')}${L.length > 10 ? '…' : ''}`); });
+  ESEL.clear(); render();
+  toast(`Переведено в ${c.title}: ${L.length}`);
+}
 // полная очистка дня: убрать все записи выбранной даты
 async function clearDay() {
   const L = DB.enc.filter((e) => e.date === S.date && !e.del);
@@ -454,7 +492,7 @@ function prSheet(widths, head, body) {
 }
 function encPrintHtml(type) {
   const isIn = type === 'in', D = fmtD(S.date);
-  const L = DB.enc.filter((e) => e.date === S.date && !e.del && e.type === type).sort((a, b) => a.n - b.n);
+  const L = DB.enc.filter((e) => e.date === S.date && !e.del && e.type === type && !vgOf(e)).sort((a, b) => a.n - b.n).map((e) => ({ ...e, n: encNo(e) }));
   const fio = (e) => [e.sur, e.name, e.mid].filter(Boolean).join(' ') || full(e);
   const eu = L.filter((e) => PR_EUSS.test(e.comp || '')), main = L.filter((e) => !PR_EUSS.test(e.comp || ''));
   const pages = [];
@@ -531,7 +569,7 @@ function openPrint() {
 }
 function reportPlain() {
   const rows = DB.enc.filter((e) => e.date === S.date && !e.del).sort((a, b) => a.type.localeCompare(b.type) || a.n - b.n)
-    .map((e) => ({ 'Тип': e.type === 'in' ? 'Прибытие' : 'Отправление', '№': e.n, 'Время': e.time, 'Имя': e.name, 'Фамилия': e.sur, 'Таб. №': e.emp, 'Компания': e.comp, 'Блок': e.block, 'Комната': e.room, 'ВГ': vgOf(e) ? vgT(e.vg) + (e.vgRoom ? ' ' + e.vgRoom : '') : CAMP.title, 'Отмечен': e.done ? 'да' : 'нет' }));
+    .map((e) => ({ 'Тип': e.type === 'in' ? 'Прибытие' : 'Отправление', '№': encNo(e), 'Время': e.time, 'Имя': e.name, 'Фамилия': e.sur, 'Таб. №': e.emp, 'Компания': e.comp, 'Блок': e.block, 'Комната': e.room, 'ВГ': vgOf(e) ? vgT(e.vg) + (e.vgRoom ? ' ' + e.vgRoom : '') : CAMP.title, 'Отмечен': e.done ? 'да' : 'нет' }));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'Enclosement');
   XLSX.writeFile(wb, 'enclosement_' + S.date + '.xlsx');
@@ -751,7 +789,7 @@ function editEnc(id) {
   const e = DB.enc.find((x) => x.id == id);
   if (!e) return;
 
-  let h = `<div class="row"><b class="big">Редактировать запись (№${e.n})</b><button class="b g ic" style="margin-left:auto" title="Закрыть" onclick="closePicker()">${ico('x')}</button></div>
+  let h = `<div class="row"><b class="big">Редактировать запись (№${encNo(e) || '—'})</b><button class="b g ic" style="margin-left:auto" title="Закрыть" onclick="closePicker()">${ico('x')}</button></div>
   <div class="row"><input id="ee_name" placeholder="Имя" value="${esc(e.name)}"><input id="ee_sur" placeholder="Фамилия" value="${esc(e.sur)}"></div>
   <div class="row"><input id="ee_emp" placeholder="Таб. №" value="${esc(e.emp)}"><input id="ee_comp" placeholder="Компания" value="${esc(e.comp)}"></div>
   <div class="row"><input id="ee_time" placeholder="Время" value="${esc(e.time)}"><input id="ee_blk" placeholder="Блок" value="${esc(e.block)}"><input id="ee_rm" placeholder="Комната" value="${esc(e.room)}"></div>
