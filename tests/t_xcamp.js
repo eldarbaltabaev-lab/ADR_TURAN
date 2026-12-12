@@ -23,6 +23,26 @@ H.XMV = true;
   H.check('печать по буквам: «диль» находит Dilnaz в Kerege, без зависшего «Ищем…»', /Dilnaz Azamatova/.test(t) && !/Ищем в других/.test(t), t.slice(0, 200));
   await p.fill('#q', ''); await H.settle(p, 200);
 
+  H.section('Умный поиск в комнате находит жильцов других городков', 'turan');
+  srv.tbl('kerege_people').set('5009', { id: '5009', data: { id: 5009, key: 'A|30', name: 'Выселенный', sur: 'Ранее', emp: '555', gone: now }, updated_at: now });
+  await p.evaluate(() => { XC.L = null; });
+  const fr0 = await p.evaluate(() => Object.keys(DB.rooms).find((k) => !DB.people.some((x) => x.key === k) && !uiRoomSt(DB.rooms[k])));
+  await p.evaluate((k) => openRoom(k, 'in'), fr0); await H.settle(p, 300);
+  await p.fill('#nf-in', 'безномер'); await H.settle(p, 1500);
+  t = await p.evaluate(() => $('#nf-in-r').textContent);
+  H.check('по ФИО: «безномер» → Ольга Безномерова, живёт в Kerege A-14', /Ольга Безномерова/.test(t) && /живёт в Kerege Camp · A-14/.test(t), t);
+  await p.click('#nf-in-r .nf-i >> nth=0'); await H.settle(p, 200);
+  t = await p.evaluate(() => [$('#fn').value, $('#fu').value, $('#fc').value].join('|'));
+  H.check('выбор подставляет данные', t === 'Ольга|Безномерова|ТОО Тест', t);
+  await p.evaluate(() => { XC.L = null; $('#fn').value = ''; });
+  await p.fill('#fe', '888'); await p.press('#fe', 'Enter'); await H.settle(p, 1500);
+  t = await p.evaluate(() => [$('#fn').value, $('#fu').value, $('#fd').value].join('|'));
+  H.check('по табельному 888 + Enter → Иван Другой из Kerege', t === 'Иван|Другой|Бурение', t);
+  await p.fill('#nf-in', 'Выселенный'); await H.settle(p, 900);
+  t = await p.evaluate(() => $('#nf-in-r').textContent + ' / ' + XC.L.map((x) => x.name).join(','));
+  H.check('выселенный в другом городке не считается жильцом', !/Kerege/.test(t.split(' / ')[0]) && !/Выселенный/.test(t.split(' / ')[1]), t);
+  await p.evaluate(() => closeM()); await H.settle(p, 200);
+
   H.section('Заселение человека, который числится в другом городке', 'turan');
   const free = await p.evaluate(() => Object.keys(DB.rooms).find((k) => !DB.people.some((x) => x.key === k) && !uiRoomSt(DB.rooms[k])));
   await p.evaluate((k) => { openRoom(k, 'in'); $('#fn').value = 'Пётр'; $('#fu').value = 'Переездов'; $('#fe').value = '777'; doIn(k); }, free);
