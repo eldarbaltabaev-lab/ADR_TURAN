@@ -153,6 +153,7 @@ function render() {
        <div style="margin:6px 0 18px">Загрузите файл прибытий и отправлений — записи разложатся по таблицам.</div>
        <label class="b p">${ico('up', 'sm')}Импорт файла за день<input type="file" class="hid" accept=".xlsx" onchange="importXlsx(this.files[0]);this.value=''"></label></div>`}
   ${ESEL.size ? `<div class="bar dsel float" style="left:50%"><span>Отмечено: <b>${ESEL.size}</b></span>
+    ${selOut().length ? `<button class="b p" onclick="encOutTime()" title="Изменить время отбытия у отмеченных отправлений">${ico('clock', 'sm')}Время отбытия (${selOut().length})</button>` : ''}
     ${CAMP_LIST.filter((c) => c.id !== CAMP.id).map((c) => `<button class="b p" onclick="moveSelGo('${c.id}')">${ico('right', 'sm')}В ${esc(c.title)}</button>`).join('')}
     <button class="b g" onclick="ESEL.clear();render()">Снять отметки</button></div>` : ''}
   <div class="enc-foot"><button class="b g s ro-ok" onclick="report()">${ico('down', 'sm')}Отчёт за день</button><button class="b g s" onclick="editCompanies()">Справочник компаний</button></div>`;
@@ -332,7 +333,7 @@ function mergeEnc(list, recs) {
     if (x && x.del) return;                                   // удалён вручную — не возвращаем
     // ФИО исправлено по ADR (Travel) — у уже загруженной записи тоже меняем написание
     if (x && r.adrN && !x.done) { x.name = r.name; x.sur = r.sur; if (!x.emp && r.emp) x.emp = r.emp; }
-    if (x) { ['time', 'train', 'route', 'bus', 'comp', 'mid', 'ru', 'pos', 'vg', 'vgRoom'].forEach((k) => { if (r[k] && !(k[0] === 'v' && x.done)) x[k] = r[k]; }); if (!x.block && r.block) { x.block = r.block; x.room = r.room; } upd++; return; }
+    if (x) { ['time', 'train', 'route', 'bus', 'comp', 'mid', 'ru', 'pos', 'vg', 'vgRoom'].forEach((k) => { if (r[k] && !(k[0] === 'v' && x.done) && !(x.tmE && (k === 'time' || k === 'bus'))) x[k] = r[k]; }); if (!x.block && r.block) { x.block = r.block; x.room = r.room; } upd++; return; }
     const n = Math.max(0, ...list.filter((e) => e.date === r.date && e.type === r.type).map((e) => e.n || 0)) + 1;
     const e = { ...r, id: newId(), n, out: r.out || '', done: false, src: 'file' };
     delete e.adrN; delete e.o;
@@ -482,6 +483,33 @@ async function moveSelGo(cid) {
     log('Перевод в ' + c.title, `${L.length} записей: ${L.slice(0, 10).map(full).join(', ')}${L.length > 10 ? '…' : ''}`); });
   ESEL.clear(); render();
   toast(`Переведено в ${c.title}: ${L.length}`);
+}
+// время отбытия, которое видно в строке: автобус из этого городка (если есть в листе), иначе время из файла
+const outTm = (e) => (e.bus && e.bus[CAMP.id]) || e.time || '';
+const selOut = () => DB.enc.filter((e) => ESEL.has(+e.id) && e.type === 'out' && !e.done && !e.del && !vgOf(e));
+// массово: новое время отбытия у отмеченных отправлений (повторная загрузка файла его не перезапишет)
+async function encOutTime() {
+  load();
+  const L = selOut();
+  if (!L.length) return toast('Отметьте отправления');
+  const T = [...new Set(L.map(outTm))], cur = T.length === 1 ? T[0] : '';
+  const ok = await uiDialog({ title: 'Время отбытия', ok: 'Сохранить',
+    body: `<p>Отправлений: <b>${L.length}</b>${T.length > 1 ? ` · сейчас разное время: ${T.slice(0, 5).map((t) => esc(t || '—')).join(', ')}${T.length > 5 ? '…' : ''}` : ''}</p>
+      <label class="fld"><span>Новое время</span><input id="ot-t" type="time" value="${esc(/^\d{1,2}:\d{2}$/.test(cur) ? cur.padStart(5, '0') : '')}" style="font-size:18px;padding:8px"></label>` });
+  if (!ok) return;
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(uiDialog.vals['ot-t'] || '').trim());
+  if (!m || +m[1] > 23 || +m[2] > 59) return toast('Укажите время в виде ЧЧ:ММ');
+  const t = m[1].padStart(2, '0') + ':' + m[2], ids = new Set(L.map((e) => e.id));
+  mut(() => {
+    DB.enc.forEach((e) => {
+      if (!ids.has(e.id)) return;
+      if (e.bus && e.bus[CAMP.id]) e.bus = { ...e.bus, [CAMP.id]: t }; else e.time = t;
+      e.tmE = 1;
+    });
+    log('Время отбытия', `${t} — ${L.length} чел.: ${L.slice(0, 10).map(full).join(', ')}${L.length > 10 ? '…' : ''}`);
+  });
+  ESEL.clear(); render();
+  toast(`Время отбытия ${t}: ${L.length} чел.`);
 }
 // полная очистка дня: убрать все записи выбранной даты
 async function clearDay() {
@@ -870,6 +898,7 @@ function saveEnc(id) {
     e.sur = sur;
     e.emp = emp;
     e.comp = comp;
+    if (e.time !== time) e.tmE = 1;                 // время исправлено вручную — файл его не перезапишет
     e.time = time;
     e.block = blk;
     e.room = rm;

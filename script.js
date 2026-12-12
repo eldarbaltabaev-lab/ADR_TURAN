@@ -93,6 +93,9 @@ function chip(p) {
   return `<span class="c ${d <= 2 ? 'r' : d <= 5 ? 'y' : 'g'}">${d} дн.</span>`;
 }
 const shB = (s) => (s ? `<span class="sh ${s}" title="Вахта ${s}">${s}</span>` : '');
+// смена жильца на карточке комнаты: Д — день, Н — ночь (из записи или запомненная для человека)
+const wkOf = (p) => p.wk || (typeof profGet === 'function' && profGet(DB, p)?.wk) || '';
+const wkB = (p) => { const w = wkOf(p); return w === 'day' ? '<span class="wkb D" title="Дневная смена">Д</span>' : w === 'night' ? '<span class="wkb N" title="Ночная смена">Н</span>' : ''; };
 const kd = (k) => String(k).replace('|', '-');
 // значение для подстановки в onclick='…' (кавычки в именах не ломают разметку)
 const qa = (s) => encodeURIComponent(String(s)).replace(/'/g, '%27');
@@ -730,7 +733,7 @@ function roomCard(r, res, as, withBlock) {
     .map((p) => {
       if (!p) return '<div class="bed fr"><span>Свободно</span></div>';
       const rt = rOf(p);
-      return `<div class="bed"><span>${shB(p.shift)}${esc(nm(p))}${otTag(p)}${dupIcon(p)}${rt && rt.s <= 2 ? ` <span class="c r" title="Низкий рейтинг">${rt.s}★</span>` : ''}</span>${chip(p)}</div>`;
+      return `<div class="bed"><span>${shB(p.shift)}${esc(nm(p))}${wkB(p)}${otTag(p)}${dupIcon(p)}${rt && rt.s <= 2 ? ` <span class="c r" title="Низкий рейтинг">${rt.s}★</span>` : ''}</span>${chip(p)}</div>`;
     })
     .join('');
   const nc = typeof cmOpen === 'function' ? cmOpen(r.key) : 0;
