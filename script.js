@@ -35,7 +35,7 @@ const S = {
 };
 const iso = (d) =>
     new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10),
-  today = () => uiOpDay();                         // рабочий день: после 15:00 — уже завтрашнее число
+  today = () => uiOpDay();                         // рабочий день: меняется только кнопкой «Закрыть отчёт»
 const addDays = (s, n) => {
   const d = new Date(s + 'T00:00:00');
   d.setDate(d.getDate() + n);
@@ -762,7 +762,7 @@ const pastDay = () => (S.day && S.day < today() ? S.day : '');
 function setDay(v) { S.day = v && v < today() ? v : ''; pDashboard(); }
 function dayBar() {
   const D = pastDay(), T = today(), d = D || T;
-  const lim = uiAddDays(T, -10), ck = uiClockDay(), lag = DB.repDay && ck > T ? ck : '';
+  const lim = uiAddDays(T, -10), ck = uiClockDay(), lag = ck > T ? ck : '';
   return `<div class="card tight daybar${D ? ' past' : ''}"><div class="row" style="margin:0">
     <b>Рабочий день</b>
     <button class="b g s ic ro-ok" title="Предыдущий день" onclick="setDay(uiAddDays('${d}',-1))" ${d <= lim ? 'disabled' : ''}>${ico('left', 'sm')}</button>

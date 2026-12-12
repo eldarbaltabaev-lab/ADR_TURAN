@@ -15,7 +15,7 @@ function load() {
 const save = () => { if (window.sbRole === 'viewer') { if (window.sbRevert) sbRevert(); else load(); toast('Режим просмотра: изменять данные нельзя'); return; } try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch (e) { alert('⚠ Не удалось сохранить данные (память браузера переполнена). Скачайте резервную копию в «Проживание → Данные».'); } if (window.sbPush) sbPush(); };
 const mut = (fn) => { load(); fn(); save(); render(); };
 const iso = (d) => new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
-const today = () => uiOpDay();                     // рабочий день: после 15:00 — уже завтрашнее число
+const today = () => uiOpDay();                     // рабочий день: меняется только кнопкой «Закрыть отчёт»
 const shiftDay = (s, n) => { const d = new Date(s + 'T00:00:00'); d.setDate(d.getDate() + n); return iso(d); };
 const toast = (m) => { const t = $('#toast'); t.textContent = m; t.style.display = 'block'; setTimeout(() => (t.style.display = 'none'), 2500); };
 // история изменений: кто, когда, что (ui.js → uiLog)

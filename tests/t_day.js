@@ -14,10 +14,10 @@ let ok=0,bad=0;const check=(n,c,d)=>{H.check(n,c,d);c?ok++:bad++;};
  const vic=await p.evaluate(()=>DB.people.find(x=>x.out).id);
  // 9 декабря 16:00
  await p.clock.setFixedTime(new Date('2026-12-09T16:00:00'));
- check('После 15:00 рабочий день — уже 10.12',await p.evaluate(()=>today())==='2026-12-10');
+ check('После 15:00 без «Закрыть отчёт» рабочий день — всё ещё 09.12 (сам не переходит)',await p.evaluate(()=>today())==='2026-12-09');
  await p.evaluate(k=>{openRoom(k,'in');$('#fn').value='Вечер';$('#fu').value='Заселён';doIn(k)},free[1]);await H.settle(p,200);
  const ev=await p.evaluate(()=>DB.people.find(x=>x.name=='Вечер'));
- check('Заселённый после 15:00 получает дату заезда 10.12',ev.in==='2026-12-10',ev.in);
+ check('Заселённый после 15:00 до закрытия отчёта получает дату заезда 09.12',ev.in==='2026-12-09',ev.in);
  await p.evaluate(id=>checkout(id),vic);await H.settle(p,200);
  const mvP=await p.evaluate(()=>DB.people.find(x=>x.name!='Вечер'&&x.name!='Утро').id);
  const mvFrom=await p.evaluate(id=>DB.people.find(x=>x.id==id).key,mvP);
