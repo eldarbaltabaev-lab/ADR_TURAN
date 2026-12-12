@@ -789,11 +789,21 @@ async function closeReport() {
 // резервная копия базы городка при закрытии отчёта: в облако (таблица backups, хранится 45 дней);
 // не получилось (нет связи, не выполнен backups.sql) — копия скачивается файлом на этот компьютер
 const bkData = () => { const o = { ...DB }; delete o.hist; return { v: 1, camp: CAMP.id, at: new Date().toISOString(), db: o }; };
+// краткая сводка дня D для «Сводки» и «Койко-дней» (панель администратора): кто ночевал (жильцы на закрытие дня),
+// сколько мест, сколько заехало и выехало по Enclosement. p: [таб. №, имя, фамилия, компания, комната]
+function bkStat(db, D) {
+  const E = (db.enc || []).filter((e) => e.date === D && e.done && !e.del && !(e.vg && e.vg !== CAMP.id));
+  return {
+    v: 1, cap: Object.keys(db.rooms || {}).length * 2,
+    p: uiAsOf(db, D).map((p) => [p.emp || '', p.name || '', p.sur || '', p.comp || '', p.key || '']),
+    in: E.filter((e) => e.type === 'in').length, out: E.filter((e) => e.type === 'out').length,
+  };
+}
 async function repBackup(D) {
   const data = bkData();
   try {
     if (!window.sbBackup) throw new Error('нет связи с облаком');
-    await Promise.race([sbBackup.save(D, data), new Promise((_, rej) => setTimeout(() => rej(new Error('сервер не ответил')), 20000))]);
+    await Promise.race([sbBackup.save(D, data, bkStat(DB, D)), new Promise((_, rej) => setTimeout(() => rej(new Error('сервер не ответил')), 20000))]);
     return true;
   } catch (e) {
     const a = document.createElement('a');
@@ -3296,13 +3306,47 @@ function openMsgs(fetched) {
     <div class="sec-t" style="margin:20px 0 10px">Переписка</div>
     ${L.length ? `<div class="lst">${L.map((m) => `<div class="it msg${isNew(m) ? ' new' : ''}${m.from === me() ? ' mine' : ''}"><div style="flex:1;min-width:0">
       <div class="row" style="margin:0 0 4px;gap:8px"><b>${whoT(m.from, mCamp(m))}</b><span class="mu">→ ${toT(m)} · ${fdt(m.at)}</span>${isNew(m) ? '<span class="c a">новое</span>' : ''}</div>
-      <div class="cm-t">${esc(m.text)}</div></div></div>`).join('')}</div>` : '<div class="mu">Сообщений пока нет</div>'}`;
+      <div class="cm-t">${esc(m.text)}</div>${xmvBox(m)}</div></div>`).join('')}</div>` : '<div class="mu">Сообщений пока нет</div>'}`;
   if (keep) { if ([...$('#ms-to').options].some((o) => o.value === keep[0])) $('#ms-to').value = keep[0]; $('#ms-t').value = keep[1]; }
   $('#ov').classList.add('on');
   // отмечаем прочитанными
   let ch = false;
   myMsgs().forEach((m) => { if (isNew(m)) { (m.read ||= []).push(me()); ch = true; } });
   if (ch) { saveSoc(); S.lastUnread = 0; msgBadge(); }
+}
+// сообщение о переселении из другого городка: кнопка «Выселить» в городке, где человек ещё числится
+const xmvFor = (m) => m.xmv && typeof m.xmv === 'object' && m.to === 'camp:' + CAMP.id;
+function xmvPeople(m) {
+  const X = m.xmv, ids = new Set((X.ids || []).map(String));
+  const L = DB.people.filter((p) => ids.has(String(p.id)));
+  return L.length ? L : DB.people.filter((p) => uiXSame(p, X));          // id сменился (повторный импорт) — по таб. № / имени
+}
+function xmvBox(m) {
+  if (!xmvFor(m)) return '';
+  if (m.xmvDone) return `<div class="mu" style="margin-top:6px">${ico('check', 'sm')} Выселен(а): ${esc(userName(m.xmvDone.by))}, ${fdt(m.xmvDone.at)}</div>`;
+  const L = xmvPeople(m);
+  if (!L.length) return '<div class="mu" style="margin-top:6px">У вас уже не числится</div>';
+  return `<div class="row" style="margin:8px 0 0;gap:8px;align-items:center"><button class="b d s" onclick="xmvOut(${JSON.stringify(m.id)})">${ico('out', 'sm')}Выселить</button>
+    <span class="mu">${L.map((p) => esc(nm(p)) + ' · ' + esc(kd(p.key))).join(', ')}</span></div>`;
+}
+async function xmvOut(id) {
+  if (window.sbRole === 'viewer') return toast('Режим просмотра: выселять нельзя');
+  const m = msgs().find((x) => String(x.id) === String(id));
+  if (!m || !xmvFor(m)) return;
+  const L = xmvPeople(m), to = campName(m.xmv.camp) + ', комната ' + m.xmv.room;
+  if (!L.length) return toast('У вас уже не числится');
+  const ok = await uiDialog({
+    title: 'Выселить переселённого?',
+    body: `<p>${L.map((p) => `<b>${esc(nm(p))}</b> из комнаты <b>${esc(kd(p.key))}</b>`).join('<br>')}</p><p>Теперь живёт в <b>${esc(to)}</b>.</p>`,
+    ok: 'Выселить', danger: true,
+  });
+  if (!ok) return;
+  L.forEach((p) => { uiGone(DB, p); log('Выселение (переселён)', `${nm(p)} из ${kd(p.key)} → ${to}`); });
+  m.xmvDone = { by: me(), at: new Date().toISOString() };
+  save();
+  refresh();
+  if ($('#ms-to') && $('#ov').classList.contains('on')) openMsgs(true);
+  toast('Выселен(а): ' + L.map(nm).join(', '));
 }
 function sendMsg() {
   const text = $('#ms-t').value.trim();
@@ -3449,8 +3493,8 @@ function admBkCard() {
     : !L ? '<div class="mu">Загрузка…</div>'
     : !L.length ? '<div class="mu">Копий пока нет — первая появится при закрытии отчёта дня.</div>'
     : `<table class="adm-t"><tr><th>Городок</th><th>Отчёт за</th><th>Сохранена</th><th>Кто</th><th class="n">Размер</th><th></th></tr>${L.map((b) => `<tr><td>${esc(ttl(b.camp))}</td><td>${uiFdy(b.day)}</td><td>${fdt(b.updated_at)}</td><td>${esc(userName(b.created_by || ''))}</td><td class="n">${b.size ? Math.round(b.size / 1024) + ' КБ' : '—'}</td>
-        <td><button class="b s ro-ok" onclick="admBkGet('${esc(b.id)}')">${ico('down', 'sm')}Скачать</button></td></tr>`).join('')}</table>`;
-  return `<div class="card"><h4>${ico('db', 'sm')}Резервные копии ${uiTip('Копия базы городка сохраняется в облако при каждом закрытии отчёта дня (одна на городок и день, хранятся 45 дней). Скачанный файл восстанавливается на странице «Данные → Отчёт и копии → Восстановить из файла». Удалить копию с сайта нельзя.')}</h4>${body}</div>`;
+        <td>${b.size === 0 ? '<span class="mu">только сводка</span>' : `<button class="b s ro-ok" onclick="admBkGet('${esc(b.id)}')">${ico('down', 'sm')}Скачать</button>`}</td></tr>`).join('')}</table>`;
+  return `<div class="card"><h4>${ico('db', 'sm')}Резервные копии ${uiTip('Копия базы городка сохраняется в облако при каждом закрытии отчёта дня (одна на городок и день; полная копия хранится 45 дней, затем остаётся только сводка дня для «Сводки» и «Койко-дней»). Скачанный файл восстанавливается на странице «Данные → Отчёт и копии → Восстановить из файла». Удалить копию с сайта нельзя.')}</h4>${body}</div>`;
 }
 function admAccCard() {
   const L = ADM.acc, dt = (s) => (s ? fdt(s) : '—');
@@ -3462,10 +3506,205 @@ function admAccCard() {
         <td>${lock ? '<span class="mu">только в Supabase</span>' : `<button class="b s ro-ok" onclick="admPw('${encodeURIComponent(e)}')">${ico('shield', 'sm')}Сменить пароль</button>`}</td></tr>`; }).join('')}</table>`;
   return `<div class="card"><h4>${ico('shield', 'sm')}Аккаунты и пароли ${uiTip('Все аккаунты входа (Supabase → Authentication → Users). «Сменить пароль» — новый пароль без писем на почту: почта-логин может быть и несуществующей. Пароль другого администратора меняется только в Supabase. Посмотреть старый пароль нельзя никому — его можно только заменить.')}</h4>${body}</div>`;
 }
+// ───────── АДМИНИСТРАТОР: «Сводка» и «Койко-дни» ─────────
+// Источник — краткие сводки дней (backups.stat), которые сохраняются при каждом «Закрыть отчёт».
+// Один человек в сводке дня = одна ночь = один койко-день. День без закрытого отчёта — «нет данных».
+const ADM_TABS = [['ov', 'Обзор'], ['sum', 'Сводка'], ['bd', 'Койко-дни']];
+const ADM_CLR = { turan: 'var(--s1)', permanent: 'var(--s2)', kerege: 'var(--s3)' };   // цвет закреплён за городком
+const admTabBar = () => `<div class="bar dt-bar adm-tabs">${ADM_TABS.map(([k, t]) => `<button class="pill ro-ok ${(ADM.tab || 'ov') === k ? 'on' : ''}" onclick="admTab('${k}')">${t}</button>`).join('')}</div>`;
+function admTab(k) { ADM.tab = k; pAdmin(); }
+const ST = (ADM.st = { n: 30, from: '', to: '', camp: 'all', q: '', open: {}, rows: null, key: '', busy: false, err: '' });
+function stDays(from, to) { const L = []; for (let d = from; d <= to && L.length < 800; d = uiAddDays(d, 1)) L.push(d); return L; }
+// сводка из полной копии — для копий, сохранённых до появления сводок
+function stFromDb(db, D) {
+  const E = (db.enc || []).filter((e) => e.date === D && e.done && !e.del);
+  return { v: 1, cap: Object.keys(db.rooms || {}).length * 2, p: (db.people || []).map((p) => [p.emp || '', p.name || '', p.sur || '', p.comp || '', p.key || '']),
+    in: E.filter((e) => e.type === 'in').length, out: E.filter((e) => e.type === 'out').length };
+}
+async function stLoad(from, to) {
+  const key = from + '|' + to;
+  if (ST.busy || (ST.key === key && ST.rows)) return;
+  ST.busy = true; ST.err = ''; ST.key = key; ST.rows = null;
+  try {
+    if (!window.sbBackup || !sbBackup.stats) throw new Error('нет связи с облаком');
+    const R = await sbBackup.stats(from, to);
+    for (const r of R.filter((x) => !x.stat).slice(0, 60)) {          // старые копии без сводки — считаем по полной копии
+      try { const d = await sbBackup.get(r.id); if (d && d.db) r.stat = stFromDb(d.db, r.day); } catch (e) {}
+    }
+    ST.rows = R.filter((r) => r.stat && Array.isArray(r.stat.p));
+  } catch (e) { ST.err = e.message; ST.key = ''; }
+  ST.busy = false;
+  if (S.page === 'admin' && ADM.tab !== 'ov') pAdmin();
+}
+const stCamps = () => CAMP_LIST.filter((c) => ST.camp === 'all' || c.id === ST.camp);
+const stErr = () => (ST.err === 'NOTABLE' || ST.err === 'NOSTAT'
+  ? '<div class="mu">Выполните один раз <b>supabase/backups.sql</b> в Supabase → SQL Editor (скрипт можно запускать повторно) — тогда при каждом закрытии отчёта будет сохраняться сводка дня.</div>'
+  : `<div class="mu" style="color:var(--rd)">Ошибка: ${esc(ST.err)}</div>`);
+const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
+function stByCamp(days) {
+  const M = {};
+  CAMP_LIST.forEach((c) => (M[c.id] = {}));
+  (ST.rows || []).forEach((r) => { if (M[r.camp] && days.includes(r.day)) M[r.camp][r.day] = r.stat; });
+  return M;
+}
+
+// ── Сводка: загрузка по дням, заезды и выезды ──
+function pAdmSum() {
+  const to = today(), from = uiAddDays(to, -(ST.n - 1)), days = stDays(from, to);
+  const bar = `${admTabBar()}<div class="bar">${[7, 30, 90].map((n) => `<button class="pill ro-ok ${ST.n === n ? 'on' : ''}" onclick="ADM.st.n=${n};pAdmin()">${n} дней</button>`).join('')}
+    <button class="b ro-ok" onclick="ADM.st.key='';ADM.st.err='';pAdmin()">${ico('undo', 'sm')}Обновить</button>
+    <span class="mu">${uiFdy(from)} — ${uiFdy(to)} · по закрытым отчётам дня</span></div>`;
+  if (!ST.rows || ST.key !== from + '|' + to) {
+    $('#main').innerHTML = bar + (ST.err ? stErr() : '<div class="mu">Загружаем сводки дней…</div>');
+    if (!ST.err) stLoad(from, to);
+    return;
+  }
+  const M = stByCamp(days), C = CAMP_LIST;
+  const kpi = C.map((c) => {
+    const D = days.filter((d) => M[c.id][d]), last = D.length ? M[c.id][D[D.length - 1]] : null;
+    const avg = D.length ? Math.round(D.reduce((s, d) => s + pct(M[c.id][d].p.length, M[c.id][d].cap), 0) / D.length) : null;
+    const io = D.reduce((s, d) => [s[0] + (M[c.id][d].in || 0), s[1] + (M[c.id][d].out || 0)], [0, 0]);
+    return `<div class="kpi st-k"><div class="l"><span class="st-sw" style="background:${ADM_CLR[c.id]}"></span>${esc(c.title)}</div>
+      ${last ? `<div class="v">${pct(last.p.length, last.cap)}%</div><div class="s">занято ${last.p.length} из ${last.cap} на ${uiFdy(D[D.length - 1])}</div>
+      <div class="s">средняя загрузка ${avg}% · заехало ${io[0]} · выехало ${io[1]}</div>` : '<div class="v">—</div>'}
+      <div class="s">отчётов за период: ${D.length} из ${days.length}</div></div>`;
+  }).join('');
+  const any = C.some((c) => days.some((d) => M[c.id][d]));
+  const tbl = tw(['Дата', ...C.flatMap((c) => [[esc(c.title) + ': занято', 'n'], ['%', 'n'], ['заезд', 'n'], ['выезд', 'n']])],
+    days.slice().reverse().map((d) => `<tr><td>${uiFdy(d)}</td>${C.map((c) => { const s = M[c.id][d];
+      return s ? `<td class="n">${s.p.length} / ${s.cap}</td><td class="n">${pct(s.p.length, s.cap)}%</td><td class="n">${s.in || 0}</td><td class="n">${s.out || 0}</td>`
+        : '<td class="n mu" colspan="4">нет отчёта</td>'; }).join('')}</tr>`).join(''));
+  $('#main').innerHTML = bar + `<div class="kpis st-kpis">${kpi}</div>` + (any
+    ? `<div class="card st-ch"><h4>${ico('grid', 'sm')}Загрузка городков, % занятых мест ${uiTip('Доля занятых мест на момент закрытия отчёта дня. Разрыв линии — день без закрытого отчёта.')}</h4>${stChart(days, M)}</div>
+       <div class="sec-t" style="margin:18px 0 8px">По дням</div>${tbl}`
+    : '<div class="card"><div class="mu">За этот период нет сводок. Они появляются при каждом «Закрыть отчёт» (после выполнения <b>supabase/backups.sql</b>).</div></div>');
+}
+// линейный график: x — дни, y — 0–100 %; у каждой линии подпись на конце, наведение — значения за день
+function stChart(days, M) {
+  const W = 900, H = 260, L = 40, R = 110, T = 12, B = 28, iw = W - L - R, ih = H - T - B, n = days.length;
+  const x = (i) => L + (n < 2 ? iw / 2 : (i / (n - 1)) * iw), y = (v) => T + ih - (v / 100) * ih;
+  let g = '';
+  [0, 25, 50, 75, 100].forEach((v) => { g += `<line x1="${L}" x2="${L + iw}" y1="${y(v)}" y2="${y(v)}" class="st-grid"/><text x="${L - 8}" y="${y(v) + 4}" class="st-ax" text-anchor="end">${v}%</text>`; });
+  const step = Math.max(1, Math.ceil(n / 8));
+  days.forEach((d, i) => { if ((i % step === 0 && (n - 1 - i >= step / 2 || i === 0)) || i === n - 1) g += `<text x="${x(i)}" y="${H - 8}" class="st-ax" text-anchor="middle">${d.slice(8, 10)}.${d.slice(5, 7)}</text>`; });
+  const ends = [];
+  CAMP_LIST.forEach((c) => {
+    let path = '', pen = false, lastI = -1;
+    days.forEach((d, i) => { const s = M[c.id][d]; if (!s) { pen = false; return; } path += (pen ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(pct(s.p.length, s.cap)).toFixed(1); pen = true; lastI = i; });
+    if (lastI < 0) return;
+    const v = pct(M[c.id][days[lastI]].p.length, M[c.id][days[lastI]].cap);
+    g += `<path d="${path}" class="st-ln" style="stroke:${ADM_CLR[c.id]}"/>`;
+    days.forEach((d, i) => { const s = M[c.id][d], pv = s && !(M[c.id][days[i - 1]] || M[c.id][days[i + 1]]); if (pv) g += `<circle cx="${x(i)}" cy="${y(pct(s.p.length, s.cap))}" r="4" style="fill:${ADM_CLR[c.id]}" class="st-dot"/>`; });
+    ends.push({ c, x: x(lastI), y: y(v), v });
+  });
+  ends.sort((a, b) => a.y - b.y).forEach((e, i, A) => { if (i && e.y - A[i - 1].y < 14) e.y = A[i - 1].y + 14; });   // подписи не налезают
+  ends.forEach((e) => { g += `<text x="${L + iw + 8}" y="${e.y + 4}" class="st-lb">${esc(e.c.title.replace(/ Camp$/, ''))} ${e.v}%</text>`; });
+  ADM.ch = { days, M, x0: L, iw, n, W };
+  const leg = CAMP_LIST.map((c) => `<span class="st-lg"><i style="background:${ADM_CLR[c.id]}"></i>${esc(c.title)}</span>`).join('');
+  return `<div class="st-legend">${leg}</div><div class="st-wrap" onmousemove="stHover(event)" onmouseleave="stHover()">
+    <svg viewBox="0 0 ${W} ${H}" class="st-svg" role="img" aria-label="Загрузка городков по дням">${g}<line id="st-x" class="st-xh" y1="${T}" y2="${T + ih}" x1="-10" x2="-10"/></svg>
+    <div id="st-tip" class="st-tip"></div></div>`;
+}
+function stHover(ev) {
+  const tip = $('#st-tip'), xl = $('#st-x'), C = ADM.ch;
+  if (!tip || !C) return;
+  if (!ev) { tip.style.display = 'none'; xl.setAttribute('x1', -10); xl.setAttribute('x2', -10); return; }
+  const r = ev.currentTarget.getBoundingClientRect(), sx = ((ev.clientX - r.left) / r.width) * C.W;
+  const i = Math.max(0, Math.min(C.n - 1, Math.round(C.n < 2 ? 0 : ((sx - C.x0) / C.iw) * (C.n - 1)))), d = C.days[i];
+  const px = C.x0 + (C.n < 2 ? C.iw / 2 : (i / (C.n - 1)) * C.iw);
+  xl.setAttribute('x1', px); xl.setAttribute('x2', px);
+  tip.innerHTML = `<b>${uiFdy(d)}</b>` + CAMP_LIST.map((c) => { const s = C.M[c.id][d];
+    return `<div><i style="background:${ADM_CLR[c.id]}"></i>${esc(c.title)}: ${s ? `${pct(s.p.length, s.cap)}% · ${s.p.length} из ${s.cap}` : 'нет отчёта'}</div>`; }).join('');
+  tip.style.display = 'block';
+  const left = (px / C.W) * r.width;
+  tip.style.left = Math.min(r.width - 230, Math.max(0, left + 12)) + 'px';
+}
+
+// ── Койко-дни: человек в сводке дня = 1 койко-день ──
+const stCo = (s) => String(s || '').trim().replace(/\s+/g, ' ');
+function stBeds(days) {
+  const M = stByCamp(days), co = {}, pp = {}, miss = {};
+  stCamps().forEach((c) => {
+    miss[c.id] = days.filter((d) => !M[c.id][d]);
+    days.forEach((d) => {
+      const s = M[c.id][d];
+      if (!s) return;
+      s.p.forEach(([emp, name, sur, comp, key]) => {
+        const e = normEmp(emp), id = e ? 'e' + e : 'n' + (name + ' ' + sur).split(/\s+/).filter(Boolean).map(uiNrm).sort().join(' ');
+        const cn = stCo(comp) || 'Без компании', ck = cn.toLowerCase();
+        const C = (co[ck] ||= { name: cn, n: 0, ppl: new Set(), camps: {} });
+        C.n++; C.ppl.add(id); C.camps[c.id] = (C.camps[c.id] || 0) + 1;
+        const P = (pp[id] ||= { name: (name + ' ' + sur).trim(), emp: emp || '', comp: cn, ck, n: 0, camps: new Set(), first: d, last: d, keys: new Set() });
+        P.n++; P.camps.add(c.id); P.comp = cn; P.ck = ck; if (d < P.first) P.first = d; if (d > P.last) P.last = d; if (key) P.keys.add(c.id + ':' + key);
+      });
+    });
+  });
+  return { co: Object.entries(co).map(([k, v]) => ({ k, ...v })).sort((a, b) => b.n - a.n), pp: Object.values(pp), miss };
+}
+function pAdmBeds() {
+  if (!ST.from) { ST.to = today(); ST.from = ST.to.slice(0, 8) + '01'; }
+  if (ST.from > ST.to) [ST.from, ST.to] = [ST.to, ST.from];
+  const days = stDays(ST.from, ST.to);
+  const bar = `${admTabBar()}<div class="bar">
+    ${fld('С', `<input type="date" value="${ST.from}" onchange="ADM.st.from=this.value;pAdmin()">`)}${fld('По', `<input type="date" value="${ST.to}" onchange="ADM.st.to=this.value;pAdmin()">`)}
+    ${fld('Городок', `<select class="ro-ok" onchange="ADM.st.camp=this.value;pAdmin()"><option value="all">Все городки</option>${CAMP_LIST.map((c) => `<option value="${c.id}" ${ST.camp === c.id ? 'selected' : ''}>${esc(c.title)}</option>`).join('')}</select>`)}
+    ${fld('Компания или ФИО', `<input id="bd-q" value="${esc(ST.q)}" placeholder="Найти…" oninput="ADM.st.q=this.value;clearTimeout(window.bdT);window.bdT=setTimeout(()=>{pAdmin();const x=$('#bd-q');if(x){x.focus();x.setSelectionRange(x.value.length,x.value.length)}},250)">`)}
+    <button class="b ro-ok" onclick="ADM.st.key='';ADM.st.err='';pAdmin()">${ico('undo', 'sm')}Обновить</button>
+    <button class="b p ro-ok" onclick="bdExport()" ${ST.rows ? '' : 'disabled'}>${ico('down', 'sm')}Скачать Excel</button></div>`;
+  if (!ST.rows || ST.key !== ST.from + '|' + ST.to) {
+    $('#main').innerHTML = bar + (ST.err ? stErr() : '<div class="mu">Загружаем сводки дней…</div>');
+    if (!ST.err) stLoad(ST.from, ST.to);
+    return;
+  }
+  const R = stBeds(days), q = ST.q.trim();
+  const hitP = (p) => !q || uiFind(q, p.name + ' ' + p.emp + ' ' + p.comp);
+  const L = R.co.filter((c) => !q || uiFind(q, c.name) || R.pp.some((p) => p.ck === c.k && hitP(p)));
+  const tot = R.co.reduce((s, c) => s + c.n, 0), totP = R.pp.length, C = stCamps();
+  const miss = C.map((c) => { const m = R.miss[c.id]; return `<div>${esc(c.title)}: отчётов ${days.length - m.length} из ${days.length}${m.length ? ` <span class="mu">· нет данных: ${m.slice(0, 8).map(uiFdy).join(', ')}${m.length > 8 ? ` и ещё ${m.length - 8}` : ''}</span>` : ''}</div>`; }).join('');
+  ST.coL = L.map((c) => c.k);
+  const rows = L.map((c) => {
+    const open = ST.open[c.k], P = open ? R.pp.filter((p) => p.ck === c.k && hitP(p)).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name)) : [];
+    return `<tr class="bd-co" onclick="bdOpen(${L.indexOf(c)})" style="cursor:pointer">
+      <td><b>${open ? '▾' : '▸'} ${esc(c.name)}</b></td><td class="n">${c.ppl.size}</td><td class="n"><b>${c.n}</b></td>${C.length > 1 ? C.map((x) => `<td class="n">${c.camps[x.id] || '—'}</td>`).join('') : ''}</tr>`
+      + P.map((p) => `<tr class="bd-p"><td style="padding-left:28px">${esc(p.name)}${p.emp ? ` <span class="mu">· таб. ${esc(p.emp)}</span>` : ''} <span class="mu">· ${uiFdy(p.first)} — ${uiFdy(p.last)}</span></td><td></td><td class="n">${p.n}</td>${C.length > 1 ? C.map((x) => `<td class="n mu">${p.camps.has(x.id) ? '✓' : ''}</td>`).join('') : ''}</tr>`).join('');
+  }).join('');
+  $('#main').innerHTML = bar + `<div class="kpis"><div class="kpi"><div class="l">Койко-дней</div><div class="v">${tot}</div><div class="s">${uiFdy(ST.from)} — ${uiFdy(ST.to)}</div></div>
+      <div class="kpi"><div class="l">Человек</div><div class="v">${totP}</div><div class="s">прожили хотя бы одну ночь</div></div>
+      <div class="kpi"><div class="l">Компаний</div><div class="v">${R.co.length}</div></div></div>
+    <div class="card" style="margin-bottom:16px"><h4>${ico('clock', 'sm')}Полнота данных ${uiTip('Койко-дни считаются по закрытым отчётам дня: каждый, кто жил в городке на момент закрытия отчёта, — одна ночь. Если отчёт за день не закрыт, ночи этого дня не учтены.')}</h4>${miss}</div>`
+    + (L.length ? tw(['Компания', ['Человек', 'n'], ['Койко-дней', 'n'], ...(C.length > 1 ? C.map((c) => [esc(c.title.replace(/ Camp$/, '')), 'n']) : [])], rows) : '<div class="mu">Нет данных за период</div>');
+}
+async function bdExport() {
+  if (typeof ExcelJS === 'undefined') return alert('Библиотека ExcelJS не загрузилась (нужен интернет). Обновите страницу.');
+  const days = stDays(ST.from, ST.to), R = stBeds(days), C = stCamps(), wb = new ExcelJS.Workbook();
+  const sheet = (name, head, rows, widths) => {
+    const ws = wb.addWorksheet(name);
+    ws.addRow(head).font = { bold: true };
+    rows.forEach((r) => ws.addRow(r));
+    widths.forEach((w, i) => (ws.getColumn(i + 1).width = w));
+    ws.views = [{ state: 'frozen', ySplit: 1 }];
+    ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: head.length } };
+  };
+  const ct = (id) => (CAMP_LIST.find((c) => c.id === id) || {}).title || id;
+  sheet('По компаниям', ['Компания', 'Человек', 'Койко-дней', ...C.map((c) => c.title)], R.co.map((c) => [c.name, c.ppl.size, c.n, ...C.map((x) => c.camps[x.id] || 0)]), [40, 10, 12, ...C.map(() => 16)]);
+  sheet('По людям', ['ФИО', 'Таб. №', 'Компания', 'Городок', 'Койко-дней', 'Первая ночь', 'Последняя ночь'],
+    R.pp.sort((a, b) => a.comp.localeCompare(b.comp) || b.n - a.n).map((p) => [p.name, p.emp, p.comp, [...p.camps].map(ct).join(', '), p.n, uiFdy(p.first), uiFdy(p.last)]), [32, 12, 36, 22, 12, 14, 14]);
+  const M = stByCamp(days);
+  sheet('По дням', ['Дата', ...C.flatMap((c) => [c.title + ': ночевали', 'мест'])], days.map((d) => [uiFdy(d), ...C.flatMap((c) => (M[c.id][d] ? [M[c.id][d].p.length, M[c.id][d].cap] : ['нет отчёта', '']))]), [12, ...C.flatMap(() => [24, 8])]);
+  const buf = await wb.xlsx.writeBuffer(), a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  a.download = `ADR_bed-days_${ST.from}_${ST.to}${ST.camp === 'all' ? '' : '_' + ST.camp}.xlsx`; a.click();
+  toast('Скачано: койко-дни ' + uiFdy(ST.from) + ' — ' + uiFdy(ST.to));
+}
+function bdOpen(i) { const k = (ST.coL || [])[i]; if (k == null) return; ST.open[k] = !ST.open[k]; pAdmin(); }
+window.bdOpen = bdOpen; window.admTab = admTab; window.stHover = stHover; window.bdExport = bdExport;
+
 function pAdmin() {
   if (!window.sbIsAdmin) return go('dashboard');
+  if (ADM.tab === 'sum') return pAdmSum();
+  if (ADM.tab === 'bd') return pAdmBeds();
   const d = ADM.d, st = window.sbStatus ? sbStatus() : null, ev = (h) => `<div><span class="mu">${fdt(h.at)}</span> · <b>${esc(h.a || '')}</b> ${esc(String(h.d || '').slice(0, 160))} <span class="mu">— ${esc(userName(h.u || ''))}</span></div>`;
-  const bar = `<div class="bar"><button class="b p ro-ok" onclick="admLoad()" ${ADM.busy ? 'disabled' : ''}>${ico('undo', 'sm')}${ADM.busy ? 'Загрузка…' : 'Обновить'}</button>
+  const bar = admTabBar() + `<div class="bar"><button class="b p ro-ok" onclick="admLoad()" ${ADM.busy ? 'disabled' : ''}>${ico('undo', 'sm')}${ADM.busy ? 'Загрузка…' : 'Обновить'}</button>
     <span class="mu">${d ? 'Данные на ' + fdt(d.at) : ''}${ADM.err ? ` · <span style="color:var(--rd,#d33)">Ошибка: ${esc(ADM.err)}</span>` : ''}</span></div>`;
   if (!d) { $('#main').innerHTML = bar + `<div class="mu">${ADM.busy ? 'Загружаем данные всех городков…' : 'Нажмите «Обновить».'}</div>`; if (!ADM.busy && !ADM.err) admLoad(); return; }
   const camp = (x) => `<div class="card"><h4>${ico('building', 'sm')}${esc(x.c.title)}${x.c.id === CAMP.id ? ' <span class="mu">· этот сайт</span>' : ''}${x.url ? ` <a class="mu" href="${esc(x.url)}" target="_blank" rel="noopener">открыть ${ico('extlink', 'sm')}</a>` : ''}</h4>
@@ -3655,7 +3894,7 @@ window.admLoad = admLoad;
 window.admPw = admPw;
 window.pwGen = pwGen;
 window.admAcc = admAcc;
-window.admBk = admBk;
+window.admBk = admBk; window.xmvOut = xmvOut;
 window.admBkGet = admBkGet;
 window.repBackup = repBackup;
 

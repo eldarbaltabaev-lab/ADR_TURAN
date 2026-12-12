@@ -731,10 +731,24 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
   // резервные копии при закрытии отчёта (supabase/backups.sql): одна строка на городок и день
   const bkErr = (e) => new Error(/relation|does not exist|PGRST205|schema cache/i.test((e && e.message) || '') ? 'NOTABLE' : (e && e.message) || 'ошибка');
   window.sbBackup = {
-    save: async (day, data) => {
+    save: async (day, data, stat) => {
       if (!sb) throw new Error('нет связи с облаком');
-      const { error } = await sb.from('backups').upsert([{ id: CAMP.id + '_' + day, camp: CAMP.id, day, data }]);
+      const row = { id: CAMP.id + '_' + day, camp: CAMP.id, day, data };
+      let { error } = await sb.from('backups').upsert([stat ? { ...row, stat } : row]);
+      // столбца stat ещё нет (старый backups.sql) — сохраняем копию без сводки
+      if (error && stat && /stat/.test(error.message || '')) ({ error } = await sb.from('backups').upsert([row]));
       if (error) throw bkErr(error);
+    },
+    // сводки дней за период (для «Сводки» и «Койко-дней»): без полной копии, только stat
+    stats: async (from, to) => {
+      if (!sb) throw new Error('нет связи с облаком');
+      let all = [];
+      for (let i = 0; ; i += 500) {
+        const { data, error } = await sb.from('backups').select('id,camp,day,stat').gte('day', from).lte('day', to).order('day', { ascending: true }).range(i, i + 499);
+        if (error) throw /stat/.test(error.message || '') && !/relation|does not exist/.test(error.message || '') ? new Error('NOSTAT') : bkErr(error);
+        all = all.concat(data || []);
+        if (!data || data.length < 500) return all;
+      }
     },
     list: async () => {
       const { data, error } = await sb.from('backups').select('id,camp,day,size,created_by,updated_at').order('day', { ascending: false }).range(0, 299);
