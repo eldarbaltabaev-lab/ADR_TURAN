@@ -77,7 +77,7 @@ function row(e) {
   const bt = !isIn && e.bus && e.bus[CAMP.id];
   const fio = [e.sur, e.name, e.mid].filter(Boolean).join(' ');
   return `<tr class="${e.done ? 'dn' : ''}${ESEL.has(+e.id) ? ' sel' : ''}"><td class="ck">${e.done ? '' : `<input type="checkbox" ${ESEL.has(+e.id) ? 'checked' : ''} onchange="encSel(${e.id},this.checked)">`}</td><td class="mu">${encNo(e)}${encEu(e) && S.tab !== 'euss' ? '<div class="sub" title="У EUSS своя нумерация (отдельный лист на печати)">EUSS</div>' : ''}</td><td style="white-space:nowrap">${bt ? `<b>${esc(bt)}</b><div class="sub">поезд ${esc(e.time) || '—'}</div>` : esc(e.time) || '—'}</td>
-  <td><b>${esc(e.mid ? fio : full(e))}</b>${cpBtn(e)}${e.fd ? ` <span class="c" title="Дата в Travel-календаре — загружено на ${fmtD(e.date)}">в файле ${fmtD(e.fd).slice(0, 5)}</span>` : ''}${e.from && e.from !== CAMP.id ? ` <span class="c" title="Пришла из другого ВГ">из ${esc((CAMP_LIST.find((c) => c.id === e.from) || {}).title || e.from)}</span>` : ''}${e.nf ? ' <span class="c y" title="Нет в ADR и справочнике — написание из файла EUSS, проверьте">нет в ADR</span>' : ''}<div class="sub">${[esc(e.emp), esc(e.comp), e.ru && e.ru !== full(e) ? esc(e.ru) : '', e.out ? 'выезд ' + e.out.split('-').reverse().slice(0, 2).join('.') : ''].filter(Boolean).join(' · ')}</div></td>
+  <td><b${cpd(e) ? ` class="cpd" title="Имя уже скопировано${esc(cpWho(e))}"` : ''}>${esc(e.mid ? fio : full(e))}</b>${cpBtn(e)}${e.fd ? ` <span class="c" title="Дата в Travel-календаре — загружено на ${fmtD(e.date)}">в файле ${fmtD(e.fd).slice(0, 5)}</span>` : ''}${e.from && e.from !== CAMP.id ? ` <span class="c" title="Пришла из другого ВГ">из ${esc((CAMP_LIST.find((c) => c.id === e.from) || {}).title || e.from)}</span>` : ''}${e.nf ? ' <span class="c y" title="Нет в ADR и справочнике — написание из файла EUSS, проверьте">нет в ADR</span>' : ''}<div class="sub">${[esc(e.emp), esc(e.comp), e.ru && e.ru !== full(e) ? esc(e.ru) : '', e.out ? 'выезд ' + e.out.split('-').reverse().slice(0, 2).join('.') : ''].filter(Boolean).join(' · ')}</div></td>
   <td>${roomCell(e)}${st ? `<div style="margin-top:4px">${st}</div>` : ''}</td>
   <td class="act"><div class="ea">${e.done ? `<button class="b s ic" title="Отменить отметку" onclick="undo(${e.id})">${ico('undo', 'sm')}</button>` : isIn ? `<div class="ea-m ea-in"><label class="rdy${e.ready ? ' on' : ''}" title="Комната готова — по отчёту горничных"><input type="checkbox" ${e.ready ? 'checked' : ''} onchange="setReady(${e.id},this.checked)"></label><button class="b s p" onclick="arrive(${e.id})">Приехал</button></div>`
     : `<button class="b s p ea-m" onclick="depart(${e.id})">Уехал</button>`}
@@ -85,7 +85,19 @@ function row(e) {
 }
 // копирование имени в буфер в виде «Имя, Фамилия» (маленькая иконка рядом с именем)
 const cpTxt = (e) => [e.name, e.sur].map((x) => String(x || '').trim()).filter(Boolean).join(', ');
-const cpBtn = (e) => cpTxt(e) ? `<button class="cp" type="button" title="Копировать: ${esc(cpTxt(e))}" onclick="event.stopPropagation();encCopy(${e.id})">${ico('copy', 'sm')}</button>` : '';
+// скопированные имена: отметка хранится в самой записи (e.cp) и видна всем — имя перекрашивается
+const cpd = (e) => !!e.cp;
+const cpWho = (e) => (e.cp ? ' — скопировал(а) ' + (e.cp.by ? uiUser(DB, e.cp.by) : '—') + (e.cp.at ? ', ' + uiHm(e.cp.at) : '') : '');
+const CP_UNDO = [];                                           // отметки этого сеанса — для Ctrl+Z
+function cpMark(id) {
+  mut(() => {
+    const x = DB.enc.find((y) => y.id == id);
+    if (!x || x.cp) return;                                   // уже отмечено — отменять нечего
+    x.cp = { at: new Date().toISOString(), by: window.sbEmail || '' };
+    CP_UNDO.push(x.id);
+  });
+}
+const cpBtn = (e) => cpTxt(e) ? `<button class="cp${cpd(e) ? ' on' : ''}" type="button" title="Копировать: ${esc(cpTxt(e))}${esc(cpWho(e))}" onclick="event.stopPropagation();encCopy(${e.id})">${ico(cpd(e) ? 'check' : 'copy', 'sm')}</button>` : '';
 async function encCopy(id) {
   const e = DB.enc.find((x) => x.id == id), t = e && cpTxt(e);
   if (!t) return;
@@ -94,13 +106,14 @@ async function encCopy(id) {
     const a = document.createElement('textarea'); a.value = t; a.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(a); a.select();
     try { ok = document.execCommand('copy'); } catch (_) {} a.remove();
   }
+  if (ok) cpMark(e.id);
   toast(ok ? 'Скопировано: ' + t : 'Не удалось скопировать');
 }
 // запись, ушедшая в другой ВГ: видна для сведения, отмечать «приехал/уехал» будут там
 function rowVg(e) {
   const fio = [e.sur, e.name, e.mid].filter(Boolean).join(' ');
   return `<tr class="vgr"><td class="ck"></td><td class="mu" title="Переведён в другой ВГ — не нумеруется">—</td><td style="white-space:nowrap">${esc(e.time) || '—'}</td>
-  <td><b>${esc(e.mid ? fio : full(e))}</b>${cpBtn(e)}<div class="sub">${[esc(e.emp), esc(e.comp)].filter(Boolean).join(' · ')}</div></td>
+  <td><b${cpd(e) ? ` class="cpd" title="Имя уже скопировано${esc(cpWho(e))}"` : ''}>${esc(e.mid ? fio : full(e))}</b>${cpBtn(e)}<div class="sub">${[esc(e.emp), esc(e.comp)].filter(Boolean).join(' · ')}</div></td>
   <td><span class="c a">${ico('extlink', 'sm')}${esc(vgT(e.vg))}</span>${e.vgRoom ? `<div class="sub">${esc(e.vgRoom)}</div>` : ''}</td>
   <td class="act"><div class="ea"><button class="b s g ic" title="Вернуть в ${esc(CAMP.title)}" onclick="vgBack(${e.id})">${ico('undo', 'sm')}</button><button class="b s g ic" title="Удалить" onclick="del(${e.id})">${ico('x', 'sm')}</button></div></td></tr>`;
 }
@@ -462,7 +475,7 @@ async function moveCampGo(id, cid) {
   load();
   const e = DB.enc.find((x) => x.id == id), c = CAMP_LIST.find((x) => x.id === cid);
   if (!e || !c) return;
-  const { id: _i, n: _n, done: _d, block: _b, room: _r, pid: _p, snap: _s, ready: _rd, ...rest } = e;
+  const { id: _i, n: _n, done: _d, block: _b, room: _r, pid: _p, snap: _s, ready: _rd, cp: _cp, ...rest } = e;
   const r = await sendToCamp(c, [{ ...rest, from: CAMP.id }]);
   if (r.err) return uiDialog({ title: 'Не удалось перевести', body: `<p>${esc(r.err)}</p><div class="mu">Возможно, нет прав на запись в ${esc(c.title)} — выполните SQL из supabase/enc_cross_camp.sql.</div>`, ok: 'Понятно', cancel: '' });
   mut(() => { if (KEEP_VG) { const x = DB.enc.find((y) => y.id == id); x.vg = cid; x.vgRoom = ''; } else DB.enc = DB.enc.filter((x) => x.id != id); log('Перевод в ' + c.title, `${full(e)} (${e.type === 'in' ? 'прибытие' : 'отправление'} ${e.date})`); });
@@ -475,7 +488,7 @@ async function moveSelGo(cid) {
   if (!c || !L.length) return;
   if (!(window.sbCamp && sbCamp.ok())) return toast('Нет связи с базой — перевод невозможен');
   if (!(await uiDialog({ title: 'Перевести в ' + c.title + '?', body: `<p>Записей: <b>${L.length}</b>. Они уйдут в Enclosement ${esc(c.title)}${KEEP_VG ? ' и останутся здесь с пометкой, без номера' : ' и исчезнут отсюда'}. Номера остальных сдвинутся по порядку.</p>`, ok: 'Перевести' }))) return;
-  const recs = L.map((e) => { const { id: _i, n: _n, done: _d, block: _b, room: _r, pid: _p, snap: _s, ready: _rd, ...rest } = e; return { ...rest, from: CAMP.id }; });
+  const recs = L.map((e) => { const { id: _i, n: _n, done: _d, block: _b, room: _r, pid: _p, snap: _s, ready: _rd, cp: _cp, ...rest } = e; return { ...rest, from: CAMP.id }; });
   const r = await sendToCamp(c, recs);
   if (r.err) return uiDialog({ title: 'Не удалось перевести', body: `<p>${esc(r.err)}</p><div class="mu">Возможно, нет прав на запись в ${esc(c.title)} — выполните SQL из supabase/enc_cross_camp.sql.</div>`, ok: 'Понятно', cancel: '' });
   const ids = new Set(L.map((e) => e.id));
@@ -746,6 +759,18 @@ function pkShow(h) {
 function closePicker() { P.for = null; const pk = document.getElementById('pk'); if (pk) pk.style.display = 'none'; }
 // Esc закрывает верхнее окно: выбор комнаты / Travel (#pk) лежит поверх «Новой записи» (#am).
 // Окно подтверждения (#uidlg) закрывается своим обработчиком — окна под ним не трогаем
+// Ctrl+Z (⌘Z) — снять последнюю свою отметку «скопировано» этого сеанса (кроме ввода в полях — там своя отмена текста)
+document.addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || (e.code !== 'KeyZ' && !/^[zя]$/i.test(e.key))) return;
+  const t = e.target, tag = (t && t.tagName) || '';
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(tag) || (t && t.isContentEditable)) return;
+  if (!CP_UNDO.length) return;
+  e.preventDefault();
+  const id = CP_UNDO.pop();
+  let nm0 = '';
+  mut(() => { const x = DB.enc.find((y) => y.id == id); if (x && x.cp) { delete x.cp; nm0 = full(x); } });
+  toast('Отметка «скопировано» снята' + (nm0 ? ': ' + nm0 : ''));
+});
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   const vis = (id) => { const x = document.getElementById(id); return !!x && x.style.display === 'block'; };
