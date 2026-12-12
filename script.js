@@ -581,7 +581,11 @@ function importXlsx(f) {
           '\n\nЗаселённые позже, которых нет в файле, пропадут. Перед заменой будет скачана резервная копия. Продолжить?')) return;
         backup();
       }
-      Object.values(rooms).forEach((r) => { const o = (DB.rooms || {})[r.key]; if (o && o.st) r.st = o.st; });   // состояние комнаты (уборка, ремонт) — не из файла
+      Object.values(rooms).forEach((r) => { const o = (DB.rooms || {})[r.key]; if (o && o.st) r.st = o.st; if (o && o.last) r.last = o.last; });   // состояние комнаты и её история — не из файла
+      { // кого в файле больше нет в этой комнате — в историю комнаты («по ADR»)
+        const nw = new Set(people.map((x) => x.key + '|' + nmK(nm(x))));
+        DB.people.forEach((p) => { if (!nw.has(p.key + '|' + nmK(nm(p)))) { const to = people.find((x) => nmK(nm(x)) === nmK(nm(p))); uiRoomLeft({ rooms }, p, p.key, to ? 'mv' : 'adr', to ? to.key : ''); } });
+      }
       DB.rooms = rooms;
       deptNorm(Object.values(rooms), people, DB.book || []);           // варианты написания → одно, удалённые — убраны
       DB.depts = deptList([
@@ -1355,10 +1359,19 @@ const MTABS = [
   ['book', 'Брони'],
   ['assign', 'Закрепления'],
   ['cm', 'Комментарии'],
+  ['hist', 'История'],
 ];
 function setMT(t) {
   S.mt = t;
   if (S.open) openRoom(S.open);
+}
+// история комнаты: последние выехавшие (до 3) с датой выезда
+function roomLast(r) {
+  const L = (r && r.last) || [];
+  if (!L.length) return `<div class="empty" style="padding:30px">${ico('clock')}<div>Пока никто не выезжал из этой комнаты</div><div class="mu" style="margin-top:6px">Здесь будут последние 3 жильца и дата их выезда</div></div>`;
+  const how = (x) => x.how === 'mv' ? `переселён${x.to ? ' в ' + kd(x.to) : ''}` : x.how === 'adr' ? 'нет в новом файле ADR' : 'выселен';
+  return `<div class="mu" style="margin-bottom:8px">Последние жильцы (до 3) и дата выезда</div><div class="tw"><table><thead><tr><th>ФИО</th><th>Таб. № · компания</th><th>Заезд</th><th>Выезд</th></tr></thead><tbody>${L.map((x) =>
+    `<tr><td><b>${esc(nm(x))}</b></td><td class="mu">${[esc(x.emp), esc(x.comp)].filter(Boolean).join(' · ') || '—'}</td><td>${x.in ? fdy(x.in) : '—'}</td><td><b>${fdy(uiLocDay(new Date(x.gone)))}</b><div class="sub">${how(x)}</div></td></tr>`).join('')}</tbody></table></div>`;
 }
 function roomTabRes(r, key, res) {
   if (!res.length)
@@ -1558,12 +1571,13 @@ function openRoom(key, tab) {
   const res = DB.people.filter((p) => p.key == key),
     as = DB.assign.filter((a) => a.key == key),
     nb = bk().filter((b) => b.key == key).length;
-  const cnt = { res: `${res.length}/2`, in: '', book: nb || '', assign: as.length || '', cm: cmOpen(key) || '' };
+  const cnt = { res: `${res.length}/2`, in: '', book: nb || '', assign: as.length || '', cm: cmOpen(key) || '', hist: (r.last || []).length || '' };
   const body =
     S.mt == 'cm' ? roomTabCm(r, key)
     : S.mt == 'in' ? roomTabIn(r, key, res)
     : S.mt == 'book' ? roomTabBook(r, key, res)
     : S.mt == 'assign' ? roomTabAssign(r, key, res, as)
+    : S.mt == 'hist' ? roomLast(r)
     : roomTabRes(r, key, res);
   const st = res.length >= 2 ? '<span class="c r">занята</span>' : res.length ? '<span class="c y">1 место свободно</span>' : '<span class="c g">свободна</span>';
   const h = `<div class="mh"><div><h2>Блок ${r.b} · комната ${r.n}</h2><div class="mu">${CAMP.floors === false ? '' : r.f + ' этаж · '}${st}${uiRoomSt(r) ? ` · ${uiRoomStTag(r)}${r.st.r ? ` <span class="mu">${esc(r.st.r)}</span>` : ''}` : ''}</div></div>
@@ -1731,6 +1745,7 @@ async function askMove(p, key) {
   if (!ok) return false;
   if (DB.people.filter((x) => x.key == key).length >= 2) { toast('В комнате ' + kd(key) + ' уже нет мест'); return false; }
   const from = p.key;
+  uiRoomLeft(DB, p, from, 'mv', key);
   p.key = key;
   p.mvFrom = from; p.mvAt = new Date().toISOString();   // для отчёта за день: до 15:00 он ещё в прежней комнате
   delete p.third;
@@ -3435,6 +3450,7 @@ async function otGo(id) {
       body: `<p><b>${esc(nm(p))}</b>: выезд ${fdy(to)}, переселение <b>${kd(p.key)} → ${kd(k)}</b>.</p>` });
     if (!ok) return;
     const from = p.key;
+    uiRoomLeft(DB, p, from, 'mv', k);
     p.key = k; p.mvFrom = from; p.mvAt = new Date().toISOString(); delete p.third;
     p.out = to;
     log('Овертайм', `${nm(p)} до ${to}, переселён ${kd(from)} → ${kd(k)}${n0 ? ' (было до ' + n0 + ')' : ''}`);
