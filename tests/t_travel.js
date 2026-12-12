@@ -13,6 +13,14 @@ const F = path.join(__dirname, 'data', 'Travel_09-10.12.xlsx');
     const n = (v) => /^\d+$/.test(String(v).trim()); let o = 0, i = 0; raw.forEach((r) => { if (n(r[0]) && String(r[1]).trim()) o++; if (n(r[8]) && String(r[9]).trim()) i++; });
     const rows = trParseSheet(wb.Sheets[wb.SheetNames[0]], 'all'); return { o, i, po: rows.filter((r) => r.type === 'out').length, pi: rows.filter((r) => r.type === 'in').length }; });
   H.check('разбор файла: все отправления (№ в колонке A)', ref.po === ref.o, `файл ${ref.o}, сайт ${ref.po}`);
+  // остальные реальные файлы из tests/data (Travel_*.xlsx) — та же сверка
+  for (const f of fs.readdirSync(path.join(__dirname, 'data')).filter((x) => /^Travel_.*\.xlsx$/.test(x) && x !== 'Travel_09-10.12.xlsx')) {
+    fs.copyFileSync(path.join(__dirname, 'data', f), path.join(H.REPO, '_t', 'tr_' + f));
+    const r2 = await p.evaluate(async (u) => { const wb = XLSX.read(await (await fetch(u)).arrayBuffer(), { type: 'array' }); const ws = wb.Sheets[wb.SheetNames[0]]; const raw = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+      const n = (v) => /^\d+$/.test(String(v).trim()); let o = 0, i = 0; raw.forEach((r) => { if (n(r[0]) && String(r[1]).trim()) o++; if (n(r[8]) && String(r[9]).trim()) i++; });
+      const rows = trParseSheet(ws, 'all'); return { o, i, po: rows.filter((r) => r.type === 'out').length, pi: rows.filter((r) => r.type === 'in').length }; }, 'tr_' + f);
+    H.check(`${f}: все отправления и прибытия`, r2.o === r2.po && r2.i === r2.pi, `файл ${r2.o}/${r2.i}, сайт ${r2.po}/${r2.pi}`);
+  }
   H.check('разбор файла: все прибытия (№ в колонке I)', ref.pi === ref.i, `файл ${ref.i}, сайт ${ref.pi}`);
   // строка, где слева дата, а справа человек (и наоборот) — человек не теряется
   const one = await p.evaluate(() => { const ws = XLSX.utils.aoa_to_sheet([['шапка'], ['шапка'], ['шапка'], ['', 'Күн/Дата/Date', 46365, '', '', '', '', '', '', 'Күн/Дата/Date', 46365],
