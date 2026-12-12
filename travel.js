@@ -99,28 +99,15 @@ function trParseSheet(ws, type, from, to) {
   // Начинаем с 3-й строки (индекс 3)
   for (let i = 3; i < raw.length; i++) {
     const r = raw[i];
-    let isHeaderRow = false; // Флаг: является ли эта строка заголовком с датой
-
-    // --- ЛЕВАЯ ЧАСТЬ (ОТПРАВЛЕНИЯ) ---
-    // Ищем строку с датой
-    if (trHead(r[1])) {
-      currentDateOut = trIso(r[2]);
-      isHeaderRow = true; // Это заголовок, людей тут нет
-    }
-    
-    // --- ПРАВАЯ ЧАСТЬ (ПРИБЫТИЯ) ---
-    // Ищем строку с датой
-    if (trHead(r[9])) {
-      currentDateIn = trIso(r[10]);
-      isHeaderRow = true;
-    }
-
-    // Если это была строка с датой — пропускаем её, чтобы не создавать фейкового пассажира
-    if (isHeaderRow) continue;
+    // Левая (отправления) и правая (прибытия) части читаются НЕЗАВИСИМО: строка с датой слева
+    // не должна пропускать человека справа в той же строке (и наоборот).
+    let headL = false, headR = false;
+    if (trHead(r[1])) { currentDateOut = trIso(r[2]); headL = true; }
+    if (trHead(r[9])) { currentDateIn = trIso(r[10]); headR = true; }
 
     // Если в колонке B (индекс 1) есть имя (и это не машина/служебная строка)
     const nameLeft = String(r[1] || '').trim();
-    if (nameLeft && !nameLeft.includes('Көлік') && !nameLeft.includes('Вахта') && !nameLeft.includes('Шығу') && !nameLeft.includes('Без пассажира')) {
+    if (!headL && nameLeft && !nameLeft.includes('Көлік') && !nameLeft.includes('Вахта') && !nameLeft.includes('Шығу') && !nameLeft.includes('Без пассажира')) {
       if (currentDateOut) {
         const { name, sur } = parseFio(nameLeft);
         const { emp, comp } = trCompany(r[2]);
@@ -136,7 +123,7 @@ function trParseSheet(ws, type, from, to) {
 
     // Если в колонке J (индекс 9) есть имя
     const nameRight = String(r[9] || '').trim();
-    if (nameRight && !nameRight.includes('Көлік') && !nameRight.includes('Вахта') && !nameRight.includes('Шығу') && !nameRight.includes('Без пассажира')) {
+    if (!headR && nameRight && !nameRight.includes('Көлік') && !nameRight.includes('Вахта') && !nameRight.includes('Шығу') && !nameRight.includes('Без пассажира')) {
       if (currentDateIn) {
         const { name, sur } = parseFio(nameRight);
         const { emp, comp } = trCompany(r[10]);
