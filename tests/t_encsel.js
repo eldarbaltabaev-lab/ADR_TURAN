@@ -1,0 +1,26 @@
+// Enclosement: галочки и массовый перевод в другой ВГ; номера по порядку — одинаковые на сайте и на печати
+const H = require('./harness');
+(async () => { H.makePages(); const b = await H.launch(); const srv = new H.Server();
+  H.section('Галочки и номера', 'turan');
+  const C = await H.computer(b, srv, 'A');
+  const p = await H.open(C, 'turan', 'enclosement', '', 'ed@test.kz');
+  await p.evaluate(() => { const d = S.date; ['Aidar Abenov', 'Olga Kim', 'Timur Tsoy', 'Dana Omarova', 'Marat Ospanov'].forEach((x, i) => { const [n, s] = x.split(' '); DB.enc.push({ id: newId(), n: i + 1, type: 'in', date: d, time: '0' + (8 + i) + ':00', name: n, sur: s, emp: String(30000 + i), comp: i === 4 ? 'Eurasia Service Solutions' : 'KAL', src: 'file' }); }); save(); render(); });
+  const nums = () => p.evaluate(() => [...document.querySelectorAll('table.enc')[0].querySelectorAll('tbody tr')].map((r) => r.children[1].textContent.trim() + ':' + (r.children[3].querySelector('b').textContent.trim())).join('|'));
+  H.check('5 строк с галочками', (await p.$$eval('table.enc >> nth=0', (t) => t[0].querySelectorAll('tbody input[type=checkbox]').length)) === 5);
+  const ck = (i) => p.click(`table.enc >> nth=0 >> tbody tr >> nth=${i} >> input[type=checkbox]`);
+  await ck(1); await ck(3);
+  let t = await p.textContent('.dsel.float');
+  H.check('панель: отмечено 2, кнопки городков', /Отмечено: 2/.test(t) && /В Permanent/.test(t) && /В Kerege/.test(t), t);
+  await p.click('.dsel.float button:has-text("В Kerege")'); await H.dlg(p, true); await H.settle(p, 500);
+  t = await nums();
+  H.check('после перевода: свои 1..3 по порядку, переведённые без номера внизу', t === '1:Aidar Abenov|2:Timur Tsoy|3:Marat Ospanov|—:Olga Kim|—:Dana Omarova', t);
+  const ke = srv.dump('kerege_enc');
+  H.check('в Kerege ушли 2 записи', ke.length === 2, JSON.stringify(ke.map((x) => x.data?.name || x.name)));
+  const pr = await p.evaluate(() => encPrintHtml('in'));
+  const rows = [...pr.matchAll(/>(\d+)<\/td>\s*<td[^>]*>([^<]+)</g)].map((m) => m[1] + ':' + m[2].trim());
+  H.check('на печати те же номера и без переведённых', /1:Abenov Aidar/.test(rows.join('|')) && /2:Tsoy Timur/.test(rows.join('|')) && /3:Ospanov Marat/.test(rows.join('|')) && !/Kim|Omarova/.test(pr), rows.join('|'));
+  await p.evaluate(() => { vgBack(DB.enc.find((e) => e.name === 'Olga').id); }); await H.settle(p, 200);
+  t = await nums();
+  H.check('вернули в городок — номер на своё место', t === '1:Aidar Abenov|2:Olga Kim|3:Timur Tsoy|4:Marat Ospanov|—:Dana Omarova', t);
+  H.check('без ошибок на странице', !C.errors.length, C.errors.join('\n'));
+  console.log(`\nИтого: ${H.R.ok} ok / ${H.R.fail} fail`); await b.close(); process.exit(H.R.fail ? 1 : 0); })().catch((e) => { console.error(e); process.exit(1); });

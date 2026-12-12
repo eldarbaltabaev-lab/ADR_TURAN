@@ -478,7 +478,7 @@ async function uiEncReport(db, D) {
     const ov = other(e), bus = !isIn && e.bus && e.bus[camp.id];
     const st = ov ? ['→ ' + vgT(e.vg), C.vg, C.vgS] : e.done ? [isIn ? '✓ Заселён' : '✓ Выехал', C.gr, C.grS] : ['Ожидается', C.am, C.amS];
     const room = ov ? e.vgRoom || '' : e.block ? e.block + (e.room ? '-' + e.room : '') : '';
-    const vals = [e.n || j + 1, bus ? bus + (e.time ? ' / ' + e.time : '') : e.time || '', fio(e), e.emp || '', e.comp || '', room, st[0]];
+    const vals = [other(e) ? "" : j + 1, bus ? bus + (e.time ? ' / ' + e.time : '') : e.time || '', fio(e), e.emp || '', e.comp || '', room, st[0]];
     vals.forEach((v, i) => {
       const x = ws.getCell(10 + j, a + i);
       x.value = v; x.border = box;
