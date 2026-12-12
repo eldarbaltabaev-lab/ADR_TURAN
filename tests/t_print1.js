@@ -14,5 +14,9 @@ const H = require('./harness');
     H.check(`${n} отправлений — один лист`, o === 1, o + ' стр.'); }
   await seed(30, true); for (const t of ['in', 'out']) { const n = await pages(t); H.check(`${t === 'in' ? 'прибытие' : 'отправление'}: 15 обычных + 15 EUSS — по одному листу (всего 2)`, n === 2, n + ' стр.'); }
   await seed(90, false); { const n = await pages('in'); H.check('90 человек — несколько листов, мелко не ужимается', n >= 2, n + ' стр.'); }
+  // подрядчик без табельного — в колонке «ТАБ. Номер» название компании
+  await p.evaluate(() => { DB.enc = DB.enc.filter((e) => e.date !== S.date); ['in', 'out'].forEach((t) => { DB.enc.push({ id: newId(), n: 1, type: t, date: S.date, sur: 'Подрядов', name: 'Иван', emp: '', comp: 'ТОО «СтройМонтаж»', done: false }, { id: newId(), n: 2, type: t, date: S.date, sur: 'Штатов', name: 'Пётр', emp: '12345', comp: 'KAL', done: false }); }); save(); });
+  for (const t of ['in', 'out']) { const h = await p.evaluate((t) => encPrintHtml(t), t);
+    H.check(`${t === 'in' ? 'акт ключей' : 'Жөнелту'}: у подрядчика без таб. № — компания, у штатного — таб. №`, /ТОО «СтройМонтаж»/.test(h.replace(/&laquo;|&#171;/g, '«').replace(/&raquo;|&#187;/g, '»').replace(/&quot;/g, '"')) && />12345</.test(h), ''); }
   H.check('без ошибок', !C.errors.length, C.errors.join('\n'));
   console.log(`\nИтого: ${H.R.ok} ok / ${H.R.fail} fail`); await b.close(); process.exit(H.R.fail ? 1 : 0); })().catch((e) => { console.error(e); process.exit(1); });

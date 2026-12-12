@@ -484,6 +484,9 @@ function prC(t, o = {}) {
     `text-align:${o.al || 'left'}`, `vertical-align:${o.va || 'middle'}`, o.fill ? `background:#${o.fill}` : '', o.bd ? `border:${o.bd === 'medium' ? 2 : 1}px solid #000` : '', o.wrap ? 'white-space:pre-wrap' : ''].filter(Boolean).join(';');
   return `<td${o.cs ? ` colspan="${o.cs}"` : ''}${o.rs ? ` rowspan="${o.rs}"` : ''} style="${st}">${esc(t == null ? '' : String(t)).replace(/\n/g, '<br>')}</td>`;
 }
+// «ТАБ. Номер»: у подрядчиков табельного нет — печатаем название компании (мельче, переносом, чтобы влезло в ячейку)
+const prTab = (e, sz) => (e.emp ? prC(e.emp, { sz, b: 1, al: 'center', bd: 'thin' })
+  : prC(e.comp || '', { sz: String(e.comp || '').length > 24 ? 13 : 17, b: 1, al: 'center', bd: 'thin', wrap: 1 }));
 const prR = (h, cells) => `<tr style="height:${h}pt">${cells.join('')}</tr>`;
 // лист: ширины колонок в единицах Excel → пиксели, весь лист уменьшается до ширины A4 (как «вписать по ширине» в Excel)
 // Если лист по высоте чуть больше страницы (например, 30 человек и последний уходит на 2-й лист) — уменьшаем, чтобы
@@ -509,7 +512,7 @@ function encPrintHtml(type) {
       prR(27.75, [prC(PR_ACT, { cs: 5, rs: 5, sz: 13, al: 'center', va: 'top', wrap: 1 })]) + prR(27.75, []) + prR(27.75, []) + prR(27.75, []) + prR(27.75, []) +
       prR(23.25, [prC('', { f: T, sz: 14, b: 1 }), prC('Дата заезда:', { f: T, sz: 14, b: 1, al: 'right' }), prC(D, { f: T, sz: 14, b: 1, al: 'center' }), prC(''), prC('')]);
     const body = prR(48, [th('№'), th('Ф.И.О Жильца '), th('ТАБ. Номер ', 19), th('Подпись'), th('Комната')]) +
-      main.map((e) => prR(39, [prC(e.n, { sz: 22, b: 1, al: 'center', bd: 'thin' }), prC(fio(e), { sz: 22, b: 1, i: 1, bd: 'thin' }), prC(e.emp || '', { sz: 19, b: 1, al: 'center', bd: 'thin' }),
+      main.map((e) => prR(39, [prC(e.n, { sz: 22, b: 1, al: 'center', bd: 'thin' }), prC(fio(e), { sz: 22, b: 1, i: 1, bd: 'thin' }), prTab(e, 19),
         prC('', { sz: 36, b: 1, al: 'center', bd: 'thin' }), prC('', { bd: 'thin' })])).join('');
     pages.push(prSheet([8, 84.57, 60.71, 18.57, 16], head, body));
   }
@@ -518,7 +521,7 @@ function encPrintHtml(type) {
     const body = prR(59.25, [prC('ЖӨНЕЛТУ/ ОТПРАВЛЕНИЕ/ DEPARTURE', { cs: 4, sz: 25, b: 1, al: 'center', fill: R, bd: 'medium' })]) +
       prR(28.5, [prC('', { sz: 20, b: 1, fill: R, bd: 'medium' }), prC('Дата выезда:', { sz: 20, b: 1, al: 'right', fill: R, bd: 'medium' }), prC(D, { sz: 20, b: 1, al: 'center', fill: R, bd: 'medium' }), prC('', { sz: 20, b: 1, fill: R, bd: 'medium' })]) +
       prR(31.5, [h('№'), h('Ф.И.О Жильца '), h('ТАБ. Номер '), h('Подпись')]) +
-      main.map((e) => prR(46.5, [prC(e.n, { sz: 22, b: 1, al: 'center', bd: 'thin' }), prC(fio(e), { sz: 22, b: 1, i: 1, bd: 'thin' }), prC(e.emp || '', { sz: 22, b: 1, al: 'center', bd: 'thin' }), prC('', { sz: 22, b: 1, bd: 'thin' })])).join('');
+      main.map((e) => prR(46.5, [prC(e.n, { sz: 22, b: 1, al: 'center', bd: 'thin' }), prC(fio(e), { sz: 22, b: 1, i: 1, bd: 'thin' }), prTab(e, 22), prC('', { sz: 22, b: 1, bd: 'thin' })])).join('');
     pages.push(prSheet([15.14, 81, 71.29, 28.57], '', body));
   }
   if (eu.length && isIn) {                           // «Заезд EUSS»

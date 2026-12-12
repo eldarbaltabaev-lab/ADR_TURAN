@@ -1514,7 +1514,7 @@ function roomTabBook(r, key, res) {
     <div class="bar bk-who" style="margin:0 0 10px"><button class="pill ${S.bkCo ? '' : 'on'}" onclick="S.bkCo=false;openRoom('${key}','book')">На человека</button><button class="pill ${S.bkCo ? 'on' : ''}" onclick="S.bkCo=true;openRoom('${key}','book')">На компанию</button></div>
     ${S.bkCo ? `<div class="mu" style="margin-bottom:8px">Места в комнате держатся за компанией. ФИО и таб. № сотрудника спросим при заселении по брони.</div>` : nameFinder('bk')}
     <div class="grid3">
-      ${S.bkCo ? fld('Мест', `<select id="bq">${[1, 2].map((n) => `<option value="${n}" ${n === Math.max(1, Math.min(2, 2 - res.length)) ? 'selected' : ''}>${n}</option>`).join('')}</select>`) : `${fld('Табельный номер', `<input id="be" placeholder="Enter — найти" onkeydown="if(event.key==='Enter')fillBook()">`)}
+      ${S.bkCo ? fld('Мест', `<select id="bq">${[1, 2].map((n) => `<option value="${n}" ${n === Math.max(1, Math.min(2, 2 - res.length)) ? 'selected' : ''}>${n}</option>`).join('')}</select>`) : `${fld('Табельный номер', `<input id="be" placeholder="Enter — найти" onkeydown="if(event.key==='Enter')fillBook()" onchange="if(!$('#bn').value.trim())fillBook()">`)}
       ${fld('Имя', '<input id="bn">')}
       ${fld('Фамилия', '<input id="bu">')}`}
       ${fld('Компания', `<input id="bc" list="co-l" autocomplete="off">${coDatalist()}`)}
@@ -1579,14 +1579,34 @@ function openRoom(key, tab) {
   $('#ov').classList.add('on');
 }
 
-// поиск человека по табельному: проживающие → брони → закрепления → рейтинг
+// поиск человека по табельному: проживающие → брони → справочник / закрепления → рейтинг → список активных.
+// Справочник важнее закрепления ADR: если в ADR под этим таб. № записан другой человек, берём того, кого видно на
+// странице «Сотрудники» (иначе бронь подставляла чужое ФИО и казалось, что сотрудник «не находится»)
 function findByEmp(emp) {
   const e = normEmp(emp);
   if (!e) return null;
   const m = (x) => normEmp(x.emp) === e;
-  const a = DB.people.find(m) || bk().find(m) ? null : DB.assign.find(m);
-  if (a) return { ...a, comp: asgComp(a) };                                  // в закреплении ADR нет компании — подставляем
-  return DB.people.find(m) || bk().find(m) || staffByEmp(e) || Object.values(rts()).find(m) || actByEmp(e) || null;
+  const lv = DB.people.find(m) || bk().find(m);
+  if (lv) return lv;
+  const s = staffByEmp(e) || actByEmp(e), a = DB.assign.find(m);
+  if (a && (!s || nmK(nm(a)) === nmK(nm(s)))) return { ...a, comp: asgComp(a) || s?.comp || '' };   // в закреплении ADR нет компании — подставляем
+  return s || Object.values(rts()).find(m) || staffRows().find((r) => normEmp(r.emp) === e) || null;
+}
+// поиск по ФИО (строка списка, форма брони без таб. №): как на странице «Сотрудники» — латиница / кириллица,
+// любой порядок слов, отчество не мешает. Возвращает человека, только если он один такой
+function findByName(text) {
+  const T = new Set(String(text || '').split(/[\s,.;]+/).map(uiNrm).filter(Boolean));
+  if (T.size < 2) return null;
+  const has = (s, two) => { const W = String(s || '').split(/[\s-]+/).map(uiNrm).filter(Boolean); const L = two ? W.slice(0, 2) : W; return L.length >= 2 && L.every((w) => T.has(w)); };
+  const F = new Map();
+  staffRows().forEach((r) => {
+    if (!has(r.name + ' ' + r.sur) && !has(r.s?.f, 1) && !has(r.act?.f, 1)) return;
+    const k = normEmp(r.emp) || nmK(r.name + ' ' + r.sur);
+    if (!F.has(k)) F.set(k, r);
+  });
+  if (F.size !== 1) return null;
+  const r = [...F.values()][0];
+  return (r.emp && findByEmp(r.emp)) || { name: r.name, sur: r.sur, emp: r.emp, comp: r.comp, dept: r.p?.dept || '', shift: r.a?.shift || r.p?.shift || '' };
 }
 async function lookupEmp(e) {
   if (e.key !== 'Enter') return;
@@ -2588,9 +2608,17 @@ function delBook(id) {
   DB.book = bk().filter((b) => b.id != id);
   refresh();
 }
-function fillBook() {
-  const p = findByEmp($('#be').value);
-  if (!p) return toast('Табельный № не найден');
+async function fillBook() {
+  const emp = $('#be').value.trim();
+  if (!emp) return;
+  let p = findByEmp(emp);
+  // нет в этом городке — среди жильцов других городков, как при заселении
+  if (!p && window.sbCamp && sbCamp.ok()) {
+    try { await uiXPeople(); } catch (er) {}
+    p = (XC.L || []).find((x) => normEmp(x.emp) === normEmp(emp)) || null;
+    if (!$('#bn')) return;
+  }
+  if (!p) return toast('Табельный № не найден — найдите по ФИО или заполните вручную');
   $('#bn').value = p.name || ''; $('#bu').value = p.sur || ''; $('#bc').value = p.comp || '';
   if (p.dept) $('#bd').value = p.dept;
   if (p.shift) $('#bs').value = p.shift;
@@ -2789,8 +2817,8 @@ function bkParse(line) {
   let emp = '', words = [];
   (parts.length > 1 ? parts : line.split(/\s+/)).forEach((x) => { if (!emp && /^\d{3,}$/.test(x.replace(/\s/g, ''))) emp = x.replace(/\s/g, ''); else words.push(...x.split(/\s+/)); });
   words = words.filter((w) => !/^\d+[.)]?$/.test(w));            // номер строки «1.» — не часть имени
-  const f = emp ? findByEmp(emp) : null;
-  if (f && (f.name || f.sur)) return { emp, name: f.name || '', sur: f.sur || '', dept: f.dept || '', found: true };
+  const f = (emp && findByEmp(emp)) || (words.length > 1 && findByName(words.join(' ')));
+  if (f && (f.name || f.sur)) return { emp: emp || f.emp || '', name: f.name || '', sur: f.sur || '', dept: f.dept || '', found: true };
   if (!words.length) return null;
   return { emp, sur: words[0], name: words.slice(1).join(' '), dept: '' };
 }
