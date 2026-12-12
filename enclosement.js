@@ -486,9 +486,14 @@ function prC(t, o = {}) {
 }
 const prR = (h, cells) => `<tr style="height:${h}pt">${cells.join('')}</tr>`;
 // лист: ширины колонок в единицах Excel → пиксели, весь лист уменьшается до ширины A4 (как «вписать по ширине» в Excel)
+// Если лист по высоте чуть больше страницы (например, 30 человек и последний уходит на 2-й лист) — уменьшаем, чтобы
+// всё уместилось на одну страницу A4; совсем длинные списки (мельче 55% — уже не читается) идут на несколько страниц.
+const PR_W = 740, PR_H = 1040;                        // область печати A4 при полях 6/4 мм, px (с запасом)
 function prSheet(widths, head, body) {
   const px = widths.map((w) => Math.round(w * 7 + 5)), tot = px.reduce((x, y) => x + y, 0);
-  return `<section style="zoom:${(780 / tot).toFixed(4)}"><table style="width:${tot}px"><colgroup>${px.map((w) => `<col style="width:${w}px">`).join('')}</colgroup>${head ? `<thead>${head}</thead>` : ''}<tbody>${body}</tbody></table></section>`;
+  const hpx = [...(head + body).matchAll(/height:([\d.]+)pt/g)].reduce((a, m) => a + +m[1] * 4 / 3 + 1, 0);
+  const zw = PR_W / tot, zh = PR_H / hpx, z = zh < zw && zh >= zw * 0.55 ? zh : zw;
+  return `<section style="zoom:${z.toFixed(4)}"><table style="width:${tot}px"><colgroup>${px.map((w) => `<col style="width:${w}px">`).join('')}</colgroup>${head ? `<thead>${head}</thead>` : ''}<tbody>${body}</tbody></table></section>`;
 }
 function encPrintHtml(type) {
   const isIn = type === 'in', D = fmtD(S.date);
