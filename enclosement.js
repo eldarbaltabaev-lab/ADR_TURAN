@@ -72,14 +72,15 @@ function roomChip(e) {
 function row(e) {
   if (vgOf(e)) return rowVg(e);
   const isIn = e.type === 'in';
-  const st = e.done ? `<span class="c g">${isIn ? 'заселён' : 'выехал'}</span>` : isIn ? roomChip(e) : '';
+  const st = e.done ? `<span class="c g">${isIn ? 'заселён' : 'выехал'}</span>` : isIn ? (e.ready ? '<span class="c g" title="Отметка сотрудника по отчёту горничных">✓ комната готова</span> ' : '') + roomChip(e) : '';
   // отправление: время автобуса из этого городка (если есть в листе), ниже — время поезда
   const bt = !isIn && e.bus && e.bus[CAMP.id];
   const fio = [e.sur, e.name, e.mid].filter(Boolean).join(' ');
   return `<tr class="${e.done ? 'dn' : ''}${ESEL.has(+e.id) ? ' sel' : ''}"><td class="ck">${e.done ? '' : `<input type="checkbox" ${ESEL.has(+e.id) ? 'checked' : ''} onchange="encSel(${e.id},this.checked)">`}</td><td class="mu">${encNo(e)}${encEu(e) && S.tab !== 'euss' ? '<div class="sub" title="У EUSS своя нумерация (отдельный лист на печати)">EUSS</div>' : ''}</td><td style="white-space:nowrap">${bt ? `<b>${esc(bt)}</b><div class="sub">поезд ${esc(e.time) || '—'}</div>` : esc(e.time) || '—'}</td>
   <td><b>${esc(e.mid ? fio : full(e))}</b>${cpBtn(e)}${e.fd ? ` <span class="c" title="Дата в Travel-календаре — загружено на ${fmtD(e.date)}">в файле ${fmtD(e.fd).slice(0, 5)}</span>` : ''}${e.from && e.from !== CAMP.id ? ` <span class="c" title="Пришла из другого ВГ">из ${esc((CAMP_LIST.find((c) => c.id === e.from) || {}).title || e.from)}</span>` : ''}${e.nf ? ' <span class="c y" title="Нет в ADR и справочнике — написание из файла EUSS, проверьте">нет в ADR</span>' : ''}<div class="sub">${[esc(e.emp), esc(e.comp), e.ru && e.ru !== full(e) ? esc(e.ru) : '', e.out ? 'выезд ' + e.out.split('-').reverse().slice(0, 2).join('.') : ''].filter(Boolean).join(' · ')}</div></td>
   <td>${roomCell(e)}${st ? `<div style="margin-top:4px">${st}</div>` : ''}</td>
-  <td class="act"><div class="ea">${e.done ? `<button class="b s ic" title="Отменить отметку" onclick="undo(${e.id})">${ico('undo', 'sm')}</button>` : `<button class="b s p ea-m" onclick="${isIn ? 'arrive' : 'depart'}(${e.id})">${isIn ? 'Приехал' : 'Уехал'}</button>`}
+  <td class="act"><div class="ea">${e.done ? `<button class="b s ic" title="Отменить отметку" onclick="undo(${e.id})">${ico('undo', 'sm')}</button>` : isIn ? `<div class="ea-m ea-in"><label class="rdy${e.ready ? ' on' : ''}" title="Комната готова — по отчёту горничных"><input type="checkbox" ${e.ready ? 'checked' : ''} onchange="setReady(${e.id},this.checked)"></label><button class="b s p" onclick="arrive(${e.id})">Приехал</button></div>`
+    : `<button class="b s p ea-m" onclick="depart(${e.id})">Уехал</button>`}
   ${e.done ? '' : `<button class="b s g ic" title="Перевести в другой ВГ" onclick="moveCamp(${e.id})">${ico('extlink', 'sm')}</button>`}<button class="b s g ic" title="Редактировать" onclick="editEnc(${e.id})">${ico('edit', 'sm')}</button><button class="b s g ic" title="Удалить" onclick="del(${e.id})">${ico('x', 'sm')}</button></div></td></tr>`;
 }
 // копирование имени в буфер в виде «Имя, Фамилия» (маленькая иконка рядом с именем)
@@ -103,6 +104,10 @@ function rowVg(e) {
   <td><span class="c a">${ico('extlink', 'sm')}${esc(vgT(e.vg))}</span>${e.vgRoom ? `<div class="sub">${esc(e.vgRoom)}</div>` : ''}</td>
   <td class="act"><div class="ea"><button class="b s g ic" title="Вернуть в ${esc(CAMP.title)}" onclick="vgBack(${e.id})">${ico('undo', 'sm')}</button><button class="b s g ic" title="Удалить" onclick="del(${e.id})">${ico('x', 'sm')}</button></div></td></tr>`;
 }
+// отметка «комната готова» (сотрудники ставят по отчётам горничных); у заселённых не показывается
+function setReady(id, on) {
+  mut(() => { const e = DB.enc.find((x) => x.id == id); if (!e) return; if (on) e.ready = true; else delete e.ready; log(on ? 'Комната готова' : 'Комната не готова', `${full(e)}${e.block ? ' · ' + e.block + (e.room ? '-' + e.room : '') : ''} (прибытие ${e.date})`); });
+}
 function vgBack(id) { mut(() => { const e = DB.enc.find((x) => x.id == id); if (e) { delete e.vg; delete e.vgRoom; } }); toast('Запись снова в ' + CAMP.title); }
 const fmtD = (d) => d.split('-').reverse().join('.');
 const WD = ['воскресенье', 'понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота'];
@@ -118,7 +123,8 @@ function render() {
   const tbl = (t, title, ic) => {
     const L = ev.filter((e) => e.type === t).sort((a, b) => !!vgOf(a) - !!vgOf(b) || encEu(a) - encEu(b));
     const sl = encSelable(t), allOn = sl.length && sl.every((e) => ESEL.has(+e.id));
-    return `<section><h3>${ico(ic, 'sm')}${title} <span class="cnt">${L.length}</span></h3><div class="tw"><table class="enc"><thead><tr><th class="ck">${sl.length ? `<input type="checkbox" title="Отметить все" ${allOn ? 'checked' : ''} onchange="encSelAll('${t}',this.checked)">` : ''}</th><th style="width:42px">№</th><th style="width:76px">Время</th><th>ФИО</th><th>Комната</th><th style="width:108px"></th></tr></thead><tbody>${L.map(row).join('') || `<tr><td colspan="6" class="mu" style="text-align:center;padding:32px">${all.length ? 'Ничего не найдено' : 'Нет записей'}</td></tr>`}</tbody></table></div></section>`;
+    const rd = t === 'in' ? L.filter((e) => !vgOf(e) && !e.done) : [], nr = rd.filter((e) => e.ready).length;
+    return `<section><h3>${ico(ic, 'sm')}${title} <span class="cnt">${L.length}</span>${rd.length ? ` <span class="c ${nr === rd.length ? 'g' : ''}" style="margin-left:8px;font-weight:500;text-transform:none;letter-spacing:0" title="Отметка «комната готова» у ожидающих прибытия">комнат готово: ${nr} из ${rd.length}</span>` : ''}</h3><div class="tw"><table class="enc"><thead><tr><th class="ck">${sl.length ? `<input type="checkbox" title="Отметить все" ${allOn ? 'checked' : ''} onchange="encSelAll('${t}',this.checked)">` : ''}</th><th style="width:42px">№</th><th style="width:76px">Время</th><th>ФИО</th><th>Комната</th><th style="width:108px"></th></tr></thead><tbody>${L.map(row).join('') || `<tr><td colspan="6" class="mu" style="text-align:center;padding:32px">${all.length ? 'Ничего не найдено' : 'Нет записей'}</td></tr>`}</tbody></table></div></section>`;
   };
   const isToday = S.date === today();
   const impEu = `<button class="b p" onclick="openEuss()">${ico('up', 'sm')}Импорт перевахтовки EUSS</button>`;
@@ -450,7 +456,7 @@ async function moveCampGo(id, cid) {
   load();
   const e = DB.enc.find((x) => x.id == id), c = CAMP_LIST.find((x) => x.id === cid);
   if (!e || !c) return;
-  const { id: _i, n: _n, done: _d, block: _b, room: _r, pid: _p, snap: _s, ...rest } = e;
+  const { id: _i, n: _n, done: _d, block: _b, room: _r, pid: _p, snap: _s, ready: _rd, ...rest } = e;
   const r = await sendToCamp(c, [{ ...rest, from: CAMP.id }]);
   if (r.err) return uiDialog({ title: 'Не удалось перевести', body: `<p>${esc(r.err)}</p><div class="mu">Возможно, нет прав на запись в ${esc(c.title)} — выполните SQL из supabase/enc_cross_camp.sql.</div>`, ok: 'Понятно', cancel: '' });
   mut(() => { if (KEEP_VG) { const x = DB.enc.find((y) => y.id == id); x.vg = cid; x.vgRoom = ''; } else DB.enc = DB.enc.filter((x) => x.id != id); log('Перевод в ' + c.title, `${full(e)} (${e.type === 'in' ? 'прибытие' : 'отправление'} ${e.date})`); });
@@ -463,7 +469,7 @@ async function moveSelGo(cid) {
   if (!c || !L.length) return;
   if (!(window.sbCamp && sbCamp.ok())) return toast('Нет связи с базой — перевод невозможен');
   if (!(await uiDialog({ title: 'Перевести в ' + c.title + '?', body: `<p>Записей: <b>${L.length}</b>. Они уйдут в Enclosement ${esc(c.title)}${KEEP_VG ? ' и останутся здесь с пометкой, без номера' : ' и исчезнут отсюда'}. Номера остальных сдвинутся по порядку.</p>`, ok: 'Перевести' }))) return;
-  const recs = L.map((e) => { const { id: _i, n: _n, done: _d, block: _b, room: _r, pid: _p, snap: _s, ...rest } = e; return { ...rest, from: CAMP.id }; });
+  const recs = L.map((e) => { const { id: _i, n: _n, done: _d, block: _b, room: _r, pid: _p, snap: _s, ready: _rd, ...rest } = e; return { ...rest, from: CAMP.id }; });
   const r = await sendToCamp(c, recs);
   if (r.err) return uiDialog({ title: 'Не удалось перевести', body: `<p>${esc(r.err)}</p><div class="mu">Возможно, нет прав на запись в ${esc(c.title)} — выполните SQL из supabase/enc_cross_camp.sql.</div>`, ok: 'Понятно', cancel: '' });
   const ids = new Set(L.map((e) => e.id));

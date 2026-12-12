@@ -1,0 +1,31 @@
+// Enclosement: галочка «комната готова» рядом с «Приехал» (данные вымышленные)
+const H = require('./harness'), path = require('path');
+(async () => { H.makePages(); const b = await H.launch(); const srv = new H.Server();
+  H.section('Комната готова', 'turan');
+  const C = await H.computer(b, srv, 'A', { width: 1440, height: 900 }), C2 = await H.computer(b, srv, 'B');
+  const p = await H.open(C, 'turan', 'enclosement', '', 'ed@test.kz');
+  await p.evaluate(() => mut(() => { [['Aidar', 'Abenov', 'A1', '101'], ['Olga', 'Kim', 'A1', '102'], ['Timur', 'Tsoy', '', '']].forEach(([name, sur, block, room], i) =>
+    DB.enc.push({ id: newId(), n: i + 1, type: 'in', date: S.date, time: '08:00', name, sur, emp: '', comp: 'KAL', block, room, done: false }));
+    DB.enc.push({ id: newId(), n: 1, type: 'out', date: S.date, time: '20:00', name: 'Marat', sur: 'Ospanov', emp: '', comp: 'KAL', block: '', room: '', done: false }); }));
+  await H.settle(p, 300);
+  const cnt = (t) => p.$$eval(`table.enc >> nth=${t}`, (x) => x[0].querySelectorAll('label.rdy input').length);
+  H.check('галочка у каждого прибытия, у отправлений нет', (await cnt(0)) === 3 && (await cnt(1)) === 0);
+  let h = await p.textContent('table.enc >> nth=0 >> xpath=..'); h = await p.evaluate(() => document.querySelectorAll('section h3')[0].textContent);
+  H.check('в заголовке «комнат готово: 0 из 3»', /комнат готово: 0 из 3/.test(h), h);
+  await p.click('table.enc >> nth=0 >> tbody tr >> nth=0 >> label.rdy input'); await H.settle(p, 400);
+  const st = await p.evaluate(() => ({ r: DB.enc.find((e) => e.sur === 'Abenov').ready, h: document.querySelectorAll('section h3')[0].textContent, row: document.querySelector('table.enc tbody tr').textContent }));
+  H.check('отметка сохранена, в строке «✓ комната готова», 1 из 3', st.r === true && /комната готова/.test(st.row) && /1 из 3/.test(st.h), st.h);
+  await p.screenshot({ path: path.join(__dirname, 'out', 'enc_ready.png') });
+  const sv = srv.dump('enc').map((x) => x.data || x).find((e) => e.sur === 'Abenov');
+  H.check('ушло на сервер', sv && sv.ready === true);
+  const q = await H.open(C2, 'turan', 'enclosement', '', 'ed2@test.kz'); await H.settle(q, 500);
+  H.check('другой компьютер видит галочку', await q.evaluate(() => !!document.querySelector('table.enc tbody tr label.rdy input').checked));
+  const hist = await p.evaluate(() => JSON.stringify(DB.hist.slice(-3)));
+  H.check('в истории «Комната готова»', /Комната готова/.test(hist));
+  await p.click('table.enc >> nth=0 >> tbody tr >> nth=0 >> label.rdy input'); await H.settle(p, 300);
+  H.check('снять отметку', await p.evaluate(() => !DB.enc.find((e) => e.sur === 'Abenov').ready));
+  await p.evaluate(() => setReady(DB.enc.find((e) => e.sur === 'Kim').id, true));
+  await p.evaluate(() => { const e = DB.enc.find((x) => x.sur === 'Kim'); mergeEnc(DB.enc, [{ type: 'in', date: e.date, name: 'Olga', sur: 'Kim', emp: '', time: '09:00', comp: 'KAL' }]); });
+  H.check('повторный импорт файла не сбрасывает отметку', await p.evaluate(() => DB.enc.find((e) => e.sur === 'Kim').ready === true && DB.enc.filter((e) => e.sur === 'Kim').length === 1));
+  H.check('без ошибок', !C.errors.length && !C2.errors.length, C.errors.concat(C2.errors).join('\n'));
+  console.log(`\nИтого: ${H.R.ok} ok / ${H.R.fail} fail`); await b.close(); process.exit(H.R.fail ? 1 : 0); })().catch((e) => { console.error(e); process.exit(1); });
