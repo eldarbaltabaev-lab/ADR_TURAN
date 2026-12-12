@@ -39,11 +39,14 @@ let NO = null;
 function encNos() {
   if (NO && NO.d === S.date && NO.L === DB.enc && NO.len === DB.enc.length && NO.sig === encSig()) return NO.m;
   const m = new Map();
-  ['in', 'out'].forEach((t) => DB.enc.filter((e) => e.date === S.date && !e.del && e.type === t && !vgOf(e)).sort((a, b) => (a.n || 0) - (b.n || 0)).forEach((e, i) => m.set(e.id, i + 1)));
+  // EUSS — своя нумерация с 1 (отдельный лист на печати), остальные — своя
+  ['in', 'out'].forEach((t) => [false, true].forEach((eu) => DB.enc.filter((e) => e.date === S.date && !e.del && e.type === t && !vgOf(e) && encEu(e) === eu)
+    .sort((a, b) => (a.n || 0) - (b.n || 0)).forEach((e, i) => m.set(e.id, i + 1))));
   NO = { d: S.date, L: DB.enc, len: DB.enc.length, sig: encSig(), m };
   return m;
 }
-const encSig = () => DB.enc.reduce((a, e) => a + (e.date === S.date ? (e.del ? 'd' : '') + (e.vg || '') + (e.n || 0) + ',' : ''), '');
+const encEu = (e) => /eurasia\s*service|(^|[^a-z])euss([^a-z]|$)/i.test(String(e.comp || ''));
+const encSig = () => DB.enc.reduce((a, e) => a + (e.date === S.date ? (e.del ? 'd' : '') + (e.vg || '') + (e.n || 0) + (encEu(e) ? 'e' : '') + ',' : ''), '');
 const encNo = (e) => (vgOf(e) ? '' : encNos().get(e.id) || '');
 // отметка галочками для массового перевода в другой ВГ
 const ESEL = new Set();
@@ -73,7 +76,7 @@ function row(e) {
   // отправление: время автобуса из этого городка (если есть в листе), ниже — время поезда
   const bt = !isIn && e.bus && e.bus[CAMP.id];
   const fio = [e.sur, e.name, e.mid].filter(Boolean).join(' ');
-  return `<tr class="${e.done ? 'dn' : ''}${ESEL.has(+e.id) ? ' sel' : ''}"><td class="ck">${e.done ? '' : `<input type="checkbox" ${ESEL.has(+e.id) ? 'checked' : ''} onchange="encSel(${e.id},this.checked)">`}</td><td class="mu">${encNo(e)}</td><td style="white-space:nowrap">${bt ? `<b>${esc(bt)}</b><div class="sub">поезд ${esc(e.time) || '—'}</div>` : esc(e.time) || '—'}</td>
+  return `<tr class="${e.done ? 'dn' : ''}${ESEL.has(+e.id) ? ' sel' : ''}"><td class="ck">${e.done ? '' : `<input type="checkbox" ${ESEL.has(+e.id) ? 'checked' : ''} onchange="encSel(${e.id},this.checked)">`}</td><td class="mu">${encNo(e)}${encEu(e) && S.tab !== 'euss' ? '<div class="sub" title="У EUSS своя нумерация (отдельный лист на печати)">EUSS</div>' : ''}</td><td style="white-space:nowrap">${bt ? `<b>${esc(bt)}</b><div class="sub">поезд ${esc(e.time) || '—'}</div>` : esc(e.time) || '—'}</td>
   <td><b>${esc(e.mid ? fio : full(e))}</b>${cpBtn(e)}${e.fd ? ` <span class="c" title="Дата в Travel-календаре — загружено на ${fmtD(e.date)}">в файле ${fmtD(e.fd).slice(0, 5)}</span>` : ''}${e.from && e.from !== CAMP.id ? ` <span class="c" title="Пришла из другого ВГ">из ${esc((CAMP_LIST.find((c) => c.id === e.from) || {}).title || e.from)}</span>` : ''}${e.nf ? ' <span class="c y" title="Нет в ADR и справочнике — написание из файла EUSS, проверьте">нет в ADR</span>' : ''}<div class="sub">${[esc(e.emp), esc(e.comp), e.ru && e.ru !== full(e) ? esc(e.ru) : '', e.out ? 'выезд ' + e.out.split('-').reverse().slice(0, 2).join('.') : ''].filter(Boolean).join(' · ')}</div></td>
   <td>${roomCell(e)}${st ? `<div style="margin-top:4px">${st}</div>` : ''}</td>
   <td class="act"><div class="ea">${e.done ? `<button class="b s ic" title="Отменить отметку" onclick="undo(${e.id})">${ico('undo', 'sm')}</button>` : `<button class="b s p ea-m" onclick="${isIn ? 'arrive' : 'depart'}(${e.id})">${isIn ? 'Приехал' : 'Уехал'}</button>`}
@@ -113,7 +116,7 @@ function render() {
   const I = own.filter((e) => e.type === 'in'), O = own.filter((e) => e.type === 'out');
   const di = I.filter((e) => e.done).length, dout = O.filter((e) => e.done).length;
   const tbl = (t, title, ic) => {
-    const L = ev.filter((e) => e.type === t).sort((a, b) => !!vgOf(a) - !!vgOf(b));
+    const L = ev.filter((e) => e.type === t).sort((a, b) => !!vgOf(a) - !!vgOf(b) || encEu(a) - encEu(b));
     const sl = encSelable(t), allOn = sl.length && sl.every((e) => ESEL.has(+e.id));
     return `<section><h3>${ico(ic, 'sm')}${title} <span class="cnt">${L.length}</span></h3><div class="tw"><table class="enc"><thead><tr><th class="ck">${sl.length ? `<input type="checkbox" title="Отметить все" ${allOn ? 'checked' : ''} onchange="encSelAll('${t}',this.checked)">` : ''}</th><th style="width:42px">№</th><th style="width:76px">Время</th><th>ФИО</th><th>Комната</th><th style="width:108px"></th></tr></thead><tbody>${L.map(row).join('') || `<tr><td colspan="6" class="mu" style="text-align:center;padding:32px">${all.length ? 'Ничего не найдено' : 'Нет записей'}</td></tr>`}</tbody></table></div></section>`;
   };
@@ -506,11 +509,26 @@ const prR = (h, cells) => `<tr style="height:${h}pt">${cells.join('')}</tr>`;
 // Если лист по высоте чуть больше страницы (например, 30 человек и последний уходит на 2-й лист) — уменьшаем, чтобы
 // всё уместилось на одну страницу A4; совсем длинные списки (мельче 55% — уже не читается) идут на несколько страниц.
 const PR_W = 740, PR_H = 1040;                        // область печати A4 при полях 6/4 мм, px (с запасом)
-function prSheet(widths, head, body) {
+function prSheet(widths, head, body, fit) {
   const px = widths.map((w) => Math.round(w * 7 + 5)), tot = px.reduce((x, y) => x + y, 0);
   const hpx = [...(head + body).matchAll(/height:([\d.]+)pt/g)].reduce((a, m) => a + +m[1] * 4 / 3 + 1, 0);
-  const zw = PR_W / tot, zh = PR_H / hpx, z = zh < zw && zh >= zw * 0.55 ? zh : zw;
+  const zw = PR_W / tot, zh = PR_H / hpx, z = fit ? Math.min(zw, zh) : zh < zw && zh >= zw * 0.55 ? zh : zw;
   return `<section style="zoom:${z.toFixed(4)}"><table style="width:${tot}px"><colgroup>${px.map((w) => `<col style="width:${w}px">`).join('')}</colgroup>${head ? `<thead>${head}</thead>` : ''}<tbody>${body}</tbody></table></section>`;
+}
+// «Строк на листе» (окно печати): пусто — авто (как раньше), число — каждый лист со своей шапкой, не больше N строк
+const prRows = () => { const v = parseInt(localStorage.getItem('encPrRows:' + CAMP.id), 10); return v >= 5 && v <= 80 ? v : 0; };
+const prHpx = (h) => [...h.matchAll(/height:([\d.]+)pt/g)].reduce((a, m) => a + +m[1] * 4 / 3 + 1, 0);
+function prPages(widths, title, cols, rows, thead) {
+  let n = prRows();
+  if (!n) {                                          // авто: почти влезает — уменьшаем на один лист, иначе листы по столько строк, сколько читаемо влезает
+    const tot = widths.map((w) => Math.round(w * 7 + 5)).reduce((x, y) => x + y, 0), zw = PR_W / tot;
+    const all = prHpx(title + cols + rows.join(''));
+    if (PR_H / all >= zw * 0.55 || !rows.length) return [thead ? prSheet(widths, title, cols + rows.join('')) : prSheet(widths, '', title + cols + rows.join(''))];
+    n = Math.max(5, Math.floor((PR_H / zw - prHpx(title + cols)) / (prHpx(rows.join('')) / rows.length)));
+  }
+  const out = [];
+  for (let i = 0; i < rows.length; i += n) out.push(prSheet(widths, '', title + cols + rows.slice(i, i + n).join(''), true));
+  return out;
 }
 function encPrintHtml(type) {
   const isIn = type === 'in', D = fmtD(S.date);
@@ -525,36 +543,36 @@ function encPrintHtml(type) {
       prR(21, [prC(''), prC(''), prC(D, { f: T, sz: 14, b: 1, al: 'center' }), prC(''), prC('')]) +
       prR(27.75, [prC(PR_ACT, { cs: 5, rs: 5, sz: 13, al: 'center', va: 'top', wrap: 1 })]) + prR(27.75, []) + prR(27.75, []) + prR(27.75, []) + prR(27.75, []) +
       prR(23.25, [prC('', { f: T, sz: 14, b: 1 }), prC('Дата заезда:', { f: T, sz: 14, b: 1, al: 'right' }), prC(D, { f: T, sz: 14, b: 1, al: 'center' }), prC(''), prC('')]);
-    const body = prR(48, [th('№'), th('Ф.И.О Жильца '), th('ТАБ. Номер ', 19), th('Подпись'), th('Комната')]) +
-      main.map((e) => prR(39, [prC(e.n, { sz: 22, b: 1, al: 'center', bd: 'thin' }), prC(fio(e), { sz: 22, b: 1, i: 1, bd: 'thin' }), prTab(e, 19),
-        prC('', { sz: 36, b: 1, al: 'center', bd: 'thin' }), prC('', { bd: 'thin' })])).join('');
-    pages.push(prSheet([8, 84.57, 60.71, 18.57, 16], head, body));
+    const cols = prR(48, [th('№'), th('Ф.И.О Жильца '), th('ТАБ. Номер ', 19), th('Подпись'), th('Комната')]);
+    const rows = main.map((e) => prR(39, [prC(e.n, { sz: 22, b: 1, al: 'center', bd: 'thin' }), prC(fio(e), { sz: 22, b: 1, i: 1, bd: 'thin' }), prTab(e, 19),
+        prC('', { sz: 36, b: 1, al: 'center', bd: 'thin' }), prC('', { bd: 'thin' })]));
+    pages.push(...prPages([8, 84.57, 60.71, 18.57, 16], head, cols, rows, true));
   }
   if (main.length && !isIn) {                        // «ЖӨНЕЛТУ/ ОТПРАВЛЕНИЕ/ DEPARTURE»
     const R = 'FF0000', h = (t) => prC(t, { sz: 22, b: 1, al: 'center', fill: R, bd: 'medium' });
-    const body = prR(59.25, [prC('ЖӨНЕЛТУ/ ОТПРАВЛЕНИЕ/ DEPARTURE', { cs: 4, sz: 25, b: 1, al: 'center', fill: R, bd: 'medium' })]) +
-      prR(28.5, [prC('', { sz: 20, b: 1, fill: R, bd: 'medium' }), prC('Дата выезда:', { sz: 20, b: 1, al: 'right', fill: R, bd: 'medium' }), prC(D, { sz: 20, b: 1, al: 'center', fill: R, bd: 'medium' }), prC('', { sz: 20, b: 1, fill: R, bd: 'medium' })]) +
-      prR(31.5, [h('№'), h('Ф.И.О Жильца '), h('ТАБ. Номер '), h('Подпись')]) +
-      main.map((e) => prR(46.5, [prC(e.n, { sz: 22, b: 1, al: 'center', bd: 'thin' }), prC(fio(e), { sz: 22, b: 1, i: 1, bd: 'thin' }), prTab(e, 22), prC('', { sz: 22, b: 1, bd: 'thin' })])).join('');
-    pages.push(prSheet([15.14, 81, 71.29, 28.57], '', body));
+    const title = prR(59.25, [prC('ЖӨНЕЛТУ/ ОТПРАВЛЕНИЕ/ DEPARTURE', { cs: 4, sz: 25, b: 1, al: 'center', fill: R, bd: 'medium' })]) +
+      prR(28.5, [prC('', { sz: 20, b: 1, fill: R, bd: 'medium' }), prC('Дата выезда:', { sz: 20, b: 1, al: 'right', fill: R, bd: 'medium' }), prC(D, { sz: 20, b: 1, al: 'center', fill: R, bd: 'medium' }), prC('', { sz: 20, b: 1, fill: R, bd: 'medium' })]);
+    const cols = prR(31.5, [h('№'), h('Ф.И.О Жильца '), h('ТАБ. Номер '), h('Подпись')]);
+    const rows = main.map((e) => prR(46.5, [prC(e.n, { sz: 22, b: 1, al: 'center', bd: 'thin' }), prC(fio(e), { sz: 22, b: 1, i: 1, bd: 'thin' }), prTab(e, 22), prC('', { sz: 22, b: 1, bd: 'thin' })]));
+    pages.push(...prPages([15.14, 81, 71.29, 28.57], title, cols, rows));
   }
   if (eu.length && isIn) {                           // «Заезд EUSS»
     const B = '00B0F0', h = (t, sz = 25) => prC(t, { sz, b: 1, al: 'center', fill: B, bd: 'medium' });
-    const body = prR(59.25, [prC('КЕЛУ/ ПРИБЫТИЕ/ ARRIVAL', { cs: 4, f: 'Amasis MT Pro Black', sz: 35, b: 1, al: 'center', fill: B, bd: 'medium' })]) +
+    const title = prR(59.25, [prC('КЕЛУ/ ПРИБЫТИЕ/ ARRIVAL', { cs: 4, f: 'Amasis MT Pro Black', sz: 35, b: 1, al: 'center', fill: B, bd: 'medium' })]) +
       prR(59.25, [prC('', { sz: 25, b: 1, fill: B, bd: 'medium' }), prC('ТОО EURASIA SERVICE SOLUTIONS', { cs: 3, sz: 35, b: 1, al: 'center', fill: B, bd: 'medium' })]) +
-      prR(38.25, [prC('', { sz: 20, b: 1, fill: B, bd: 'medium' }), prC('Дата заезда:', { sz: 20, b: 1, al: 'right', fill: B, bd: 'medium' }), prC('', { sz: 20, b: 1, fill: B, bd: 'medium' }), prC(D, { f: 'Times New Roman', sz: 14, b: 1, al: 'center', fill: B, bd: 'medium' })]) +
-      prR(49.5, [h('№', 22), h('Ф.И.О Жильца '), h('Компания'), h('Подпись')]) +
-      eu.map((e) => prR(43.5, [prC(e.n, { sz: 25, b: 1, al: 'center', bd: 'medium' }), prC(fio(e), { sz: 24, b: 1, i: 1, bd: 'medium' }), prC('EUSS', { sz: 24, b: 1, i: 1, al: 'center', bd: 'medium' }), prC('', { sz: 22, b: 1, al: 'center', bd: 'medium' })])).join('');
-    pages.push(prSheet([12.14, 95.43, 51.14, 40.29], '', body));
+      prR(38.25, [prC('', { sz: 20, b: 1, fill: B, bd: 'medium' }), prC('Дата заезда:', { sz: 20, b: 1, al: 'right', fill: B, bd: 'medium' }), prC('', { sz: 20, b: 1, fill: B, bd: 'medium' }), prC(D, { f: 'Times New Roman', sz: 14, b: 1, al: 'center', fill: B, bd: 'medium' })]);
+    const cols = prR(49.5, [h('№', 22), h('Ф.И.О Жильца '), h('Компания'), h('Подпись')]);
+    const rows = eu.map((e) => prR(43.5, [prC(e.n, { sz: 25, b: 1, al: 'center', bd: 'medium' }), prC(fio(e), { sz: 24, b: 1, i: 1, bd: 'medium' }), prC('EUSS', { sz: 24, b: 1, i: 1, al: 'center', bd: 'medium' }), prC('', { sz: 22, b: 1, al: 'center', bd: 'medium' })]));
+    pages.push(...prPages([12.14, 95.43, 51.14, 40.29], title, cols, rows));
   }
   if (eu.length && !isIn) {                          // «ЖӨНЕЛТУ EUSS выезд»
     const O = 'FFC000', h = (t, sz = 26) => prC(t, { sz, b: 1, al: 'center', fill: O, bd: 'medium' });
-    const body = prR(40.5, [prC('ЖӨНЕЛТУ/ ОТПРАВЛЕНИЕ/ DEPARTURE', { cs: 4, f: 'Aptos ExtraBold', sz: 25, b: 1, al: 'center', fill: O, bd: 'medium' })]) +
+    const title = prR(40.5, [prC('ЖӨНЕЛТУ/ ОТПРАВЛЕНИЕ/ DEPARTURE', { cs: 4, f: 'Aptos ExtraBold', sz: 25, b: 1, al: 'center', fill: O, bd: 'medium' })]) +
       prR(33, [prC('', { sz: 24, b: 1, fill: O, bd: 'medium' }), prC('ТОО EURASIA SERVICE SOLUTIONS', { cs: 3, sz: 25, b: 1, al: 'center', fill: O, bd: 'medium' })]) +
-      prR(32.25, [prC('', { sz: 24, b: 1, fill: O, bd: 'medium' }), prC('Дата выезда:', { sz: 20, b: 1, al: 'right', fill: O, bd: 'medium' }), prC('', { sz: 24, b: 1, fill: O, bd: 'medium' }), prC(D, { sz: 24, b: 1, al: 'center', fill: O, bd: 'medium' })]) +
-      prR(34.5, [h('№', 24), h('Ф.И.О Жильца '), h('Компания'), h('Подпись')]) +
-      eu.map((e) => prR(43.5, [prC(e.n, { sz: 24, b: 1, al: 'center', bd: 'thin' }), prC(fio(e), { sz: 24, b: 1, i: 1, bd: 'thin' }), prC('EUSS', { sz: 24, b: 1, i: 1, al: 'center', bd: 'medium' }), prC('', { sz: 36, b: 1, al: 'center', bd: 'thin' })])).join('');
-    pages.push(prSheet([10, 106.14, 38.29, 35.57], '', body));
+      prR(32.25, [prC('', { sz: 24, b: 1, fill: O, bd: 'medium' }), prC('Дата выезда:', { sz: 20, b: 1, al: 'right', fill: O, bd: 'medium' }), prC('', { sz: 24, b: 1, fill: O, bd: 'medium' }), prC(D, { sz: 24, b: 1, al: 'center', fill: O, bd: 'medium' })]);
+    const cols = prR(34.5, [h('№', 24), h('Ф.И.О Жильца '), h('Компания'), h('Подпись')]);
+    const rows = eu.map((e) => prR(43.5, [prC(e.n, { sz: 24, b: 1, al: 'center', bd: 'thin' }), prC(fio(e), { sz: 24, b: 1, i: 1, bd: 'thin' }), prC('EUSS', { sz: 24, b: 1, i: 1, al: 'center', bd: 'medium' }), prC('', { sz: 36, b: 1, al: 'center', bd: 'thin' })]));
+    pages.push(...prPages([10, 106.14, 38.29, 35.57], title, cols, rows));
   }
   if (!pages.length) return '';
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${isIn ? 'Прибытие' : 'Отправление'} ${D}</title><style>
@@ -579,12 +597,14 @@ function encPrint(type) {
   d.open(); d.write(html); d.close();
   setTimeout(() => { f.contentWindow.focus(); f.contentWindow.print(); }, 200);
 }
+function prSetRows(v) { try { if (+v) localStorage.setItem('encPrRows:' + CAMP.id, String(+v)); else localStorage.removeItem('encPrRows:' + CAMP.id); } catch (e) {} }
 function openPrint() {
   let pk = document.getElementById('pk');
   if (!pk) { pk = document.createElement('div'); pk.id = 'pk'; pk.className = 'pk'; pk.onclick = (e) => { if (e.target === pk) closePicker(); }; document.body.appendChild(pk); }
   const all = DB.enc.filter((e) => e.date === S.date && !e.del && !vgOf(e)), n = (t) => all.filter((e) => e.type === t).length;   // переведённые в другой ВГ не печатаются
   pk.innerHTML = `<div class="pkb" style="max-width:460px"><div class="row"><b class="big">Печать за ${fmtD(S.date)}</b><button class="b g ic ro-ok" style="margin-left:auto" title="Закрыть" onclick="closePicker()">${ico('x')}</button></div>
-    <div class="mu" style="margin-bottom:12px">Листы для подписи: все, кроме EUSS, — на одном листе, EUSS — на отдельном. Номера — как в Enclosement.</div>
+    <div class="mu" style="margin-bottom:12px">Листы для подписи: все, кроме EUSS, — на одном листе, EUSS — на отдельном, со своей нумерацией с 1. Номера — как в Enclosement.</div>
+    <label class="fld" style="margin-bottom:12px"><span>Строк на листе</span><select id="pr-n" onchange="prSetRows(this.value)">${['', 15, 20, 25, 30, 35, 40, 50].map((v) => `<option value="${v}" ${String(prRows() || '') === String(v) ? 'selected' : ''}>${v || 'Авто — уместить на лист, если почти влезает'}</option>`).join('')}${prRows() && ![15, 20, 25, 30, 35, 40, 50].includes(prRows()) ? `<option selected>${prRows()}</option>` : ''}</select></label>
     <div class="row" style="gap:8px"><button class="b p ro-ok" onclick="encPrint('in')" ${n('in') ? '' : 'disabled'}>${ico('bus', 'sm')}Прибытие (${n('in')})</button>
     <button class="b p ro-ok" onclick="encPrint('out')" ${n('out') ? '' : 'disabled'}>${ico('out', 'sm')}Отправление (${n('out')})</button></div></div>`;
   pk.style.display = 'block';

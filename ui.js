@@ -421,7 +421,11 @@ async function uiEncReport(db, D) {
   const L = (db.enc || []).filter((e) => e.date === D && !e.del);
   const fio = (e) => [e.sur, e.name, e.mid].filter(Boolean).join(' ');
   const other = (e) => e.vg && e.vg !== camp.id;
-  const part = (t) => L.filter((e) => e.type === t).sort((a, b) => !!other(a) - !!other(b) || (a.n || 0) - (b.n || 0));
+  // EUSS — после остальных и со своей нумерацией с 1 (как на сайте и на печати)
+  const eu = (e) => /eurasia\s*service|(^|[^a-z])euss([^a-z]|$)/i.test(String(e.comp || ''));
+  const part = (t) => L.filter((e) => e.type === t).sort((a, b) => !!other(a) - !!other(b) || eu(a) - eu(b) || (a.n || 0) - (b.n || 0));
+  const NO = new Map();
+  ['in', 'out'].forEach((t) => [false, true].forEach((x) => part(t).filter((e) => !other(e) && eu(e) === x).forEach((e, i) => NO.set(e, i + 1))));
   const I = part('in'), O = part('out');
   const own = (A) => A.filter((e) => !other(e)), done = (A) => own(A).filter((e) => e.done).length;
 
@@ -480,7 +484,7 @@ async function uiEncReport(db, D) {
     const ov = other(e), bus = !isIn && e.bus && e.bus[camp.id];
     const st = ov ? ['→ ' + vgT(e.vg), C.vg, C.vgS] : e.done ? [isIn ? '✓ Заселён' : '✓ Выехал', C.gr, C.grS] : ['Ожидается', C.am, C.amS];
     const room = ov ? e.vgRoom || '' : e.block ? e.block + (e.room ? '-' + e.room : '') : '';
-    const vals = [other(e) ? "" : j + 1, bus ? bus + (e.time ? ' / ' + e.time : '') : e.time || '', fio(e), e.emp || '', e.comp || '', room, st[0]];
+    const vals = [other(e) ? '' : NO.get(e), bus ? bus + (e.time ? ' / ' + e.time : '') : e.time || '', fio(e), e.emp || '', e.comp || '', room, st[0]];
     vals.forEach((v, i) => {
       const x = ws.getCell(10 + j, a + i);
       x.value = v; x.border = box;
