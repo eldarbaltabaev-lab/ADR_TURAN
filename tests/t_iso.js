@@ -37,6 +37,26 @@ const H = require('./harness'), fs = require('fs'), ExcelJS = require('exceljs')
   await H.importFile(p, 'importXlsx', 'iso_p.xlsx'); await H.dlg(p, true).catch(() => {}); await H.settle(p, 1500);
   t = await p.evaluate((P) => P.map((x) => { const q = DB.people.find((y) => y.name === x.name && y.sur === x.sur); return q && q.comp + '#' + q.emp; }).join('|'), P);
   H.check('повторный импорт: компании и таб. № сохранены из прежних записей', t === 'ТОО Справочник#7777|ТОО Список#8888|ТОО Позже#9999', t);
+  // компания есть, таб. № нет (метка до исправления) — таб. № из списка активных по ФИО
+  t = await p.evaluate((P) => { const q = DB.people.find((y) => y.name === P[1].name && y.sur === P[1].sur); q.emp = ''; ACT = { v: '3', at: '', by: '', file: '', n: 1, L: [['8888', P[1].name, P[1].sur, 'ТОО Список', '', '']] }; ACT_IX = null; isoFill(); return q.emp; }, P);
+  H.check('у изолированного с компанией, но без таб. № — таб. № дозаполнен', t === '8888', t);
+  // вернулся с изоляции: кнопка в окне комнаты снимает метку
+  const key0 = await p.evaluate((P) => DB.people.find((y) => y.name === P[0].name && y.sur === P[0].sur).key, P);
+  await p.evaluate((k) => openRoom(k), key0); await H.settle(p, 200);
+  const nb = () => p.evaluate(() => document.querySelectorAll('#md button').length && [...document.querySelectorAll('#md .res')].filter((r) => /Вернулся с изоляции/.test(r.textContent)).length);
+  const n0 = await nb();
+  await p.click('#md .res:has-text("' + P[0].sur + '") button:has-text("Вернулся с изоляции")'); await H.settle(p, 300);
+  const n1 = await nb();
+  t = await p.evaluate((P) => { const q = DB.people.find((y) => y.name === P[0].name && y.sur === P[0].sur); const r = [...document.querySelectorAll('#md .res')].find((x) => x.textContent.includes(P[0].sur)); return [q.key, q.iso || '', q.isoKey || '', q.comp, /на изоляции|Вернулся/.test(r ? r.textContent : '?')].join('|'); }, P);
+  H.check('«Вернулся с изоляции»: метка снята, комната и компания те же, у него кнопки больше нет', t === key0 + '|||ТОО Справочник|false' && n1 === n0 - 1, t + ' кнопок ' + n0 + '→' + n1);
+  t = await p.evaluate(() => (DB.hist || []).slice(0, 3).map((h) => h.a + ': ' + h.d).find((x) => /Изоляция/.test(x)) || '');
+  H.check('в истории — «вернулся» с прежней меткой', /вернулся в .*было: на изоляции: медпункт · ключи не сдал/.test(t), t);
+  // снова на изоляцию — через «Редактировать»: Туран, ключи не сдал
+  await p.evaluate((P) => editPerson(DB.people.find((y) => y.name === P[0].name && y.sur === P[0].sur).id), P);
+  await p.selectOption('#ep_iso', 'turan'); await p.check('#ep_isok');
+  await p.evaluate((P) => savePerson(DB.people.find((y) => y.name === P[0].name && y.sur === P[0].sur).id), P); await H.settle(p, 200);
+  t = await p.evaluate((P) => { const q = DB.people.find((y) => y.name === P[0].name && y.sur === P[0].sur); return [q.iso, q.isoKey, q.isoRaw, uiIsoTxt(q)].join('|'); }, P);
+  H.check('«Редактировать» → изоляция Туран + ключи: метка и пометка для выгрузки', t === 'turan|true|изоляция Туран ключ|на изоляции: Туран · ключи не сдал', t);
   // Кереге: «изоляция» вместо имени — отметка комнаты «место человека на изоляции», а не департамент
   fs.copyFileSync(H.DATA + 'ADR_KEREGE_10.12.xlsx', H.REPO + '/_t/iso_k.xlsx');
   const k = await H.open(C, 'kerege', 'index', 'board', 'ed@test.kz'); k.on('pageerror', (e) => errs.push(e.message));
