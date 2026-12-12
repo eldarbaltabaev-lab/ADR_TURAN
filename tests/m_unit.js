@@ -53,7 +53,7 @@ const IDX = [
   ['Рабочий день (15:00)', '00:00 — тот же день', "uiClockDay(new Date('2026-12-10T00:00:00'))", '2026-12-10'],
   ['Рабочий день (15:00)', '31.12 16:00 → 01.01 следующего года', "uiClockDay(new Date('2026-12-31T16:00:00'))", '2027-01-01'],
   ['Рабочий день (15:00)', 'закрытый отчёт задаёт рабочий день', "(()=>{const o=DB.repDay;DB.repDay={d:'2030-05-05',closed:{}};const v=uiOpDay();DB.repDay=o;return v})()", '2030-05-05'],
-  ['Рабочий день (15:00)', 'без закрытий — по часам', "(()=>{const o=DB.repDay;delete DB.repDay;const v=uiOpDay()===uiClockDay();DB.repDay=o;return v})()", true],
+  ['Рабочий день (15:00)', 'без закрытий — календарная дата, сам после 15:00 не переходит', "(()=>{const o=DB.repDay;delete DB.repDay;const v=uiOpDay()===uiIso(new Date());DB.repDay=o;return v})()", true],
   ['Рабочий день (15:00)', 'граница дня без закрытия — 15:00', "(()=>{const o=DB.repDay;delete DB.repDay;const v=uiCut('2026-12-09')===new Date('2026-12-09T15:00:00').toISOString();DB.repDay=o;return v})()", true],
   ['Рабочий день (15:00)', 'граница дня = время закрытия отчёта', "(()=>{const o=DB.repDay;DB.repDay={d:'2026-12-10',closed:{'2026-12-09':'2026-12-09T11:20:00.000Z'}};const v=uiCut('2026-12-09');DB.repDay=o;return v})()", '2026-12-09T11:20:00.000Z'],
   ['Рабочий день (15:00)', 'подпись периода без закрытий', "(()=>{const o=DB.repDay;delete DB.repDay;const v=uiDayRange('2026-12-09');DB.repDay=o;return v})()", '08.12 15:00 — 09.12 15:00'],

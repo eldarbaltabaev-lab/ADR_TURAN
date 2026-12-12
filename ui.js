@@ -283,7 +283,7 @@ function staySet(db, p, v) {
 // ───────── РАБОЧИЙ ДЕНЬ ─────────
 // Рабочий день меняет ответственный кнопкой «Закрыть отчёт» на дашборде: DB.repDay = { d — текущий рабочий день,
 // closed — { день: когда закрыт } }. Изменение сразу приходит всем компьютерам городка (kv 'repDay').
-// Пока отчёт ни разу не закрывали — по часам: до 15:00 это 9-е число, после 15:00 — уже 10-е.
+// Пока отчёт ни разу не закрывали — сегодняшняя календарная дата; после 15:00 день сам не меняется.
 const UI_CUT = 15;
 const uiIso = (d) => new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 const uiRep = () => (typeof DB !== 'undefined' && DB && DB.repDay) || null;
@@ -292,9 +292,11 @@ function uiClockDay(d) {
   if (x.getHours() >= UI_CUT) x.setDate(x.getDate() + 1);
   return uiIso(x);
 }
+// Сам по часам рабочий день НЕ меняется: только кнопкой «Закрыть отчёт». Пока отчёт ни разу не закрывали — календарная дата.
 function uiOpDay(d) {
-  const r = !d && uiRep();
-  return r && r.d ? r.d : uiClockDay(d);
+  if (d) return uiClockDay(d);
+  const r = uiRep();
+  return r && r.d ? r.d : uiIso(new Date());
 }
 // момент закрытия рабочего дня D — как ISO-строка для сравнения с отметками времени:
 // когда отчёт закрыли кнопкой, иначе D 15:00 по местному времени

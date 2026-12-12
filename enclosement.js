@@ -15,7 +15,7 @@ function load() {
 const save = () => { if (window.sbRole === 'viewer') { if (window.sbRevert) sbRevert(); else load(); toast('Режим просмотра: изменять данные нельзя'); return; } try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch (e) { alert('⚠ Не удалось сохранить данные (память браузера переполнена). Скачайте резервную копию в «Проживание → Данные».'); } if (window.sbPush) sbPush(); };
 const mut = (fn) => { load(); fn(); save(); render(); };
 const iso = (d) => new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
-const today = () => uiOpDay();                     // рабочий день: после 15:00 — уже завтрашнее число
+const today = () => uiOpDay();                     // рабочий день: меняется только кнопкой «Закрыть отчёт»
 const shiftDay = (s, n) => { const d = new Date(s + 'T00:00:00'); d.setDate(d.getDate() + n); return iso(d); };
 const toast = (m) => { const t = $('#toast'); t.textContent = m; t.style.display = 'block'; setTimeout(() => (t.style.display = 'none'), 2500); };
 // история изменений: кто, когда, что (ui.js → uiLog)
@@ -560,7 +560,7 @@ function encPrint(type) {
 function openPrint() {
   let pk = document.getElementById('pk');
   if (!pk) { pk = document.createElement('div'); pk.id = 'pk'; pk.className = 'pk'; pk.onclick = (e) => { if (e.target === pk) closePicker(); }; document.body.appendChild(pk); }
-  const all = DB.enc.filter((e) => e.date === S.date && !e.del), n = (t) => all.filter((e) => e.type === t).length;
+  const all = DB.enc.filter((e) => e.date === S.date && !e.del && !vgOf(e)), n = (t) => all.filter((e) => e.type === t).length;   // переведённые в другой ВГ не печатаются
   pk.innerHTML = `<div class="pkb" style="max-width:460px"><div class="row"><b class="big">Печать за ${fmtD(S.date)}</b><button class="b g ic ro-ok" style="margin-left:auto" title="Закрыть" onclick="closePicker()">${ico('x')}</button></div>
     <div class="mu" style="margin-bottom:12px">Листы для подписи: все, кроме EUSS, — на одном листе, EUSS — на отдельном. Номера — как в Enclosement.</div>
     <div class="row" style="gap:8px"><button class="b p ro-ok" onclick="encPrint('in')" ${n('in') ? '' : 'disabled'}>${ico('bus', 'sm')}Прибытие (${n('in')})</button>
