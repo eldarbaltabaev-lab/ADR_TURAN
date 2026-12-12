@@ -581,7 +581,11 @@ function importXlsx(f) {
           '\n\nЗаселённые позже, которых нет в файле, пропадут. Перед заменой будет скачана резервная копия. Продолжить?')) return;
         backup();
       }
-      Object.values(rooms).forEach((r) => { const o = (DB.rooms || {})[r.key]; if (o && o.st) r.st = o.st; });   // состояние комнаты (уборка, ремонт) — не из файла
+      Object.values(rooms).forEach((r) => { const o = (DB.rooms || {})[r.key]; if (o && o.st) r.st = o.st; if (o && o.last) r.last = o.last; });   // состояние комнаты и её история — не из файла
+      { // кого в файле больше нет в этой комнате — в историю комнаты («по ADR»)
+        const nw = new Set(people.map((x) => x.key + '|' + nmK(nm(x))));
+        DB.people.forEach((p) => { if (!nw.has(p.key + '|' + nmK(nm(p)))) { const to = people.find((x) => nmK(nm(x)) === nmK(nm(p))); uiRoomLeft({ rooms }, p, p.key, to ? 'mv' : 'adr', to ? to.key : ''); } });
+      }
       DB.rooms = rooms;
       deptNorm(Object.values(rooms), people, DB.book || []);           // варианты написания → одно, удалённые — убраны
       DB.depts = deptList([
@@ -1355,10 +1359,19 @@ const MTABS = [
   ['book', 'Брони'],
   ['assign', 'Закрепления'],
   ['cm', 'Комментарии'],
+  ['hist', 'История'],
 ];
 function setMT(t) {
   S.mt = t;
   if (S.open) openRoom(S.open);
+}
+// история комнаты: последние выехавшие (до 3) с датой выезда
+function roomLast(r) {
+  const L = (r && r.last) || [];
+  if (!L.length) return `<div class="empty" style="padding:30px">${ico('clock')}<div>Пока никто не выезжал из этой комнаты</div><div class="mu" style="margin-top:6px">Здесь будут последние 3 жильца и дата их выезда</div></div>`;
+  const how = (x) => x.how === 'mv' ? `переселён${x.to ? ' в ' + kd(x.to) : ''}` : x.how === 'adr' ? 'нет в новом файле ADR' : 'выселен';
+  return `<div class="mu" style="margin-bottom:8px">Последние жильцы (до 3) и дата выезда</div><div class="tw"><table><thead><tr><th>ФИО</th><th>Таб. № · компания</th><th>Заезд</th><th>Выезд</th></tr></thead><tbody>${L.map((x) =>
+    `<tr><td><b>${esc(nm(x))}</b></td><td class="mu">${[esc(x.emp), esc(x.comp)].filter(Boolean).join(' · ') || '—'}</td><td>${x.in ? fdy(x.in) : '—'}</td><td><b>${fdy(uiLocDay(new Date(x.gone)))}</b><div class="sub">${how(x)}</div></td></tr>`).join('')}</tbody></table></div>`;
 }
 function roomTabRes(r, key, res) {
   if (!res.length)
@@ -1419,6 +1432,9 @@ function nameSources() {
   DB.people.forEach((p) => add('live', p, { p, key: p.key }));
   (DB.left || []).slice().reverse().forEach((p) => add('left', p, { gone: p.gone, key: p.key }));
   (DB.staff || []).forEach((s) => add('staff', { name: s.n, sur: s.s, emp: s.e, comp: s.c }, { f: s.f, sk: s.k, sw: s.w, sx: s.x }));
+  // закрепления ADR: правильные имя, фамилия и компания (раньше в поиске их не было — находилась запись из рейтинга
+  // или старой брони, где ФИО целиком в «Имени» и нет компании)
+  (DB.assign || []).forEach((a) => { if (!isCompanySlot(a)) add('asg', { ...a, comp: asgComp(a) }, { key: a.key }); });
   if (ACT.L.length) actIx().O.forEach((x) => add('act', x.p, { f: x.f, ad: x.dept }));
   bk().forEach((b) => add('book', b, { key: b.key, from: b.from }));
   Object.values(rts()).forEach((r) => add('rate', r));
@@ -1427,7 +1443,28 @@ function nameSources() {
   (XC.L || []).forEach((p) => add('xc', p, { xt: p.xt, key: p.key }));
   const R = new Map(rotPlan().map((r) => [rotKey(r), r]));
   out.forEach((x) => { if (x.src !== 'live' && x.src !== 'xc') x.rp = R.get(rotKey(x)); });
-  return out;
+  return nfFix(out, nk);
+}
+// неполные записи (фамилии нет — ФИО целиком в «Имени», нет компании или таб. №) дополняются из записи того же человека,
+// где всё есть (проживающий, закрепление ADR, справочник, список активных); повторы одного человека — убираются
+function nfFix(out, nk) {
+  const full = (x) => !!(x.name && x.sur);
+  const G = new Map();
+  out.forEach((x) => { if (!full(x)) return; const e = normEmp(x.emp), k = nk(x); if (e && !G.has('e' + e)) G.set('e' + e, x); if (!G.has(k)) G.set(k, x); });
+  out.forEach((x) => {
+    if (x.src === 'live' || x.src === 'xc') return;
+    const e = normEmp(x.emp), g = (e && G.get('e' + e)) || G.get(nk(x));
+    if (!g || g === x) return;
+    if (!full(x)) { x.name = g.name; x.sur = g.sur; }
+    x.comp = x.comp || g.comp; x.emp = x.emp || g.emp; x.dept = x.dept || g.dept; x.shift = x.shift || g.shift;
+  });
+  const seen = new Set(), withE = new Set(out.filter((x) => normEmp(x.emp)).map(nk));
+  return out.filter((x) => {
+    if (x.src === 'live' || x.src === 'xc') return true;
+    const e = normEmp(x.emp), k = e ? 'e' + e : nk(x);
+    if (seen.has(k) || (!e && withE.has(nk(x)))) return false;                // тот же человек уже есть (с таб. №)
+    seen.add(k); return true;
+  });
 }
 function nameSearch(q) {
   return nameSources().map((x) => ({ ...x, sc: uiFind(q, nm(x) + ' ' + (x.f || '') + ' ' + x.emp + ' ' + x.comp) }))
@@ -1442,6 +1479,7 @@ function nfWhere0(x) {
   if (x.src === 'rot') return `<span class="c">выехал ${fd(x.left)}</span>`;
   if (x.src === 'left') return `<span class="c">выехал ${fdt(x.gone)}${x.key ? ' из ' + kd(x.key) : ''}</span>`;
   if (x.src === 'book') return `<span class="c y">бронь ${kd(x.key)} с ${fd(x.from)}</span>`;
+  if (x.src === 'asg') return `<span class="c a">закреплён ${kd(x.key)}</span>`;
   if (x.src === 'act') return `<span class="c">список активных${x.ad ? ' · ' + esc(x.ad) : ''}</span>`;
   if (x.src === 'staff') return `<span class="c a">справочник${x.sk ? ' · закреплён ' + kd(x.sk) : x.sw && x.sw !== CAMP.id ? ' · ' + esc(campT(x.sw)) : ''}${x.sx ? ' · ' + esc(x.sx) : ''}</span>`;
   return '<span class="c">был в лагере (рейтинг)</span>';
@@ -1558,12 +1596,13 @@ function openRoom(key, tab) {
   const res = DB.people.filter((p) => p.key == key),
     as = DB.assign.filter((a) => a.key == key),
     nb = bk().filter((b) => b.key == key).length;
-  const cnt = { res: `${res.length}/2`, in: '', book: nb || '', assign: as.length || '', cm: cmOpen(key) || '' };
+  const cnt = { res: `${res.length}/2`, in: '', book: nb || '', assign: as.length || '', cm: cmOpen(key) || '', hist: (r.last || []).length || '' };
   const body =
     S.mt == 'cm' ? roomTabCm(r, key)
     : S.mt == 'in' ? roomTabIn(r, key, res)
     : S.mt == 'book' ? roomTabBook(r, key, res)
     : S.mt == 'assign' ? roomTabAssign(r, key, res, as)
+    : S.mt == 'hist' ? roomLast(r)
     : roomTabRes(r, key, res);
   const st = res.length >= 2 ? '<span class="c r">занята</span>' : res.length ? '<span class="c y">1 место свободно</span>' : '<span class="c g">свободна</span>';
   const h = `<div class="mh"><div><h2>Блок ${r.b} · комната ${r.n}</h2><div class="mu">${CAMP.floors === false ? '' : r.f + ' этаж · '}${st}${uiRoomSt(r) ? ` · ${uiRoomStTag(r)}${r.st.r ? ` <span class="mu">${esc(r.st.r)}</span>` : ''}` : ''}</div></div>
@@ -1583,6 +1622,19 @@ function openRoom(key, tab) {
 // Справочник важнее закрепления ADR: если в ADR под этим таб. № записан другой человек, берём того, кого видно на
 // странице «Сотрудники» (иначе бронь подставляла чужое ФИО и казалось, что сотрудник «не находится»)
 function findByEmp(emp) {
+  const r = findByEmp0(emp);
+  if (!r || (r.name && r.sur && r.comp)) return r;
+  // неполная запись (старая бронь / рейтинг: ФИО целиком в «Имени», нет компании) — дополняем из закрепления, справочника, списка активных
+  const e = normEmp(emp), m = (x) => normEmp(x.emp) === e, a = DB.assign.find(m);
+  const g = [staffByEmp(e), a && { ...a, comp: asgComp(a) }, actByEmp(e)].find((x) => x && x.name && x.sur && nmK(nm(x)) === nmK(nm(r)));
+  if (!g) return r;
+  if (DB.people.includes(r)) return r;                                              // проживающий — как есть (по нему ищется переселение)
+  const o = { ...r };
+  if (!(o.name && o.sur)) { o.name = g.name; o.sur = g.sur; }
+  if (!o.comp) o.comp = g.comp || '';
+  return o;
+}
+function findByEmp0(emp) {
   const e = normEmp(emp);
   if (!e) return null;
   const m = (x) => normEmp(x.emp) === e;
@@ -1731,6 +1783,7 @@ async function askMove(p, key) {
   if (!ok) return false;
   if (DB.people.filter((x) => x.key == key).length >= 2) { toast('В комнате ' + kd(key) + ' уже нет мест'); return false; }
   const from = p.key;
+  uiRoomLeft(DB, p, from, 'mv', key);
   p.key = key;
   p.mvFrom = from; p.mvAt = new Date().toISOString();   // для отчёта за день: до 15:00 он ещё в прежней комнате
   delete p.third;
@@ -3435,6 +3488,7 @@ async function otGo(id) {
       body: `<p><b>${esc(nm(p))}</b>: выезд ${fdy(to)}, переселение <b>${kd(p.key)} → ${kd(k)}</b>.</p>` });
     if (!ok) return;
     const from = p.key;
+    uiRoomLeft(DB, p, from, 'mv', k);
     p.key = k; p.mvFrom = from; p.mvAt = new Date().toISOString(); delete p.third;
     p.out = to;
     log('Овертайм', `${nm(p)} до ${to}, переселён ${kd(from)} → ${kd(k)}${n0 ? ' (было до ' + n0 + ')' : ''}`);
@@ -4265,6 +4319,29 @@ async function bdBreakdown() {
 window.bdBreakdown = bdBreakdown;
 window.bdOpen = bdOpen; window.admTab = admTab; window.stHover = stHover; window.bdExport = bdExport;
 
+// Enclosement: «Очистить день» — только администратор (кнопка убрана со страницы Enclosement)
+function admEncCard() {
+  const D = ADM.encD || uiOpDay(), L = (DB.enc || []).filter((e) => e.date === D && !e.del);
+  const n = (t) => L.filter((e) => e.type === t).length, dn = L.filter((e) => e.done).length;
+  return `<div class="card"><h4>${ico('bus', 'sm')}Enclosement: очистить день ${uiTip('Удаляет все записи Enclosement этого городка (' + CAMP.title + ') на выбранную дату: прибытия и отправления. Заселения и выселения в «Проживании» при этом не отменяются. На странице Enclosement этой кнопки больше нет.')}</h4>
+    <div class="bar" style="margin:0"><label class="fld" style="margin:0;width:190px;flex:none"><span>Дата</span><input type="date" value="${D}" onchange="ADM.encD=this.value;pAdmin()"></label>
+      <span class="mu">${L.length ? `Записей: <b>${L.length}</b> — прибытий ${n('in')}, отправлений ${n('out')}${dn ? `, отмечено ${dn}` : ''}` : 'На эту дату записей нет'}</span>
+      <button class="b d" style="margin-left:auto" onclick="admEncClear()" ${L.length ? '' : 'disabled'}>${ico('x', 'sm')}Очистить день</button></div></div>`;
+}
+async function admEncClear() {
+  if (!window.sbIsAdmin) return;
+  const D = ADM.encD || uiOpDay(), L = (DB.enc || []).filter((e) => e.date === D && !e.del);
+  if (!L.length) return toast('На эту дату записей нет');
+  const dn = L.filter((e) => e.done).length;
+  const go = await uiDialog({ title: 'Очистить Enclosement за ' + fdy(D) + '?', ok: 'Очистить', danger: true,
+    body: `<p>Будут удалены все записи Enclosement ${esc(CAMP.title)} на <b>${fdy(D)}</b>: ${L.filter((e) => e.type === 'in').length} прибытий и ${L.filter((e) => e.type === 'out').length} отправлений.</p>
+      ${dn ? `<div class="bkw"><div class="bkw-h">${ico('alert', 'sm')}Отмечено ${dn}</div><div class="bkw-i">Заселения и выселения в «Проживании» при этом не отменяются.</div></div>` : ''}` });
+  if (!go) return;
+  DB.enc = (DB.enc || []).filter((e) => e.date !== D);
+  log('Очистка Enclosement', `${D}: удалено ${L.length}`);
+  save(); pAdmin(); toast('Enclosement за ' + fdy(D) + ' очищен');
+}
+window.admEncClear = admEncClear;
 function pAdmin() {
   if (!window.sbIsAdmin) return go('dashboard');
   if (ADM.tab === 'sum') return pAdmSum();
@@ -4298,6 +4375,7 @@ function pAdmin() {
     <div class="card"><h4>${ico('clock', 'sm')}Синхронизация этого компьютера</h4>${sync}</div></div>
     ${admAccCard()}
     <div style="margin-top:16px">${admBkCard()}</div>
+    <div style="margin-top:16px">${admEncCard()}</div>
     <div class="card" style="margin-top:16px"><h4>${ico('users', 'sm')}Пользователи всех городков ${uiTip('Администратор назначается только в Supabase (таблица admins) — на сайте его не изменить. Остальных пользователей каждого городка меняет администратор на странице «Данные → Пользователи».')}</h4>${users}</div>`;
 }
 

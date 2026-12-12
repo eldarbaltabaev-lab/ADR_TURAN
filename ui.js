@@ -309,6 +309,15 @@ function uiDayRange(D) {
   const a = c[uiAddDays(D, -1)], b = c[D];
   return (a ? 'с ' + uiHm(a) : 'с ' + uiFdy(uiAddDays(D, -1)).slice(0, 5) + ' ' + UI_CUT + ':00') + ' — ' + (b ? uiHm(b) : 'до закрытия отчёта');
 }
+// история комнаты: последние 3 жильца, выехавшие из неё (выселение, переселение, исчезли из файла ADR) — хранится
+// в самой комнате (rooms.last), поэтому синхронизируется и не пропадает через 10 дней, как архив DB.left
+function uiRoomLeft(db, p, key, how, to) {
+  const r = db.rooms && db.rooms[key];
+  if (!r || !p) return;
+  const k = (x) => String((x.name || '') + ' ' + (x.sur || '')).toLowerCase().split(/\s+/).filter(Boolean).sort().join(' ');
+  const L = (r.last || []).filter((x) => !(x.pid && x.pid === p.id) && k(x) !== k(p));
+  r.last = [{ pid: p.id, name: p.name || '', sur: p.sur || '', emp: p.emp || '', comp: p.comp || '', in: p.in || '', gone: new Date().toISOString(), how: how || 'out', ...(to ? { to } : {}) }, ...L].slice(0, 3);
+}
 // выселение: человек уходит в архив DB.left (10 дней) — чтобы собрать отчёт за прошедший день
 function uiGone(db, p) {
   db.people = db.people.filter((x) => x.id !== p.id);
@@ -318,9 +327,14 @@ function uiGone(db, p) {
   const now = new Date(), lim = new Date(now - 10 * 864e5).toISOString();
   db.left = (db.left || []).filter((x) => x.id !== p.id && x.gone > lim);
   db.left.push({ ...p, gone: now.toISOString() });
+  uiRoomLeft(db, p, p.key, 'out');
 }
 // отмена выселения: убрать из архива
-function uiUngone(db, id) { db.left = (db.left || []).filter((x) => x.id !== id); }
+function uiUngone(db, id) {
+  const p = (db.left || []).find((x) => x.id === id), r = p && db.rooms && db.rooms[p.key];
+  if (r && r.last) { r.last = r.last.filter((x) => x.pid !== id); if (!r.last.length) delete r.last; }   // выселение отменено — из истории комнаты убираем
+  db.left = (db.left || []).filter((x) => x.id !== id);
+}
 // жильцы на момент закрытия дня D: заехавшие позже 15:00 — не входят, выселенные позже 15:00 — ещё живут,
 // переселённые позже 15:00 — в прежней комнате
 function uiAsOf(db, D) {

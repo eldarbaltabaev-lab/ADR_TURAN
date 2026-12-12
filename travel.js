@@ -165,7 +165,7 @@ function importTravel(file) {
       // Даты за пределами периода переносятся на ближайший край периода.
       const map = {};
       rows.forEach((r) => { const d = r.date < from ? from : r.date > to ? to : r.date; if (d !== r.date) { r.fd = r.date; (map[r.fd] = map[r.fd] || { to: d, n: 0 }).n++; } r.date = d; });
-      const go = () => importRecs(rows, file.name + ' (Travel)').catch((err) => { console.error(err); alert('Ошибка импорта: ' + err.message); });
+      const go = () => importRecs(rows, file.name + ' (Travel)', { pre: trAdr }).catch((err) => { console.error(err); alert('Ошибка импорта: ' + err.message); });
       const moved = Object.entries(map).sort();
       if (!moved.length) return go();
       uiDialog({
@@ -181,4 +181,40 @@ function importTravel(file) {
   }, 30);
   
   rd.readAsArrayBuffer(file);
+}
+// ФИО как в ADR: Travel пишет имена по-русски, сайт переводит их в латиницу сам («Yerasyl Kasymov»), а в ADR
+// человек записан иначе («Yerassyl Kassymov»). Ищем по таб. №, иначе по фамилии и имени (латиница / кириллица,
+// двойные буквы, kh/h и т.п. сводятся) среди жильцов и закреплений ADR всех городков и справочника —
+// и берём написание из ADR. Тёзок с разными таб. № не угадываем.
+function trAdr(recs, otherDB) {
+  const ix = new Map(), byE = new Map(), pool = [];
+  const add = (x, src) => {
+    if (!x || !(x.name || x.sur)) return;
+    const c = { name: x.name || '', sur: x.sur || '', emp: x.emp || '', src, W: new Set(words(x.name, x.sur)) };
+    pool.push(c);
+    c.W.forEach((w) => { if (!ix.has(w)) ix.set(w, []); ix.get(w).push(c); });
+    const e = ne(c.emp); if (e) { if (!byE.has(e)) byE.set(e, []); byE.get(e).push(c); }
+  };
+  DB.people.forEach((p) => add(p, 'adr'));
+  (DB.assign || []).forEach((a) => add(a, 'adr'));
+  (otherDB || []).forEach((o) => o.db && [...o.db.people, ...o.db.assign].forEach((x) => add(x, 'adr')));
+  (DB.left || []).forEach((p) => add(p, 'adr'));
+  (DB.staff || []).forEach((s) => add({ name: s.n, sur: s.s, emp: s.e }, 'staff'));
+  const pk = (c) => [...c.W].sort().join(' ');
+  const one = (M) => new Set(M.map(pk)).size === 1 && new Set(M.filter((c) => c.emp).map((c) => ne(c.emp))).size <= 1;
+  let fixed = 0;
+  recs.forEach((r) => {
+    const e = ne(r.emp), a = words(r.sur)[0], b = words(r.name)[0];
+    let L = e ? byE.get(e) || [] : [];
+    // по таб. № — только если и ФИО похоже (иначе таб. № в файле с ошибкой — не подменяем человека)
+    if (L.length && a && b) L = L.filter((c) => c.W.has(a) || c.W.has(b));
+    if (!L.length && a && b) L = (ix.get(a) || []).filter((c) => c.W.has(a) && c.W.has(b) && (!e || !c.emp || ne(c.emp) === e));
+    const ad = L.filter((c) => c.src === 'adr');
+    if (ad.length) L = ad;
+    if (!L.length || !one(L)) return;
+    const best = L[0];
+    if (best.name !== r.name || best.sur !== r.sur) { r.trName = r.sur + ' ' + r.name; r.name = best.name; r.sur = best.sur; r.adrN = 1; fixed++; }
+    if (!r.emp && best.emp) r.emp = best.emp;
+  });
+  return fixed ? `<div class="mu" style="margin:-4px 0 8px">ФИО записаны как в ADR / справочнике: <b>${fixed}</b> (например, «${esc(recs.find((r) => r.adrN).trName)}» → «${esc((({ sur, name }) => sur + ' ' + name)(recs.find((r) => r.adrN)))}»)</div>` : '';
 }
