@@ -4319,6 +4319,29 @@ async function bdBreakdown() {
 window.bdBreakdown = bdBreakdown;
 window.bdOpen = bdOpen; window.admTab = admTab; window.stHover = stHover; window.bdExport = bdExport;
 
+// Enclosement: «Очистить день» — только администратор (кнопка убрана со страницы Enclosement)
+function admEncCard() {
+  const D = ADM.encD || uiOpDay(), L = (DB.enc || []).filter((e) => e.date === D && !e.del);
+  const n = (t) => L.filter((e) => e.type === t).length, dn = L.filter((e) => e.done).length;
+  return `<div class="card"><h4>${ico('bus', 'sm')}Enclosement: очистить день ${uiTip('Удаляет все записи Enclosement этого городка (' + CAMP.title + ') на выбранную дату: прибытия и отправления. Заселения и выселения в «Проживании» при этом не отменяются. На странице Enclosement этой кнопки больше нет.')}</h4>
+    <div class="bar" style="margin:0"><label class="fld" style="margin:0;width:190px;flex:none"><span>Дата</span><input type="date" value="${D}" onchange="ADM.encD=this.value;pAdmin()"></label>
+      <span class="mu">${L.length ? `Записей: <b>${L.length}</b> — прибытий ${n('in')}, отправлений ${n('out')}${dn ? `, отмечено ${dn}` : ''}` : 'На эту дату записей нет'}</span>
+      <button class="b d" style="margin-left:auto" onclick="admEncClear()" ${L.length ? '' : 'disabled'}>${ico('x', 'sm')}Очистить день</button></div></div>`;
+}
+async function admEncClear() {
+  if (!window.sbIsAdmin) return;
+  const D = ADM.encD || uiOpDay(), L = (DB.enc || []).filter((e) => e.date === D && !e.del);
+  if (!L.length) return toast('На эту дату записей нет');
+  const dn = L.filter((e) => e.done).length;
+  const go = await uiDialog({ title: 'Очистить Enclosement за ' + fdy(D) + '?', ok: 'Очистить', danger: true,
+    body: `<p>Будут удалены все записи Enclosement ${esc(CAMP.title)} на <b>${fdy(D)}</b>: ${L.filter((e) => e.type === 'in').length} прибытий и ${L.filter((e) => e.type === 'out').length} отправлений.</p>
+      ${dn ? `<div class="bkw"><div class="bkw-h">${ico('alert', 'sm')}Отмечено ${dn}</div><div class="bkw-i">Заселения и выселения в «Проживании» при этом не отменяются.</div></div>` : ''}` });
+  if (!go) return;
+  DB.enc = (DB.enc || []).filter((e) => e.date !== D);
+  log('Очистка Enclosement', `${D}: удалено ${L.length}`);
+  save(); pAdmin(); toast('Enclosement за ' + fdy(D) + ' очищен');
+}
+window.admEncClear = admEncClear;
 function pAdmin() {
   if (!window.sbIsAdmin) return go('dashboard');
   if (ADM.tab === 'sum') return pAdmSum();
@@ -4352,6 +4375,7 @@ function pAdmin() {
     <div class="card"><h4>${ico('clock', 'sm')}Синхронизация этого компьютера</h4>${sync}</div></div>
     ${admAccCard()}
     <div style="margin-top:16px">${admBkCard()}</div>
+    <div style="margin-top:16px">${admEncCard()}</div>
     <div class="card" style="margin-top:16px"><h4>${ico('users', 'sm')}Пользователи всех городков ${uiTip('Администратор назначается только в Supabase (таблица admins) — на сайте его не изменить. Остальных пользователей каждого городка меняет администратор на странице «Данные → Пользователи».')}</h4>${users}</div>`;
 }
 

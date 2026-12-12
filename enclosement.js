@@ -140,7 +140,6 @@ function render() {
     ${all.length ? `<button class="b ro-ok" onclick="openPrint()">${ico('file', 'sm')}Печать</button>` : ''}
     ${eu ? '' : `<button class="b" onclick="openTravel()">${ico('cal', 'sm')}Travel-календарь</button>`}
     <button class="b" onclick="openAdd()">${ico('plus', 'sm')}Добавить вручную</button>
-    ${all.length && !eu ? `<button class="b d" onclick="clearDay()">${ico('x', 'sm')}Очистить день</button>` : ''}
   </div>
   ${all.length ? `<div class="kpis">
     <div class="kpi"><div class="l">Прибытие</div><div class="v">${di} <span class="mu" style="font-size:16px">из ${I.length}</span></div><div class="meter"><i style="width:${I.length ? Math.round(di / I.length * 100) : 0}%"></i></div></div>
