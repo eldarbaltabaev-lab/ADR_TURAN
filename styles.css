@@ -484,6 +484,8 @@ td.hist-d { white-space: normal; overflow-wrap: anywhere; min-width: 260px; colo
 button.b.s.undo { height: 26px; padding: 0 9px; font-size: 12px }
 /* департаменты: отметка галочками и действия над отмеченными */
 td.ck, th.ck { width: 34px }
+.tw tr.sel td { background: var(--ac-s) }
+.bk-co-l .tw { max-height: 55vh; overflow: auto }
 .dsel { gap: 8px; padding: 8px 12px; border-radius: var(--r); background: #f6f7f9 }
 .dsel.on { background: var(--ac-s) }
 .dt-bar input[type=text], .dt-bar input:not([type]) { height: 34px }
