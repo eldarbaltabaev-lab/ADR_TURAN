@@ -26,7 +26,10 @@ const ne = (e) => String(e ?? '').trim().replace(/\.0$/, '').replace(/\s+/g, '')
 const sameEmp = (a, b) => !!ne(a) && ne(a) === ne(b);
 const same = (a, b) => full(a).toLowerCase() === full(b).toLowerCase();
 const key = (e) => String(e.block || '').trim().toUpperCase() + '|' + String(e.room || '').trim();
-const S = { date: '', q: '', tf: '', tt: '' };
+const S = { date: '', q: '', tf: '', tt: '', tab: sessionStorage.getItem('encTab') || 'all' };
+// вкладка «EUSS»: только записи Eurasia Service Solutions (перевахтовка компании, euss.js)
+const inTab = (e) => S.tab !== 'euss' || (typeof isEuss === 'function' && isEuss(e));
+const setTab = (t) => { S.tab = t; try { sessionStorage.setItem('encTab', t); } catch (e) {} ESEL.clear(); render(); };
 // Туран — главный городок: записи, ушедшие в другие ВГ, остаются в его списке (с пометкой «в Перманенте» и т.п.)
 const KEEP_VG = CAMP.id === 'turan';
 const vgOf = (e) => (e.vg && e.vg !== CAMP.id ? e.vg : '');
@@ -46,7 +49,7 @@ const encNo = (e) => (vgOf(e) ? '' : encNos().get(e.id) || '');
 const ESEL = new Set();
 function encSel(id, on) { if (on) ESEL.add(+id); else ESEL.delete(+id); render(); }
 function encSelAll(t, on) { encSelable(t).forEach((e) => (on ? ESEL.add(+e.id) : ESEL.delete(+e.id))); render(); }
-const encSelable = (t) => DB.enc.filter((e) => e.date === S.date && !e.del && !e.done && !vgOf(e) && (!t || e.type === t));
+const encSelable = (t) => DB.enc.filter((e) => e.date === S.date && !e.del && !e.done && !vgOf(e) && (!t || e.type === t) && inTab(e));
 const vgT = (id) => (CAMP_LIST.find((c) => c.id === id) || {}).title || id;
 load();
 S.date = S.tf = S.tt = today();                    // рабочий день берётся из данных городка (DB.repDay)
@@ -71,7 +74,7 @@ function row(e) {
   const bt = !isIn && e.bus && e.bus[CAMP.id];
   const fio = [e.sur, e.name, e.mid].filter(Boolean).join(' ');
   return `<tr class="${e.done ? 'dn' : ''}${ESEL.has(+e.id) ? ' sel' : ''}"><td class="ck">${e.done ? '' : `<input type="checkbox" ${ESEL.has(+e.id) ? 'checked' : ''} onchange="encSel(${e.id},this.checked)">`}</td><td class="mu">${encNo(e)}</td><td style="white-space:nowrap">${bt ? `<b>${esc(bt)}</b><div class="sub">поезд ${esc(e.time) || '—'}</div>` : esc(e.time) || '—'}</td>
-  <td><b>${esc(e.mid ? fio : full(e))}</b>${cpBtn(e)}${e.fd ? ` <span class="c" title="Дата в Travel-календаре — загружено на ${fmtD(e.date)}">в файле ${fmtD(e.fd).slice(0, 5)}</span>` : ''}${e.from && e.from !== CAMP.id ? ` <span class="c" title="Пришла из другого ВГ">из ${esc((CAMP_LIST.find((c) => c.id === e.from) || {}).title || e.from)}</span>` : ''}<div class="sub">${[esc(e.emp), esc(e.comp), e.out ? 'выезд ' + e.out.split('-').reverse().slice(0, 2).join('.') : ''].filter(Boolean).join(' · ')}</div></td>
+  <td><b>${esc(e.mid ? fio : full(e))}</b>${cpBtn(e)}${e.fd ? ` <span class="c" title="Дата в Travel-календаре — загружено на ${fmtD(e.date)}">в файле ${fmtD(e.fd).slice(0, 5)}</span>` : ''}${e.from && e.from !== CAMP.id ? ` <span class="c" title="Пришла из другого ВГ">из ${esc((CAMP_LIST.find((c) => c.id === e.from) || {}).title || e.from)}</span>` : ''}${e.nf ? ' <span class="c y" title="Нет в ADR и справочнике — написание из файла EUSS, проверьте">нет в ADR</span>' : ''}<div class="sub">${[esc(e.emp), esc(e.comp), e.ru && e.ru !== full(e) ? esc(e.ru) : '', e.out ? 'выезд ' + e.out.split('-').reverse().slice(0, 2).join('.') : ''].filter(Boolean).join(' · ')}</div></td>
   <td>${roomCell(e)}${st ? `<div style="margin-top:4px">${st}</div>` : ''}</td>
   <td class="act"><div class="ea">${e.done ? `<button class="b s ic" title="Отменить отметку" onclick="undo(${e.id})">${ico('undo', 'sm')}</button>` : `<button class="b s p ea-m" onclick="${isIn ? 'arrive' : 'depart'}(${e.id})">${isIn ? 'Приехал' : 'Уехал'}</button>`}
   ${e.done ? '' : `<button class="b s g ic" title="Перевести в другой ВГ" onclick="moveCamp(${e.id})">${ico('extlink', 'sm')}</button>`}<button class="b s g ic" title="Редактировать" onclick="editEnc(${e.id})">${ico('edit', 'sm')}</button><button class="b s g ic" title="Удалить" onclick="del(${e.id})">${ico('x', 'sm')}</button></div></td></tr>`;
@@ -102,9 +105,10 @@ const fmtD = (d) => d.split('-').reverse().join('.');
 const WD = ['воскресенье', 'понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота'];
 function render() {
   const q = S.q.toLowerCase().trim();
-  const all = DB.enc.filter((e) => e.date === S.date && !e.del);
-  [...ESEL].forEach((id) => { const e = DB.enc.find((x) => x.id == id); if (!e || e.del || e.done || vgOf(e) || e.date !== S.date) ESEL.delete(id); });
-  const ev = all.filter((e) => !q || uiFind(q, full(e) + ' ' + (e.mid || '') + ' ' + e.emp + ' ' + e.comp + ' ' + e.block + ' ' + e.room + ' ' + e.block + '-' + e.room)).sort((a, b) => a.n - b.n);
+  const dayAll = DB.enc.filter((e) => e.date === S.date && !e.del), eu = S.tab === 'euss';
+  const all = dayAll.filter(inTab), nEu = typeof isEuss === 'function' ? dayAll.filter(isEuss).length : 0;
+  [...ESEL].forEach((id) => { const e = DB.enc.find((x) => x.id == id); if (!e || e.del || e.done || vgOf(e) || e.date !== S.date || !inTab(e)) ESEL.delete(id); });
+  const ev = all.filter((e) => !q || uiFind(q, full(e) + ' ' + (e.mid || '') + ' ' + (e.ru || '') + ' ' + e.emp + ' ' + e.comp + ' ' + e.block + ' ' + e.room + ' ' + e.block + '-' + e.room)).sort((a, b) => a.n - b.n);
   const own = all.filter((e) => !vgOf(e)), nVg = all.length - own.length;
   const I = own.filter((e) => e.type === 'in'), O = own.filter((e) => e.type === 'out');
   const di = I.filter((e) => e.done).length, dout = O.filter((e) => e.done).length;
@@ -114,18 +118,20 @@ function render() {
     return `<section><h3>${ico(ic, 'sm')}${title} <span class="cnt">${L.length}</span></h3><div class="tw"><table class="enc"><thead><tr><th class="ck">${sl.length ? `<input type="checkbox" title="Отметить все" ${allOn ? 'checked' : ''} onchange="encSelAll('${t}',this.checked)">` : ''}</th><th style="width:42px">№</th><th style="width:76px">Время</th><th>ФИО</th><th>Комната</th><th style="width:108px"></th></tr></thead><tbody>${L.map(row).join('') || `<tr><td colspan="6" class="mu" style="text-align:center;padding:32px">${all.length ? 'Ничего не найдено' : 'Нет записей'}</td></tr>`}</tbody></table></div></section>`;
   };
   const isToday = S.date === today();
+  const impEu = `<button class="b p" onclick="openEuss()">${ico('up', 'sm')}Импорт перевахтовки EUSS</button>`;
   $('#main').innerHTML = `
+  <div class="mtabs enc-tabs" style="margin-top:0"><button class="${eu ? '' : 'on'}" onclick="setTab('all')">Все <small>${dayAll.length}</small></button><button class="${eu ? 'on' : ''}" onclick="setTab('euss')">EUSS · перевахтовка <small>${nEu}</small></button></div>
   <div class="bar enc-bar">
     <div class="datesw"><button class="b g ic ro-ok" title="Предыдущий день" onclick="setDate(-1)">${ico('left')}</button>
       <label class="dlbl"><b>${fmtD(S.date)}</b><span>${isToday ? 'сегодня' : WD[new Date(S.date + 'T00:00:00').getDay()]}</span><input type="date" value="${S.date}" onchange="S.date=this.value;render()"></label>
       <button class="b g ic ro-ok" title="Следующий день" onclick="setDate(1)">${ico('right')}</button></div>
     ${isToday ? '' : `<button class="b g ro-ok" onclick="S.date=today();render()">Сегодня</button>`}
     <span class="sp"></span>
-    <label class="b p">${ico('up', 'sm')}Импорт файла за день<input type="file" class="hid" accept=".xlsx" onchange="importXlsx(this.files[0]);this.value=''"></label>
+    ${eu ? impEu : `<label class="b p">${ico('up', 'sm')}Импорт файла за день<input type="file" class="hid" accept=".xlsx" onchange="importXlsx(this.files[0]);this.value=''"></label>`}
     ${all.length ? `<button class="b ro-ok" onclick="openPrint()">${ico('file', 'sm')}Печать</button>` : ''}
-    <button class="b" onclick="openTravel()">${ico('cal', 'sm')}Travel-календарь</button>
+    ${eu ? '' : `<button class="b" onclick="openTravel()">${ico('cal', 'sm')}Travel-календарь</button>`}
     <button class="b" onclick="openAdd()">${ico('plus', 'sm')}Добавить вручную</button>
-    ${all.length ? `<button class="b d" onclick="clearDay()">${ico('x', 'sm')}Очистить день</button>` : ''}
+    ${all.length && !eu ? `<button class="b d" onclick="clearDay()">${ico('x', 'sm')}Очистить день</button>` : ''}
   </div>
   ${all.length ? `<div class="kpis">
     <div class="kpi"><div class="l">Прибытие</div><div class="v">${di} <span class="mu" style="font-size:16px">из ${I.length}</span></div><div class="meter"><i style="width:${I.length ? Math.round(di / I.length * 100) : 0}%"></i></div></div>
@@ -133,6 +139,8 @@ function render() {
     ${nVg ? `<div class="kpi"><div class="l">В других ВГ</div><div class="v">${nVg}</div><div class="s">${CAMP_LIST.filter((c) => c.id !== CAMP.id).map((c) => esc(c.title) + ' ' + all.filter((e) => e.vg === c.id).length).join(' · ')}</div></div>` : ''}
   </div>` : ''}
   ${all.length ? `<div class="cols">${tbl('in', 'Прибытие', 'bus')}${tbl('out', 'Отправление', 'out')}</div>`
+    : eu ? `<div class="card empty">${ico('inbox')}<div class="big" style="color:var(--tx)">На ${fmtD(S.date)} записей EUSS нет</div>
+       <div style="margin:6px 0 18px">Загрузите файл перевахтовки EUSS — ФИО запишутся как в ADR, люди разойдутся по своим городкам.</div>${impEu}</div>`
     : `<div class="card empty">${ico('inbox')}<div class="big" style="color:var(--tx)">На ${fmtD(S.date)} записей нет</div>
        <div style="margin:6px 0 18px">Загрузите файл прибытий и отправлений — записи разложатся по таблицам.</div>
        <label class="b p">${ico('up', 'sm')}Импорт файла за день<input type="file" class="hid" accept=".xlsx" onchange="importXlsx(this.files[0]);this.value=''"></label></div>`}
@@ -311,7 +319,7 @@ function mergeEnc(list, recs) {
   recs.forEach((r) => {
     const x = by[idk(r)];
     if (x && x.del) return;                                   // удалён вручную — не возвращаем
-    if (x) { ['time', 'train', 'route', 'bus', 'comp', 'mid', 'vg', 'vgRoom'].forEach((k) => { if (r[k] && !(k[0] === 'v' && x.done)) x[k] = r[k]; }); if (!x.block && r.block) { x.block = r.block; x.room = r.room; } upd++; return; }
+    if (x) { ['time', 'train', 'route', 'bus', 'comp', 'mid', 'ru', 'pos', 'vg', 'vgRoom'].forEach((k) => { if (r[k] && !(k[0] === 'v' && x.done)) x[k] = r[k]; }); if (!x.block && r.block) { x.block = r.block; x.room = r.room; } upd++; return; }
     const n = Math.max(0, ...list.filter((e) => e.date === r.date && e.type === r.type).map((e) => e.n || 0)) + 1;
     const e = { ...r, id: newId(), n, out: r.out || '', done: false, src: 'file' };
     list.push(e); by[idk(e)] = e; add++;
@@ -352,7 +360,7 @@ function importXlsx(f) {
   r.readAsArrayBuffer(f);
 }
 // импорт Travel-календаря: раскладка по городкам, слияние без перезаписи, итоговое окно
-async function importRecs(recs, fname) {
+async function importRecs(recs, fname, opt = {}) {
       load();
       // распределение по городкам: свой — если человек живёт/закреплён здесь или нигде; иначе — городок, где он живёт/закреплён
       const others = {}, mine = [];
@@ -367,12 +375,16 @@ async function importRecs(recs, fname) {
         }));
       }
       // справочник сотрудников: «живёт в Перманенте / Кереге» — если в базах городков человека не нашли
+      const note = opt.pre ? opt.pre(recs, otherDB) : '';                // EUSS: ФИО как в ADR (по базам всех городков)
       const staffVg = (r) => { const s = (DB.staff || []).find((x) => x.w && x.w !== CAMP.id && samePerson(r, { name: x.n, sur: x.s, emp: x.e })); return s && otherDB.find((o) => o.c.id === s.w && o.db); };
+      const dest = new Map();                                             // куда ушёл каждый (для сверки с колонкой файла)
       recs.forEach((r) => {
         const k = whereIn(DB, r);
+        dest.set(r, CAMP.id);
         if (k) { const [b, n] = k.split('|'); return mine.push({ ...r, block: b, room: n }); }
-        const o = otherDB.find((x) => x.db && whereIn(x.db, r)) || staffVg(r);
-        if (o) o.hit = (o.hit || 0) + 1;
+        // нигде не живёт и не закреплён — городок из колонки файла (перевахтовка EUSS)
+        const o = otherDB.find((x) => x.db && whereIn(x.db, r)) || staffVg(r) || (r.fvg && r.fvg !== CAMP.id ? otherDB.find((x) => x.c.id === r.fvg && x.db) : null);
+        if (o) { o.hit = (o.hit || 0) + 1; dest.set(r, o.c.id); }
         if (o) {
           const w = whereIn(o.db, r), [b, n] = w ? w.split('|') : ['', ''];
           (others[o.c.id] = others[o.c.id] || { c: o.c, L: [] }).L.push({ ...r, block: b, room: n, from: CAMP.id });
@@ -395,6 +407,8 @@ async function importRecs(recs, fname) {
         body: `<p>Даты в файле: <b>${dates.map(fmtD).join(', ')}</b></p>
           <div class="bkw" style="background:var(--gr-s,#e9f8f1);border-color:#bfe8d4"><div class="bkw-h" style="color:#1e7a50">${ico('check', 'sm')}${CAMP.title}</div>
           <div class="bkw-i">Новых записей: <b>${res.add}</b>${res.upd ? ` · уже в списке: <b>${res.upd}</b>` : ''}${moved ? ` · перенесено в другие ВГ из списка: <b>${moved}</b>` : ''}${KEEP_VG && away.size ? ` · из них в других ВГ (остаются в списке с пометкой): <b>${mine.filter((r) => r.vg).length}</b>` : ''}</div></div>
+          ${note}${(() => { const d = recs.filter((r) => r.fvg && dest.get(r) !== r.fvg);
+            return d.length ? `<div class="mu" style="margin:-4px 0 8px">В файле указан другой городок у <b>${d.length}</b> чел. — ушли туда, где живут или закреплены по ADR: ${esc(d.slice(0, 15).map((r) => full(r) + ' (' + vgT(dest.get(r)) + ')').join(', '))}${d.length > 15 ? '…' : ''}</div>` : ''; })()}
           ${sent.map((x) => `<div class="bkw"><div class="bkw-h">${ico('right', 'sm')}Отправлено в ${esc(x.c.title)}</div><div class="bkw-i">${x.err ? `<span style="color:var(--rd)">Не удалось: ${esc(x.err)}</span>` : `новых: <b>${x.add}</b>${x.upd ? `, уже в списке: <b>${x.upd}</b>` : ''} — живут или закреплены там`}</div></div>`).join('')}
           ${otherDB.length ? `<div class="mu" style="margin-top:6px"><b>Проверка других городков:</b><br>${otherDB.map((x) => x.err ? `${esc(x.c.title)}: ошибка чтения — ${esc(x.err)}`
             : `${esc(x.c.title)}: в базе ${x.db.people.length} жильцов и ${x.db.assign.length} закреплений, найдено ${x.hit || 0}` + (!x.db.people.length && !x.db.assign.length ? ' — <b>пусто: загрузите ADR на сайте этого городка</b>' : '')).join('<br>')}</div>` : ''}
@@ -842,3 +856,12 @@ function saveEnc(id) {
 // (данные в памяти синхронизация уже обновила — с диска не перечитываем: запись на диск идёт чуть позже)
 window.onSbData = () => { DB.enc = DB.enc || []; DB.book = DB.book || []; encDayCheck(); render(); };
 render();
+// вкладка EUSS (euss.js): если страница городка подключает скрипты сама и euss.js в списке нет — догружаем рядом с enclosement.js
+(function () {
+  const src = document.currentScript && document.currentScript.src;
+  if (!src) return;
+  document.addEventListener('DOMContentLoaded', () => {
+    if (typeof openEuss === 'function' || document.querySelector('script[src*="euss.js"]')) return;
+    const s = document.createElement('script'); s.src = src.replace(/enclosement\.js/, 'euss.js'); s.onload = () => render(); document.head.appendChild(s);
+  });
+})();
