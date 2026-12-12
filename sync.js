@@ -26,6 +26,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
   const NODEL = new Set(['kv', 'hist']);
   // rates — рейтинг, каждая оценка отдельной строкой (supabase/rating_rows.sql). Пока таблицы нет — рейтинг лежит в kv, как раньше.
   const OPTIONAL = new Set(['comments', 'msgs', 'rates', 'hist']);
+  const isAct = (id) => String(id).startsWith('~act');   // список активных сотрудников — не через синхронизацию (см. sbAct)
   const kvKeys = () => KV.filter((k) => !(k === 'rating' && avail.rates) && !(k === 'hist' && avail.hist));
   // таблицы-объекты: строка = ключ объекта в DB
   const OBJ = { rooms: 'rooms', rates: 'rating' };
@@ -354,6 +355,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
   function onRemote(t, p) {
     const id = p.eventType === 'DELETE' ? p.old && p.old.id : p.new && p.new.id;
     if (id == null) return;
+    if (t === 'kv' && isAct(id)) { if (id === '~act:m' && p.eventType !== 'DELETE' && window.actSync) actSync(); return; }
     lastPullAt = new Date().toISOString();
     if (needFlush) flushLocal();             // свои несверенные правки — сначала зафиксировать, иначе чужая запись их перекроет
     const S_ = SNAP[t] || (SNAP[t] = new Map()), L_ = LOCAL[t] || (LOCAL[t] = new Map()), k = K(t, id);
@@ -405,7 +407,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
       if (since) q = q.gt('updated_at', since);
       const { data, error } = await q.order('id').range(from, from + 999);
       if (error) throw error;
-      all = all.concat(data);
+      all = all.concat(t === 'kv' ? data.filter((r) => !isAct(r.id)) : data);
       if (data.length < 1000) return all;
       from += 1000;
     }
@@ -589,8 +591,11 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
   function subscribe() {
     if (subscribed) return;
     subscribed = true;
+    if (window.actSync) setTimeout(actSync, 0);
     const ch = sb.channel(CAMP.id + '-sync');
     TABLES.filter((t) => avail[t]).forEach((t) => ch.on('postgres_changes', { event: '*', schema: 'public', table: T(t) }, (p) => onRemote(t, p)));
+    // список активных сотрудников, загруженный в другом городке: только его описание (~act:m)
+    CAMP_LIST.filter((c) => c.id !== CAMP.id).forEach((c) => ch.on('postgres_changes', { event: '*', schema: 'public', table: c.prefix + 'kv', filter: 'id=eq.~act:m' }, (p) => { if (p.new && p.new.id === '~act:m' && window.actSync) actSync(); }));
     ch.subscribe((status) => {
       if (status === 'SUBSCRIBED') { live = true; if (wasSubscribed) boot(true); wasSubscribed = true; }   // после обрыва связи — догружаем пропущенное
       else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') { live = false; badge('err', status); }
@@ -726,6 +731,35 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
       const { data, error } = await sb.from(prefix + 'hist').select('id,data').order('updated_at', { ascending: false }).range(0, n - 1);
       if (error) throw error;
       return (data || []).map((r) => r.data).filter((h) => h && h.id);
+    },
+  };
+  // список активных сотрудников (script.js → importAct): ~20 000 строк — частями в kv своего городка
+  // (~act:0, ~act:1 … и описание ~act:m). Обычная синхронизация эти записи пропускает (isAct).
+  // Читаем описание всех трёх городков и берём самый свежий список: загрузить можно в любом.
+  window.sbAct = {
+    ok: () => !!sb && ready,
+    put: async (meta, L, per) => {
+      for (let i = 0; i < meta.parts; i++) {
+        const { error } = await sb.from(T('kv')).upsert([{ id: '~act:' + i, data: { v: L.slice(i * per, (i + 1) * per) } }]);
+        if (error) throw error;
+      }
+      const { error } = await sb.from(T('kv')).upsert([{ id: '~act:m', data: { v: meta } }]);   // описание — последним
+      if (error) throw error;
+    },
+    metas: async () => {
+      const out = [];
+      for (const c of [CAMP, ...CAMP_LIST.filter((x) => x.id !== CAMP.id)]) {
+        try {
+          const { data, error } = await sb.from(c.prefix + 'kv').select('id,data').eq('id', '~act:m');
+          if (!error && data && data[0] && data[0].data) out.push({ prefix: c.prefix, m: data[0].data.v });
+        } catch (e) {}
+      }
+      return out;
+    },
+    part: async (prefix, i) => {
+      const { data, error } = await sb.from(prefix + 'kv').select('id,data').eq('id', '~act:' + i);
+      if (error) throw error;
+      return data && data[0] && data[0].data ? data[0].data.v : null;
     },
   };
   // резервные копии при закрытии отчёта (supabase/backups.sql): одна строка на городок и день
