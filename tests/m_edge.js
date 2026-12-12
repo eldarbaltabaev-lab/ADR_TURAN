@@ -167,7 +167,7 @@ const pagesOk = (p) => p.evaluate(async (P) => { const bad = []; for (const x of
     await p.fill('#bt', '2027-02-15'); await p.dblclick('#md button.b.p:has-text("Забронировать")').catch(() => {}); await p.waitForTimeout(300); await S2(p);
     check('Двойной щелчок «Забронировать» — одна бронь', (await p.evaluate(() => (DB.book || []).filter((x) => x.sur === 'Twice').length)) === 1);
     await p.evaluate((k) => { DB.people.push({ id: newId(), key: k, name: 'Second', sur: 'Bed', in: today(), out: '2027-12-01' }); save(); openRoom(k, 'in'); }, k);
-    check('Полная комната — вкладка заселения пишет «Мест нет»', /Мест нет/.test(await p.textContent('#md')));
+    check('Полная комната — вкладка заселения предупреждает и предлагает «Заселить третьим»', /Комната заполнена/.test(await p.textContent('#md')) && /Заселить третьим/.test(await p.textContent('#md')));
     await p.evaluate(() => closeM());
     const D = await H.computer(b, srv, 'D'); const en = await H.open(D, 'permanent', 'enclosement'); await S2(en);
     await en.evaluate(() => { openAdd(); $('#fn').value = 'Enc'; $('#fu').value = 'Double'; });

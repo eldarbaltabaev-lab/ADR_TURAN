@@ -733,7 +733,7 @@ function roomCard(r, res, as, withBlock) {
     .map((p) => {
       if (!p) return '<div class="bed fr"><span>Свободно</span></div>';
       const rt = rOf(p);
-      return `<div class="bed"><span>${shB(p.shift)}${esc(nm(p))}${wkB(p)}${otTag(p)}${dupIcon(p)}${rt && rt.s <= 2 ? ` <span class="c r" title="Низкий рейтинг">${rt.s}★</span>` : ''}</span>${chip(p)}</div>`;
+      return `<div class="bed"><span>${shB(p.shift)}${esc(nm(p))}${wkB(p)}${p.third ? '<span class="c y" style="margin-left:4px" title="Заселён третьим (временно)">3-й</span>' : ''}${otTag(p)}${dupIcon(p)}${rt && rt.s <= 2 ? ` <span class="c r" title="Низкий рейтинг">${rt.s}★</span>` : ''}</span>${chip(p)}</div>`;
     })
     .join('');
   const nc = typeof cmOpen === 'function' ? cmOpen(r.key) : 0;
@@ -1384,7 +1384,7 @@ function roomTabRes(r, key, res) {
     .map((p) => {
       const rt = rOf(p);
       return `<div class="res">
-      <div class="hd"><b>${esc(nm(p))}</b>${otTag(p)}${dupIcon(p)}${p.shift ? `<span class="c a">Вахта ${p.shift}</span>` : ''}${stayTags(p)}${chip(p)}
+      <div class="hd"><b>${esc(nm(p))}</b>${p.third ? '<span class="c y" title="Заселён третьим (временно) — отметка снимется, когда кто-то выедет">3-й</span>' : ''}${otTag(p)}${dupIcon(p)}${p.shift ? `<span class="c a">Вахта ${p.shift}</span>` : ''}${stayTags(p)}${chip(p)}
         ${p.iso ? `<button class="b s p" style="margin-left:auto" onclick="isoBack(${p.id})" title="Снять метку «на изоляции» — человек снова живёт в комнате">Вернулся с изоляции</button>` : ''}
         <button class="b g s ic" style="${p.iso ? '' : 'margin-left:auto'}" onclick="editPerson(${p.id})" title="Редактировать">${ico('edit', 'sm')}</button></div>
       <div class="meta"><span>Таб. № <b>${esc(p.emp) || '—'}</b></span><span>Компания <b>${esc(p.comp) || '—'}</b></span><span>Департамент <b>${esc(p.dept) || '—'}</b></span><span>Заезд <b>${fd(p.in)}</b></span></div>
@@ -1526,9 +1526,10 @@ function namePick(f, i) {
   toast('Данные подставлены: ' + nm(x) + (rt && rt.s <= 2 ? ` · ⚠ рейтинг ${rt.s}/5` : ''));
 }
 function roomTabIn(r, key, res) {
-  if (res.length >= 2) return '<div class="empty" style="padding:30px">Мест нет — сначала выселите жильца.</div>';
+  if (res.length >= 3) return '<div class="empty" style="padding:30px">В комнате уже трое — сначала выселите или переселите жильца.</div>';
+  const third = res.length >= 2;                     // комната полная — можно заселить третьим (временно, например при переселении)
   if (window.sbCamp && sbCamp.ok() && !XC.busy) uiXPeople().catch(() => {});        // жильцы других городков — для поиска
-  return `${bookWarn(key)}<div class="hint-q" style="margin:0 0 12px">${uiTip('Введите табельный номер и нажмите Enter — данные подставятся автоматически. Нет таб. № (подрядчик) — найдите по ФИО.', 'Как заселить')}</div>
+  return `${third ? `<div class="card warn" style="margin:0 0 12px;padding:10px 14px"><b>Комната заполнена (2 из 2).</b> Можно заселить или переселить сюда <b>третьим</b> — временно; когда кто-то выедет, отметка «3-й» снимется сама.</div>` : ''}${bookWarn(key)}<div class="hint-q" style="margin:0 0 12px">${uiTip('Введите табельный номер и нажмите Enter — данные подставятся автоматически. Нет таб. № (подрядчик) — найдите по ФИО.', 'Как заселить')}</div>
   ${nameFinder('in')}
   <div class="grid3">
     ${fld('Табельный номер', `<input id="fe" placeholder="Например, 12345" onkeydown="lookupEmp(event)">`)}
@@ -1542,7 +1543,7 @@ function roomTabIn(r, key, res) {
   <div id="in-rt-box">${rtField('in-rt')}</div>
   <div class="row end" style="margin-top:14px">${fld('Дата выезда', `<input id="fo" type="date" value="${addDays(today(), 15)}">`, 'sm')}
     ${[15, 16].map((n) => `<button class="b" onclick="$('#fo').value=addDays(today(),${n})">+${n} дн.</button>`).join('')}
-    <button class="b p" style="margin-left:auto" onclick="doIn('${key}')">${ico('check', 'sm')}Заселить</button></div>`;
+    <button class="b ${third ? 'd' : 'p'}" style="margin-left:auto" onclick="doIn('${key}')">${ico('check', 'sm')}${third ? 'Заселить третьим' : 'Заселить'}</button></div>`;
 }
 function roomTabBook(r, key, res) {
   const bs = bk().filter((b) => b.key == key).sort((a, c) => a.from.localeCompare(c.from));
@@ -1774,27 +1775,30 @@ function fillIn(n, u, s, e, c) {
 // ───────── ПЕРЕСЕЛЕНИЕ ─────────
 // p — проживающий (сейчас в другой комнате), key — куда переселить. Все данные человека сохраняются.
 async function askMove(p, key) {
-  const n = DB.people.filter((x) => x.key == key).length;
-  if (n >= 2) { toast('В комнате ' + kd(key) + ' нет мест — переселить нельзя'); return false; }
+  const R = DB.people.filter((x) => x.key == key), n = R.length;
+  if (n >= 3) { toast('В комнате ' + kd(key) + ' уже трое — переселить нельзя'); return false; }
+  const third = n >= 2;                              // комната полная — переселяем третьим (временно)
   const t = p.out && p.out > today() ? p.out : today(), L = freeAt(key, today(), t) < 1 ? bookIn(key, today(), t) : [], ns = uiRoomSt(DB.rooms[key]);
   const ok = await uiDialog({
-    title: 'Переселить сотрудника?',
+    title: third ? 'Переселить третьим?' : 'Переселить сотрудника?',
     body: `<p><b>${esc(nm(p))}</b>${p.emp ? ' · таб. № ' + esc(p.emp) : ''} сейчас живёт в комнате <b>${kd(p.key)}</b>${p.out ? ', выезд ' + fdy(p.out) : ''}.</p>
-      <p>Переселить в комнату <b>${kd(key)}</b>?</p>${ns ? `<p class="c r" style="white-space:normal">Комната ${kd(key)} отмечена: ${esc(uiRoomStText(DB.rooms[key]))}</p>` : ''}${L.length ? uiBookBox(DB, L, true, 'На эти даты в ' + kd(key) + ' есть бронь') : ''}`,
-    ok: L.length || ns ? 'Всё равно переселить' : 'Переселить', cancel: 'Отмена', danger: !!L.length || !!ns,
+      <p>Переселить в комнату <b>${kd(key)}</b>?</p>${third ? `<p class="c y" style="white-space:normal">Комната заполнена: ${R.map((x) => esc(nm(x))).join(', ')}. Будет третьим — временно; когда кто-то выедет, отметка «3-й» снимется сама.</p>` : ''}${ns ? `<p class="c r" style="white-space:normal">Комната ${kd(key)} отмечена: ${esc(uiRoomStText(DB.rooms[key]))}</p>` : ''}${L.length ? uiBookBox(DB, L, true, 'На эти даты в ' + kd(key) + ' есть бронь') : ''}`,
+    ok: L.length || ns ? 'Всё равно переселить' : third ? 'Переселить третьим' : 'Переселить', cancel: 'Отмена', danger: !!L.length || !!ns || third,
   });
   if (!ok) return false;
-  if (DB.people.filter((x) => x.key == key).length >= 2) { toast('В комнате ' + kd(key) + ' уже нет мест'); return false; }
+  const n2 = DB.people.filter((x) => x.key == key).length;
+  if (n2 >= 3 || (n2 >= 2 && !third)) { toast('В комнате ' + kd(key) + ' уже нет мест'); return false; }
   const from = p.key;
   uiRoomLeft(DB, p, from, 'mv', key);
   p.key = key;
   p.mvFrom = from; p.mvAt = new Date().toISOString();   // для отчёта за день: до 15:00 он ещё в прежней комнате
-  delete p.third;
+  if (n2 >= 2) p.third = true; else delete p.third;
+  uiThirdFix(DB, from);                                  // в прежней комнате освободилось место
   if (p.mv === key) delete p.mv;                                   // плановый переезд выполнен
-  log('Переселение', `${nm(p)}: ${kd(from)} → ${kd(key)}`);
+  log('Переселение', `${nm(p)}: ${kd(from)} → ${kd(key)}${p.third ? ' (третьим)' : ''}`);
   S.mt = 'res';
   refresh();
-  toast(`${nm(p)} переселён: ${kd(from)} → ${kd(key)}`);
+  toast(`${nm(p)} переселён: ${kd(from)} → ${kd(key)}${p.third ? ' (третьим)' : ''}`);
   return true;
 }
 async function doIn(key) {
@@ -1814,10 +1818,14 @@ async function doIn(key) {
   // табельный уже живёт в лагере — не заселяем второй раз, а предлагаем переселить
   const lives = p.emp && DB.people.find((x) => normEmp(x.emp) === normEmp(p.emp));
   if (lives) return lives.key === key ? toast(nm(lives) + ' уже живёт в этой комнате') : askMove(lives, key);
-  if (DB.people.filter((x) => x.key == key).length >= 2) return toast('Мест нет — сначала выселите жильца');
+  const n0 = DB.people.filter((x) => x.key == key).length;
+  if (n0 >= 3) return toast('В комнате уже трое — сначала выселите жильца');
+  if (n0 >= 2 && !(await uiDialog({ title: 'Заселить третьим?', ok: 'Заселить третьим', danger: true,
+    body: `<p>В комнате <b>${kd(key)}</b> уже живут: ${DB.people.filter((x) => x.key == key).map((x) => '<b>' + esc(nm(x)) + '</b>').join(', ')}.</p><p><b>${esc(nm(p))}</b> будет заселён третьим (временно). Когда кто-то выедет, отметка «3-й» снимется сама.</p>` }))) return;
   if (!(await uiRoomStOk(DB, key, nm(p)))) return;
   // конфликт с бронью: брони могли появиться с другого компьютера, пока форма была открыта
-  if (freeAt(key, p.in, p.out || p.in) < 1) {
+  // третьим: мест и так нет — предупреждаем, только если на эти даты есть бронь
+  if (n0 >= 2 ? bookIn(key, p.in, p.out || p.in).length : freeAt(key, p.in, p.out || p.in) < 1) {
     const L = bookIn(key, p.in, p.out || p.in);
     const go = await uiDialog({
       title: 'Комната ' + key.replace('|', '-') + ' забронирована',
@@ -1825,13 +1833,14 @@ async function doIn(key) {
       ok: 'Всё равно заселить', cancel: 'Отмена', danger: true,
     });
     if (!go) return;
-    if (DB.people.filter((x) => x.key == key).length >= 2) return toast('Мест нет — сначала выселите жильца');
+    if (DB.people.filter((x) => x.key == key).length >= (n0 >= 2 ? 3 : 2)) return toast('Мест нет — сначала выселите жильца');
     log('Заселение поверх брони', `${nm(p)} → ${key}; бронь: ${L.map(nm).join(', ')}`);
   }
   staySet(DB, p, stayRead('in-st'));
   p.at = new Date().toISOString();                 // время заселения: после 15:00 — в отчёт следующего дня
+  if (DB.people.filter((x) => x.key == key).length >= 2) p.third = true;
   DB.people.push(p);
-  log('Заселение', `${nm(p)} → ${key}, до ${p.out}${p.rot ? ', ротация ' + p.rot : ''}`);
+  log('Заселение', `${nm(p)} → ${key}${p.third ? ' (третьим)' : ''}, до ${p.out}${p.rot ? ', ротация ' + p.rot : ''}`);
   // рейтинг, выбранный при заселении
   const v = rtRead('in-rt');
   if (rtSet(DB, p, v)) log('Рейтинг', `${nm(p)}: ${v.s}/5 (при заселении)`);
@@ -3492,7 +3501,7 @@ async function otGo(id) {
     if (!ok) return;
     const from = p.key;
     uiRoomLeft(DB, p, from, 'mv', k);
-    p.key = k; p.mvFrom = from; p.mvAt = new Date().toISOString(); delete p.third;
+    p.key = k; p.mvFrom = from; p.mvAt = new Date().toISOString(); delete p.third; uiThirdFix(DB, from);
     p.out = to;
     log('Овертайм', `${nm(p)} до ${to}, переселён ${kd(from)} → ${kd(k)}${n0 ? ' (было до ' + n0 + ')' : ''}`);
   } else {

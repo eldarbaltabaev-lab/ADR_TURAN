@@ -319,8 +319,14 @@ function uiRoomLeft(db, p, key, how, to) {
   r.last = [{ pid: p.id, name: p.name || '', sur: p.sur || '', emp: p.emp || '', comp: p.comp || '', in: p.in || '', gone: new Date().toISOString(), how: how || 'out', ...(to ? { to } : {}) }, ...L].slice(0, 3);
 }
 // выселение: человек уходит в архив DB.left (10 дней) — чтобы собрать отчёт за прошедший день
+// в комнате снова не больше двух — отметка «третьим» больше не нужна
+function uiThirdFix(db, key) {
+  const L = (db.people || []).filter((x) => x.key === key);
+  if (L.length <= 2) L.forEach((x) => { if (x.third) delete x.third; });
+}
 function uiGone(db, p) {
   db.people = db.people.filter((x) => x.id !== p.id);
+  uiThirdFix(db, p.key);
   // ротация известна — запоминаем день выезда: по нему считается ожидаемый заезд (выезд + дни отдыха)
   const P = db.prof || (db.prof = {}), k = uiRk(p), rot = p.rot || (P[k] && P[k].rot);
   if (rot) P[k] = { ...(P[k] || {}), rot, name: p.name || '', sur: p.sur || '', emp: p.emp || '', comp: p.comp || '', dept: p.dept || '', left: uiLocDay(new Date()) };
