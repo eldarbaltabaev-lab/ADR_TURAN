@@ -762,7 +762,7 @@ const pastDay = () => (S.day && S.day < today() ? S.day : '');
 function setDay(v) { S.day = v && v < today() ? v : ''; pDashboard(); }
 function dayBar() {
   const D = pastDay(), T = today(), d = D || T;
-  const lim = uiAddDays(T, -10), ck = uiClockDay(), lag = ck > T ? ck : '';
+  const lim = uiAddDays(T, -10), ck = uiClockDay(), lag = ck > T ? ck : '', cal = uiIso(new Date()), ahead = T > uiAddDays(cal, 1);
   return `<div class="card tight daybar${D ? ' past' : ''}"><div class="row" style="margin:0">
     <b>Рабочий день</b>
     <button class="b g s ic ro-ok" title="Предыдущий день" onclick="setDay(uiAddDays('${d}',-1))" ${d <= lim ? 'disabled' : ''}>${ico('left', 'sm')}</button>
@@ -770,8 +770,10 @@ function dayBar() {
     <button class="b g s ic ro-ok" title="Следующий день" onclick="setDay(uiAddDays('${d}',1))" ${D ? '' : 'disabled'}>${ico('right', 'sm')}</button>
     <span class="mu">${uiDayRange(d)}</span>
     ${D ? `<span class="c y">Данные на ${uiHm(uiCut(D))} — заехавшие позже не учтены</span><button class="b s ro-ok" onclick="setDay('')">Сегодня</button>`
+      : ahead ? `<span class="c r" title="Отчёт закрывали несколько раз подряд — рабочий день ушёл вперёд">Рабочий день ${uiFdy(T).slice(0, 5)} — впереди календаря (сегодня ${uiFdy(cal).slice(0, 5)})</span>${window.sbRole === 'viewer' ? '' : `<button class="b s p" onclick="repDayFix()">Исправить рабочий день</button>`}`
       : lag ? `<span class="c r" title="Рабочий день меняется кнопкой «Закрыть отчёт»">Отчёт за ${uiFdy(T).slice(0, 5)} не закрыт — по часам уже ${uiFdy(lag).slice(0, 5)}</span>`
       : `<span class="c g">текущий</span>`}
+    ${!D && !ahead && window.sbIsAdmin ? `<button class="b g s ic" title="Изменить рабочий день вручную" onclick="repDayFix()">${ico('edit', 'sm')}</button>` : ''}
     <button class="b s ro-ok" style="margin-left:auto" onclick="exportDashboard()">${ico('down', 'sm')}ADR за ${uiFdy(d).slice(0, 5)}</button>
     ${D ? '' : `<button class="b s p" onclick="closeReport()" title="Скачать ADR и Enclosement за день и перейти на следующий рабочий день у всех в городке">${ico('check', 'sm')}Закрыть отчёт за ${uiFdy(T).slice(0, 5)}</button>`}
   </div></div>`;
@@ -780,6 +782,12 @@ function dayBar() {
 // становится следующим — у всех компьютеров городка сразу (kv 'repDay'), без скачивания файлов у них.
 async function closeReport() {
   if (window.sbRole === 'viewer') return toast('Режим просмотра: закрыть отчёт нельзя');
+  const cal = uiIso(new Date());
+  if (today() > cal) {                       // день ещё не наступил: повторное нажатие не уводит рабочий день вперёд
+    const r = DB.repDay || {}, at = r.closed && r.closed[uiAddDays(today(), -1)];
+    return uiDialog({ title: 'Отчёт уже закрыт', ok: 'Понятно', cancel: '',
+      body: `<p>Отчёт за <b>${uiFdy(uiAddDays(today(), -1))}</b> уже закрыт${at ? ' ' + uiHm(at) : ''}${r.by ? ' (' + esc(r.by) + ')' : ''}. Рабочий день — <b>${uiFdy(today())}</b>.</p><p class="mu">Отчёт за ${uiFdy(today())} можно закрыть не раньше ${uiFdy(today())}.</p>` });
+  }
   const D = today(), N = uiAddDays(D, 1), E = (DB.enc || []).filter((e) => e.date === D && !e.del && !(e.vg && e.vg !== CAMP.id));
   const wi = E.filter((e) => e.type === 'in' && !e.done).length, wo = E.filter((e) => e.type === 'out' && !e.done).length;
   const ok = await uiDialog({
@@ -801,6 +809,23 @@ async function closeReport() {
   save();
   go(S.page);
   toast('Отчёт за ' + uiFdy(D) + ' закрыт · рабочий день ' + uiFdy(N) + (bk ? ' · резервная копия сохранена' : ''));
+}
+// исправить рабочий день вручную (например, если отчёт закрыли несколько раз подряд)
+async function repDayFix() {
+  if (window.sbRole === 'viewer') return;
+  const cal = uiIso(new Date()), R = DB.repDay || {}, T = today(), max = uiAddDays(cal, 1);
+  const def = T > max ? (R.closed && R.closed[cal] ? max : cal) : T;
+  if (!(await uiDialog({ title: 'Рабочий день', ok: 'Сохранить',
+    body: `<p>Сейчас рабочий день: <b>${uiFdy(T)}</b>, по календарю сегодня <b>${uiFdy(cal)}</b>.</p>
+      <div class="fld"><span>Рабочий день</span><input id="rdf" type="date" value="${def}" min="${uiAddDays(cal, -10)}" max="${max}"></div>
+      <div class="mu" style="margin-top:8px">Изменится сразу у всех в ${esc(CAMP.title)} и в Enclosement. Отметки о закрытии отчёта за этот день и позже снимаются — их можно закрыть заново.</div>` }))) return;
+  const d = uiDialog.vals.rdf;
+  if (!d || d > max) return toast('Рабочий день не может быть позже ' + uiFdy(max));
+  const closed = { ...(R.closed || {}) };
+  Object.keys(closed).forEach((k) => { if (k >= d) delete closed[k]; });
+  DB.repDay = { d, closed, by: (DB.roles || {})[window.sbEmail]?.name || window.sbEmail || '' };
+  log('Рабочий день исправлен', `${uiFdy(T)} → ${uiFdy(d)}`);
+  S.day = ''; save(); go(S.page); toast('Рабочий день: ' + uiFdy(d));
 }
 // резервная копия базы городка при закрытии отчёта: в облако (таблица backups, хранится 45 дней);
 // не получилось (нет связи, не выполнен backups.sql) — копия скачивается файлом на этот компьютер
