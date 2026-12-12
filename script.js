@@ -1404,7 +1404,9 @@ function nfWhere0(x) {
   if (x.src === 'staff') return `<span class="c a">справочник${x.sk ? ' · закреплён ' + kd(x.sk) : x.sw && x.sw !== CAMP.id ? ' · ' + esc(campT(x.sw)) : ''}${x.sx ? ' · ' + esc(x.sx) : ''}</span>`;
   return '<span class="c">был в лагере (рейтинг)</span>';
 }
-const NF = { in: ['#fe', '#fn', '#fu', '#fc', '#fd', '#fs'], bk: ['#be', '#bn', '#bu', '#bc', '#bd', '#bs'] };
+// поля формы для подстановки найденного: таб. №, имя, фамилия, компания, департамент, вахта (null — такого поля нет)
+// in — заселение, bk — бронь, as — закрепление в окне комнаты, pa — закрепление на странице «Закрепления»
+const NF = { in: ['#fe', '#fn', '#fu', '#fc', '#fd', '#fs'], bk: ['#be', '#bn', '#bu', '#bc', '#bd', '#bs'], as: ['#ae', '#an', '#au', null, null, '#as'], pa: ['#pe', '#pn', '#pu', null, null, '#ps'] };
 const nameFinder = (f) => `<div class="nf"><div class="nf-in">${ico('search', 'sm')}<input id="nf-${f}" placeholder="Поиск по ФИО — для подрядчиков без таб. № (можно по-русски или латиницей)" oninput="clearTimeout(window.nft);window.nft=setTimeout(()=>nameFind('${f}'),200)" autocomplete="off"></div><div id="nf-${f}-r" class="nf-r"></div></div>`;
 function nameFind(f) {
   const q = $('#nf-' + f).value.trim(), box = $('#nf-' + f + '-r');
@@ -1422,16 +1424,21 @@ function namePick(f, i) {
     if (x.key === S.open) return toast(nm(x) + ' уже живёт в этой комнате');
     return askMove(x.p, S.open);
   }
-  const [e, n, u, c, d, s] = NF[f].map((id) => $(id));
+  const [e, n, u, c, d, s] = NF[f].map((id) => id && $(id));
   if (e && x.emp) e.value = x.emp;
   n.value = x.name; u.value = x.sur;
-  if (x.comp) c.value = x.comp;
-  if (x.dept) d.value = x.dept;
+  if (x.comp && c) c.value = x.comp;
+  if (x.dept && d) d.value = x.dept;
   if (x.shift && s) s.value = x.shift;
   if (f === 'in') { $('#in-rt-box').innerHTML = rtField('in-rt', rOf(x)); inStay(x); }
   $('#nf-' + f + '-r').innerHTML = '';
   $('#nf-' + f).value = '';
   const rt = rOf(x);
+  if (f === 'pa' && x.src === 'live' && DB.rooms[x.key]) { $('#pb').value = x.key.split('|')[0]; $('#pr').value = DB.rooms[x.key].n ?? x.key.split('|')[1]; }   // живёт — его комната по умолчанию
+  if (f === 'as' || f === 'pa') {                                  // закрепление: уже закреплён — предупредить, чтобы не было дубля
+    const e0 = normEmp(x.emp), k0 = nmK(nm(x)), A = DB.assign.filter((a) => !isCompanySlot(a) && ((e0 && normEmp(a.emp) === e0) || nmK(nm(a)) === k0));
+    return toast(A.length ? `${nm(x)} уже закреплён: ${A.map((a) => kd(a.key) + ' · ' + a.shift).join(', ')}` : 'Данные подставлены: ' + nm(x));
+  }
   if (x.src === 'xc') return toast(`${nm(x)} живёт в ${x.xt}, комн. ${uiXRoom(x.key)} — после заселения предложим отправить туда сообщение о переселении`);
   toast('Данные подставлены: ' + nm(x) + (rt && rt.s <= 2 ? ` · ⚠ рейтинг ${rt.s}/5` : ''));
 }
@@ -1490,6 +1497,7 @@ function roomTabAssign(r, key, res, as) {
         }).join('')}</div>`
       : '<div class="mu" style="margin-bottom:14px">Нет закреплений за людьми</div>') +
     `<div class="sec-t" style="margin:18px 0 12px">Закрепить человека за комнатой</div>
+    ${nameFinder('as')}
     <div class="row end" style="margin:0">
       ${fld('Таб. №', `<input id="ae" placeholder="Enter — найти" onkeydown="if(event.key==='Enter')fillAsg('a')">`, 'sm')}
       ${fld('Имя', '<input id="an">')}${fld('Фамилия', '<input id="au">')}
@@ -2791,7 +2799,8 @@ async function bookMany() {
 function pAssign() {
   S.aq = S.aq || ''; S.ae = S.ae || ''; S.af = S.af || { s: '', b: '', d: '', st: '' }; S.alim = 300;
   $('#main').innerHTML = `<div class="cards2 edit">
-  <div class="card"><h4>${ico('link', 'sm')}Закрепить за человеком</h4><div class="mu">Введите табельный номер и нажмите Enter — имя подставится само.</div>
+  <div class="card"><h4>${ico('link', 'sm')}Закрепить за человеком</h4><div class="mu">Введите табельный номер и нажмите Enter — имя подставится само. Нет таб. № — найдите по ФИО.</div>
+    ${nameFinder('pa')}
     <div class="grid3">
       ${fld('Таб. №', `<input id="pe" placeholder="Enter — найти" onkeydown="if(event.key==='Enter')fillAsg('p')">`)}
       ${fld('Имя', '<input id="pn">')}${fld('Фамилия', '<input id="pu">')}
