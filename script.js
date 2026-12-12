@@ -790,12 +790,12 @@ async function closeReport() {
 // не получилось (нет связи, не выполнен backups.sql) — копия скачивается файлом на этот компьютер
 const bkData = () => { const o = { ...DB }; delete o.hist; return { v: 1, camp: CAMP.id, at: new Date().toISOString(), db: o }; };
 // краткая сводка дня D для «Сводки» и «Койко-дней» (панель администратора): кто ночевал (жильцы на закрытие дня),
-// сколько мест, сколько заехало и выехало по Enclosement. p: [таб. №, имя, фамилия, компания, комната]
+// сколько мест, сколько заехало и выехало по Enclosement. p: [таб. №, имя, фамилия, компания, комната, департамент]
 function bkStat(db, D) {
   const E = (db.enc || []).filter((e) => e.date === D && e.done && !e.del && !(e.vg && e.vg !== CAMP.id));
   return {
     v: 1, cap: Object.keys(db.rooms || {}).length * 2,
-    p: uiAsOf(db, D).map((p) => [p.emp || '', p.name || '', p.sur || '', p.comp || '', p.key || '']),
+    p: uiAsOf(db, D).map((p) => [p.emp || '', p.name || '', p.sur || '', p.comp || '', p.key || '', p.dept || '']),
     in: E.filter((e) => e.type === 'in').length, out: E.filter((e) => e.type === 'out').length,
   };
 }
@@ -3518,7 +3518,7 @@ function stDays(from, to) { const L = []; for (let d = from; d <= to && L.length
 // сводка из полной копии — для копий, сохранённых до появления сводок
 function stFromDb(db, D) {
   const E = (db.enc || []).filter((e) => e.date === D && e.done && !e.del);
-  return { v: 1, cap: Object.keys(db.rooms || {}).length * 2, p: (db.people || []).map((p) => [p.emp || '', p.name || '', p.sur || '', p.comp || '', p.key || '']),
+  return { v: 1, cap: Object.keys(db.rooms || {}).length * 2, p: (db.people || []).map((p) => [p.emp || '', p.name || '', p.sur || '', p.comp || '', p.key || '', p.dept || '']),
     in: E.filter((e) => e.type === 'in').length, out: E.filter((e) => e.type === 'out').length };
 }
 async function stLoad(from, to) {
@@ -3650,7 +3650,8 @@ function pAdmBeds() {
     ${fld('Городок', `<select class="ro-ok" onchange="ADM.st.camp=this.value;pAdmin()"><option value="all">Все городки</option>${CAMP_LIST.map((c) => `<option value="${c.id}" ${ST.camp === c.id ? 'selected' : ''}>${esc(c.title)}</option>`).join('')}</select>`)}
     ${fld('Компания или ФИО', `<input id="bd-q" value="${esc(ST.q)}" placeholder="Найти…" oninput="ADM.st.q=this.value;clearTimeout(window.bdT);window.bdT=setTimeout(()=>{pAdmin();const x=$('#bd-q');if(x){x.focus();x.setSelectionRange(x.value.length,x.value.length)}},250)">`)}
     <button class="b ro-ok" onclick="ADM.st.key='';ADM.st.err='';pAdmin()">${ico('undo', 'sm')}Обновить</button>
-    <button class="b p ro-ok" onclick="bdExport()" ${ST.rows ? '' : 'disabled'}>${ico('down', 'sm')}Скачать Excel</button></div>`;
+    <button class="b p ro-ok" onclick="bdExport()" ${ST.rows ? '' : 'disabled'}>${ico('down', 'sm')}Скачать Excel</button>
+    <button class="b p ro-ok" onclick="bdBreakdown()" ${ST.rows ? '' : 'disabled'} title="Таблица по дням: организация, ФИО, департамент, 1 — ночевал">${ico('down', 'sm')}Breakdown by Company</button></div>`;
   if (!ST.rows || ST.key !== ST.from + '|' + ST.to) {
     $('#main').innerHTML = bar + (ST.err ? stErr() : '<div class="mu">Загружаем сводки дней…</div>');
     if (!ST.err) stLoad(ST.from, ST.to);
@@ -3697,6 +3698,54 @@ async function bdExport() {
   toast('Скачано: койко-дни ' + uiFdy(ST.from) + ' — ' + uiFdy(ST.to));
 }
 function bdOpen(i) { const k = (ST.coL || [])[i]; if (k == null) return; ST.open[k] = !ST.open[k]; pAdmin(); }
+// «Breakdown by Company» — как отчёт системы заявок: по организациям, человек в строке, 1 за каждую ночь, итоги
+async function bdBreakdown() {
+  if (typeof ExcelJS === 'undefined') return alert('Библиотека ExcelJS не загрузилась (нужен интернет). Обновите страницу.');
+  const days = stDays(ST.from, ST.to);
+  if (days.length > 93) return alert('Слишком длинный период: не больше 93 дней.');
+  const M = stByCamp(days), C = stCamps(), org = {}, noRep = new Set(days.filter((d) => !C.some((c) => M[c.id][d])));
+  C.forEach((c) => days.forEach((d) => (M[c.id][d] ? M[c.id][d].p : []).forEach(([emp, name, sur, comp, key, dept]) => {
+    const on = stCo(comp).toUpperCase() || 'БЕЗ КОМПАНИИ', e = normEmp(emp);
+    const pid = e ? 'e' + e : 'n' + (name + ' ' + sur).split(/\s+/).filter(Boolean).map(uiNrm).sort().join(' ');
+    const O = (org[on] ||= {}), P = (O[pid] ||= { name: [name, sur].filter(Boolean).join(', '), dept: '', n: new Set() });
+    P.n.add(d); if (dept) P.dept = dept;
+  })));
+  const orgs = Object.entries(org).map(([o, P]) => ({ o, L: Object.values(P).sort((a, b) => a.name.localeCompare(b.name)) }))
+    .map((x) => ({ ...x, tot: x.L.reduce((s, p) => s + p.n.size, 0) })).sort((a, b) => b.tot - a.tot || a.o.localeCompare(b.o));
+  const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('Breakdown by Company'), D0 = 5, last = D0 + days.length, NF = '0;(0);""';
+  const font = { name: 'Arial', size: 7 }, bd = { style: 'thin', color: { argb: 'FFBFBFBF' } }, box = { top: bd, left: bd, bottom: bd, right: bd };
+  const g1 = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD3D3D3' } }, g2 = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFC0C0C0' } };
+  [19, 24, 30, 13, ...days.map(() => 5.5), 7].forEach((w, i) => (ws.getColumn(i + 1).width = w));
+  const title = (r, v, f) => { ws.mergeCells(r, 1, r, last); const c = ws.getCell(r, 1); c.value = v; c.font = f; c.alignment = { horizontal: 'center', vertical: 'middle' }; };
+  title(2, 'Breakdown by Company', { name: 'Segoe UI', size: 14, bold: true });
+  title(4, 'Kaz Minerals Aktogay LLP · ' + C.map((c) => c.title).join(', '), { name: 'Segoe UI', size: 10 });
+  title(7, `From ${uiFdy(ST.from)} to ${uiFdy(ST.to)}`, { name: 'Segoe UI', size: 10 });
+  ws.getRow(2).height = 22; ws.getRow(7).height = 18;
+  const row = (r, vals, fill, h = 17) => {
+    const R = ws.getRow(r); R.height = h;
+    vals.forEach((v, i) => { const c = R.getCell(i + 1); c.value = v; c.font = font; c.border = box; c.alignment = { horizontal: i < 3 && r > 10 ? 'left' : 'center', vertical: 'middle', wrapText: i < 3 };
+      if (fill) c.fill = fill; if (i >= D0 - 1) c.numFmt = NF; if (i === last - 1) c.fill = g2; });
+  };
+  row(10, ['Organization', 'People Full Name', 'Initiator - Department / (VAF form)', 'Cost Code', ...days.map((d) => d.slice(8, 10) + '/' + d.slice(5, 7) + (noRep.has(d) ? '*' : '')), 'TOTAL'], g1);
+  let r = 11;
+  const grand = days.map(() => 0);
+  orgs.forEach(({ o, L }) => {
+    const r0 = r, sum = days.map(() => 0);
+    L.forEach((p) => { const v = days.map((d, i) => { const x = noRep.has(d) ? null : p.n.has(d) ? 1 : 0; if (x) { sum[i]++; grand[i]++; } return x; }); row(r++, [o, p.name, p.dept, '', ...v, p.n.size]); });
+    if (r - 1 > r0) ws.mergeCells(r0, 1, r - 1, 1);
+    ws.getCell(r0, 1).alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+    row(r++, [o, 'Total', '', '', ...sum, sum.reduce((a, b) => a + b, 0)], g1);
+  });
+  row(r, ['GRAND TOTAL', '', '', '', ...grand, grand.reduce((a, b) => a + b, 0)], g1);
+  if (noRep.size) { const c = ws.getCell(r + 2, 1); c.value = '* отчёт за день не закрыт ни в одном выбранном городке — данных нет'; c.font = { name: 'Arial', size: 8, italic: true }; }
+  ws.views = [{ state: 'frozen', ySplit: 10 }];
+  ws.pageSetup = { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
+  const buf = await wb.xlsx.writeBuffer(), a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  a.download = `Breakdown_by_Company_${ST.from}_${ST.to}${ST.camp === 'all' ? '' : '_' + ST.camp}.xlsx`; a.click();
+  toast('Скачано: Breakdown by Company ' + uiFdy(ST.from) + ' — ' + uiFdy(ST.to));
+}
+window.bdBreakdown = bdBreakdown;
 window.bdOpen = bdOpen; window.admTab = admTab; window.stHover = stHover; window.bdExport = bdExport;
 
 function pAdmin() {

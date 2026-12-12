@@ -63,6 +63,20 @@ const H = require('./harness');
     H.check('Excel: листы «По компаниям» (Альфа 11), «По людям» (4), «По дням» (11)', s1 && s1.getRow(2).getCell(1).value === 'ТОО «Альфа»' && s1.getRow(2).getCell(3).value === 11 && s2.rowCount === 5 && s3.rowCount === 12, [s1 && s1.getRow(2).values, s2 && s2.rowCount, s3 && s3.rowCount].join(' / '));
   }
 
+  await p.evaluate(() => bdBreakdown()); await H.settle(p, 1500);
+  const fb = dl.find((n) => /^Breakdown_by_Company_/.test(n));
+  H.check('Breakdown by Company скачан', !!fb, dl.join(','));
+  if (fb) {
+    const ExcelJS = require('exceljs'), wb = new ExcelJS.Workbook(); await wb.xlsx.readFile(__dirname + '/out/' + fb);
+    const ws = wb.getWorksheet('Breakdown by Company'), h = ws.getRow(10).values.slice(1), last = h.length;
+    const rows = []; ws.eachRow((r, i) => { if (i > 10) rows.push(r.values.slice(1)); });
+    const gt = rows.find((r) => r[0] === 'GRAND TOTAL'), tots = rows.filter((r) => r[1] === 'Total'), ppl = rows.filter((r) => r[1] && r[1] !== 'Total' && r[0] !== 'GRAND TOTAL');
+    H.check('Breakdown: заголовок, шапка с днями и TOTAL', ws.getCell('A2').value === 'Breakdown by Company' && /^From \d\d\.\d\d\.\d{4} to /.test(ws.getCell('A7').value) && h[0] === 'Organization' && h[last - 1] === 'TOTAL' && last === 4 + 11 + 1, JSON.stringify(h));
+    // Арман в день 2 числится и в Туране, и в Перманенте — в Breakdown одна ночь, поэтому 17, а не 18
+    H.check('Breakdown: GRAND TOTAL 17 = сумме итогов организаций, люди 0/1 по дням', gt && gt[last - 1] === 17 && tots.reduce((s, r) => s + r[last - 1], 0) === 17 && ppl.every((r) => r.slice(4, last - 1).every((v) => v == null || v === 0 || v === 1) && r.slice(4, last - 1).reduce((s, v) => s + (v || 0), 0) === r[last - 1]), JSON.stringify(gt));
+    H.check('Breakdown: организации заглавными, крупнейшая первой, имя «Имя, Фамилия»', tots[0][0] === 'ТОО «АЛЬФА»' && tots[0][last - 1] === 10 && ppl.some((r) => r[1] === 'Арман, Тестов'), JSON.stringify(tots.map((r) => [r[0], r[last - 1]])));
+  }
+
   H.section('Закрытие отчёта сохраняет сводку дня', 'turan');
   await p.evaluate(() => go('dashboard')); await H.settle(p, 200);
   const D = await p.evaluate(() => today());
@@ -70,7 +84,7 @@ const H = require('./harness');
   await p.waitForFunction((D) => DB.repDay && DB.repDay.d !== D, D, { timeout: 20000 }); await H.settle(p, 800);
   const r = srv.tbl('backups').get('turan_' + D);
   const live = await p.evaluate(() => DB.people.length);
-  H.check('в копии есть сводка: все жильцы, места, заезды и выезды', r && r.stat && r.stat.p.length === live && r.stat.cap === 360 && 'in' in r.stat, r && r.stat ? `${r.stat.p.length}/${live} cap ${r.stat.cap}` : 'нет');
+  H.check('в копии есть сводка: все жильцы, места, заезды и выезды', r && r.stat && r.stat.p.length === live && r.stat.cap === 360 && 'in' in r.stat && r.stat.p.every((x) => x.length === 6), r && r.stat ? `${r.stat.p.length}/${live} cap ${r.stat.cap}` : 'нет');
   H.check('нет ошибок JS', errs.length === 0, errs.join(' | '));
   console.log(`\nИтого: ${H.R.ok} ok / ${H.R.fail} fail`); await b.close(); process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });
