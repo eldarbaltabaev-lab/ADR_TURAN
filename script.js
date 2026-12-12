@@ -1432,6 +1432,9 @@ function nameSources() {
   DB.people.forEach((p) => add('live', p, { p, key: p.key }));
   (DB.left || []).slice().reverse().forEach((p) => add('left', p, { gone: p.gone, key: p.key }));
   (DB.staff || []).forEach((s) => add('staff', { name: s.n, sur: s.s, emp: s.e, comp: s.c }, { f: s.f, sk: s.k, sw: s.w, sx: s.x }));
+  // закрепления ADR: правильные имя, фамилия и компания (раньше в поиске их не было — находилась запись из рейтинга
+  // или старой брони, где ФИО целиком в «Имени» и нет компании)
+  (DB.assign || []).forEach((a) => { if (!isCompanySlot(a)) add('asg', { ...a, comp: asgComp(a) }, { key: a.key }); });
   if (ACT.L.length) actIx().O.forEach((x) => add('act', x.p, { f: x.f, ad: x.dept }));
   bk().forEach((b) => add('book', b, { key: b.key, from: b.from }));
   Object.values(rts()).forEach((r) => add('rate', r));
@@ -1440,7 +1443,28 @@ function nameSources() {
   (XC.L || []).forEach((p) => add('xc', p, { xt: p.xt, key: p.key }));
   const R = new Map(rotPlan().map((r) => [rotKey(r), r]));
   out.forEach((x) => { if (x.src !== 'live' && x.src !== 'xc') x.rp = R.get(rotKey(x)); });
-  return out;
+  return nfFix(out, nk);
+}
+// неполные записи (фамилии нет — ФИО целиком в «Имени», нет компании или таб. №) дополняются из записи того же человека,
+// где всё есть (проживающий, закрепление ADR, справочник, список активных); повторы одного человека — убираются
+function nfFix(out, nk) {
+  const full = (x) => !!(x.name && x.sur);
+  const G = new Map();
+  out.forEach((x) => { if (!full(x)) return; const e = normEmp(x.emp), k = nk(x); if (e && !G.has('e' + e)) G.set('e' + e, x); if (!G.has(k)) G.set(k, x); });
+  out.forEach((x) => {
+    if (x.src === 'live' || x.src === 'xc') return;
+    const e = normEmp(x.emp), g = (e && G.get('e' + e)) || G.get(nk(x));
+    if (!g || g === x) return;
+    if (!full(x)) { x.name = g.name; x.sur = g.sur; }
+    x.comp = x.comp || g.comp; x.emp = x.emp || g.emp; x.dept = x.dept || g.dept; x.shift = x.shift || g.shift;
+  });
+  const seen = new Set(), withE = new Set(out.filter((x) => normEmp(x.emp)).map(nk));
+  return out.filter((x) => {
+    if (x.src === 'live' || x.src === 'xc') return true;
+    const e = normEmp(x.emp), k = e ? 'e' + e : nk(x);
+    if (seen.has(k) || (!e && withE.has(nk(x)))) return false;                // тот же человек уже есть (с таб. №)
+    seen.add(k); return true;
+  });
 }
 function nameSearch(q) {
   return nameSources().map((x) => ({ ...x, sc: uiFind(q, nm(x) + ' ' + (x.f || '') + ' ' + x.emp + ' ' + x.comp) }))
@@ -1455,6 +1479,7 @@ function nfWhere0(x) {
   if (x.src === 'rot') return `<span class="c">выехал ${fd(x.left)}</span>`;
   if (x.src === 'left') return `<span class="c">выехал ${fdt(x.gone)}${x.key ? ' из ' + kd(x.key) : ''}</span>`;
   if (x.src === 'book') return `<span class="c y">бронь ${kd(x.key)} с ${fd(x.from)}</span>`;
+  if (x.src === 'asg') return `<span class="c a">закреплён ${kd(x.key)}</span>`;
   if (x.src === 'act') return `<span class="c">список активных${x.ad ? ' · ' + esc(x.ad) : ''}</span>`;
   if (x.src === 'staff') return `<span class="c a">справочник${x.sk ? ' · закреплён ' + kd(x.sk) : x.sw && x.sw !== CAMP.id ? ' · ' + esc(campT(x.sw)) : ''}${x.sx ? ' · ' + esc(x.sx) : ''}</span>`;
   return '<span class="c">был в лагере (рейтинг)</span>';
@@ -1597,6 +1622,19 @@ function openRoom(key, tab) {
 // Справочник важнее закрепления ADR: если в ADR под этим таб. № записан другой человек, берём того, кого видно на
 // странице «Сотрудники» (иначе бронь подставляла чужое ФИО и казалось, что сотрудник «не находится»)
 function findByEmp(emp) {
+  const r = findByEmp0(emp);
+  if (!r || (r.name && r.sur && r.comp)) return r;
+  // неполная запись (старая бронь / рейтинг: ФИО целиком в «Имени», нет компании) — дополняем из закрепления, справочника, списка активных
+  const e = normEmp(emp), m = (x) => normEmp(x.emp) === e, a = DB.assign.find(m);
+  const g = [staffByEmp(e), a && { ...a, comp: asgComp(a) }, actByEmp(e)].find((x) => x && x.name && x.sur && nmK(nm(x)) === nmK(nm(r)));
+  if (!g) return r;
+  if (DB.people.includes(r)) return r;                                              // проживающий — как есть (по нему ищется переселение)
+  const o = { ...r };
+  if (!(o.name && o.sur)) { o.name = g.name; o.sur = g.sur; }
+  if (!o.comp) o.comp = g.comp || '';
+  return o;
+}
+function findByEmp0(emp) {
   const e = normEmp(emp);
   if (!e) return null;
   const m = (x) => normEmp(x.emp) === e;

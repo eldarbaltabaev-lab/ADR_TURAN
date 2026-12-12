@@ -29,5 +29,16 @@ let ok=0,bad=0;const check=(n,c,d)=>{H.check(n,c,d);c?ok++:bad++;};
  // таб. № без Enter: ушли из поля — тоже подставилось
  await p.evaluate(()=>{closeM();openRoom('A1|104','book')});await p.fill('#be','5001');await p.click('#bu');await p.waitForTimeout(200);
  check('Таб. № без Enter (переход в другое поле) → подставилось',await p.evaluate(()=>$('#bn').value)==='Aidar');
+ // закреплена (имя, фамилия, компания), а в рейтинге / старой брони ФИО целиком в «Имени» и без компании
+ await p.evaluate(()=>{closeM();DB.assign.push({id:newId(),key:'A1|105',name:'Zoya',sur:'Testimbetova',emp:'',comp:'TOO Omega',shift:'B'});
+  DB.rating=DB.rating||{};DB.rating['nzoya testimbetova']={name:'Zoya Testimbetova',sur:'',emp:'',comp:'',s:4};
+  DB.book.push({id:newId(),key:'A1|109',name:'Zoya Testimbetova',sur:'',emp:'',comp:'',from:'2026-11-01',to:'2026-11-05'});save();openRoom('A1|106','book')});
+ await p.fill('#nf-bk','Testimbetova');await p.waitForTimeout(400);
+ const zr=await p.$$eval('#nf-bk-r .nf-i',L=>L.map(x=>x.textContent.replace(/\s+/g,' ')));
+ await p.click('#nf-bk-r .nf-i >> nth=0');const zf=await p.evaluate(()=>[$('#bn').value,$('#bu').value,$('#bc').value]);
+ check('Закреплённая: в брони имя, фамилия и компания как в закреплении',zf.join('|')==='Zoya|Testimbetova|TOO Omega',zf);
+ check('Один человек — одна строка в поиске (без дублей из рейтинга и старой брони)',zr.length===1&&/закреплён A1-105/.test(zr[0]),zr);
+ const ze=await p.evaluate(()=>{DB.rating['nzoya testimbetova'].emp='7701';DB.assign.find(a=>a.sur==='Testimbetova').emp='7701';const f=findByEmp('7701');return [f.name,f.sur,f.comp];});
+ check('По таб. №: неполная запись рейтинга дополняется из закрепления',ze.join('|')==='Zoya|Testimbetova|TOO Omega',ze);
  check('Нет ошибок JavaScript',!errs.length,errs);
  console.log(`Итого: ${ok} пройдено, ${bad} с ошибкой`);await b.close();process.exit(0)})().catch(e=>{H.crash(e);console.error('СБОЙ',e);process.exit(1)});
