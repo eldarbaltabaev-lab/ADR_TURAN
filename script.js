@@ -183,14 +183,18 @@ function rerender() {
 }
 
 // ───────── ИМПОРТ EXCEL ─────────
-// компания человека на изоляции (в ADR вместо компании — «изоляция»): прежняя запись, справочник, список активных
-function isoComp(x, prev) {
-  if (prev && prev.comp && !uiIsol(prev.comp)) return prev.comp;
-  const s = staffByEmp(x.emp) || null, f = s ? null : staffFor(x);
-  if (s && s.comp) return s.comp;
-  if (f && f.c) return f.c;
-  const a = actByEmp(x.emp) || (ACT.L.length ? (actIx().byN.get(nmK(nm(x))) || []).map((y) => y.p)[0] : null);
-  return a ? a.comp : '';
+// человек на изоляции (в ADR вместо компании — «изоляция»): компания и таб. № — из прежней записи, справочника,
+// списка активных сотрудников. Таб. № по ФИО — только если у всех однофамильцев с этим ФИО он один и тот же
+function isoWho(x, prev) {
+  const o = { comp: '', emp: '' };
+  if (prev && prev.comp && !uiIsol(prev.comp)) o.comp = prev.comp;
+  if (prev && prev.emp) o.emp = prev.emp;
+  const s = staffByEmp(x.emp), f = s ? null : staffFor(x);
+  const A = actByEmp(x.emp) ? [actByEmp(x.emp)] : ACT.L.length ? (actIx().byN.get(nmK(nm(x))) || []).map((y) => y.p) : [];
+  const one = (L) => { const u = [...new Set(L.filter(Boolean))]; return u.length === 1 ? u[0] : ''; };
+  o.comp = o.comp || (s && s.comp) || (f && f.c) || (A[0] && A[0].comp) || '';
+  o.emp = o.emp || (s && s.emp) || (f && f.e) || one(A.map((y) => y.emp)) || '';
+  return o;
 }
 // столбец департамента в ADR: «день» / «ночь» — смена сотрудника, «обучение» — комментарий; в департаменте их не оставляем
 const DEPT_NOTE = /^(?:[\d\s.,/\\-]+|(?:до|с|со|по|овер|over|завтра|сегодня|послезавтра)(?=$|[\s\d.,/])[\s\S]*)$|(?:^|\s)ключ(?:и|ей)?(?=$|[\s.,])|нужен|нужна|сломан|не работает|нет кровати/i;
@@ -511,9 +515,8 @@ function importXlsx(f) {
                   name,
                   sur,
                   // таб. № короче 3 цифр («1») — заглушка, а не номер
-                  emp: emp1,
-                  // «изоляция» вместо компании — настоящая компания (из прежней записи, справочника, списка активных) и пометка
-                  comp: iso ? isoComp({ name, sur, emp: emp1, key }, o2) : c(5),
+                  // «изоляция» вместо компании — настоящие компания и таб. № (из прежней записи, справочника, списка активных) и пометка
+                  ...(() => { if (!iso) return { emp: emp1, comp: c(5) }; const w = isoWho({ name, sur, emp: emp1, key }, o2); return { emp: emp1 || w.emp, comp: w.comp }; })(),
                   ...(iso ? { iso: iso.pl, isoRaw: iso.raw, ...(iso.key ? { isoKey: true } : {}) } : {}),
                   dept: dp.dept,
                   ...(dp.wk || wkS || wkN || o2?.wk ? { wk: dp.wk || wkS || wkN || o2.wk } : {}),
@@ -2043,8 +2046,12 @@ async function actSet(o, store) {
     await actIdb(ACT);
     // на изоляции без компании (её не было в справочнике при импорте ADR) — компания из нового списка
     let n = 0;
-    if (canEdit()) DB.people.forEach((p) => { if (p.iso && !p.comp) { const c = isoComp(p); if (c) { p.comp = c; n++; } } });
-    if (n) { log('Изоляция', `компания из списка активных сотрудников: ${n}`); save(); }
+    if (canEdit()) DB.people.forEach((p) => {
+      if (!p.iso || (p.comp && p.emp)) return;
+      const w = isoWho(p);
+      if ((!p.comp && w.comp) || (!p.emp && w.emp)) { p.comp = p.comp || w.comp; p.emp = p.emp || w.emp; n++; }
+    });
+    if (n) { log('Изоляция', `компания и таб. № из списка активных сотрудников: ${n}`); save(); }
   }
   if ($('#eq')) listEmp();
 }

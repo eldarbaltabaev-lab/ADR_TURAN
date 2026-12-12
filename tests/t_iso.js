@@ -15,28 +15,28 @@ const H = require('./harness'), fs = require('fs'), ExcelJS = require('exceljs')
   const C = await H.computer(b, srv, 'A');
   const p = await H.open(C, 'permanent', 'index', 'board', 'ed@test.kz'); p.on('pageerror', (e) => errs.push(e.message));
   // компания первого — в справочнике, второго — в списке активных, третьего — нигде
-  await p.evaluate((P) => { DB.staff = [{ e: '', n: P[0].name, s: P[0].sur, c: 'ТОО Справочник', k: '', w: '', x: '' }]; save(); }, P);
-  await p.evaluate((P) => actSet({ v: '1', at: new Date().toISOString(), L: [['', P[1].name, P[1].sur, 'ТОО Список', 'DEPT', '']] }, false), P);
+  await p.evaluate((P) => { DB.staff = [{ e: '7777', n: P[0].name, s: P[0].sur, c: 'ТОО Справочник', k: '', w: '', x: '' }]; save(); }, P);
+  await p.evaluate((P) => actSet({ v: '1', at: new Date().toISOString(), L: [['8888', P[1].name, P[1].sur, 'ТОО Список', 'DEPT', '']] }, false), P);
   await H.importFile(p, 'importXlsx', 'iso_p.xlsx'); await H.dlg(p, true).catch(() => {});
   await p.waitForFunction(() => DB.people.length > 50, null, { timeout: 90000 }); await H.settle(p, 300);
-  const got = await p.evaluate((P) => P.map((x) => { const q = DB.people.find((y) => y.name === x.name && y.sur === x.sur); return q ? [q.comp, q.iso, !!q.isoKey, stayTags(q).replace(/<[^>]+>/g, '|')].join(' ~ ') : 'нет'; }), P);
-  H.check('«изоляция ключ»: компания из справочника, медпункт, ключи не сдал', /^ТОО Справочник ~ med ~ true ~ .*на изоляции: медпункт · ключи не сдал/.test(got[0]), got[0]);
-  H.check('«ИЗОЛЯЦИЯ ТУРАН»: компания из списка активных, изоляция в Туране', /^ТОО Список ~ turan ~ false ~ .*на изоляции: Туран/.test(got[1]), got[1]);
-  H.check('«изоляция»: компании нигде нет — пусто (не «изоляция»), медпункт', /^ ~ med ~ false/.test(got[2]), got[2]);
+  const got = await p.evaluate((P) => P.map((x) => { const q = DB.people.find((y) => y.name === x.name && y.sur === x.sur); return q ? [q.comp + '#' + (q.emp || ''), q.iso, !!q.isoKey, stayTags(q).replace(/<[^>]+>/g, '|')].join(' ~ ') : 'нет'; }), P);
+  H.check('«изоляция ключ»: компания и таб. № из справочника, медпункт, ключи не сдал', /^ТОО Справочник#7777 ~ med ~ true ~ .*на изоляции: медпункт · ключи не сдал/.test(got[0]), got[0]);
+  H.check('«ИЗОЛЯЦИЯ ТУРАН»: компания и таб. № из списка активных, изоляция в Туране', /^ТОО Список#8888 ~ turan ~ false ~ .*на изоляции: Туран/.test(got[1]), got[1]);
+  H.check('«изоляция»: компании нигде нет — пусто (не «изоляция»), медпункт', /^# ~ med ~ false/.test(got[2]), got[2]);
   let t = await p.evaluate(() => DB.people.filter((x) => /изол/i.test(x.comp)).length);
   H.check('ни у кого компания не «изоляция»', t === 0, t);
   // список активных загружен позже — пустая компания заполняется
-  await p.evaluate((P) => actSet({ v: '2', at: new Date().toISOString(), L: [['', P[1].name, P[1].sur, 'ТОО Список', 'DEPT', ''], ['', P[2].name, P[2].sur, 'ТОО Позже', '', '']] }, true), P);
-  t = await p.evaluate((P) => DB.people.find((y) => y.name === P[2].name && y.sur === P[2].sur)?.comp, P);
-  H.check('список активных загружен после ADR — компания третьего заполнена', t === 'ТОО Позже', t);
+  await p.evaluate((P) => actSet({ v: '2', at: new Date().toISOString(), L: [['8888', P[1].name, P[1].sur, 'ТОО Список', 'DEPT', ''], ['9999', P[2].name, P[2].sur, 'ТОО Позже', '', '']] }, true), P);
+  t = await p.evaluate((P) => { const q = DB.people.find((y) => y.name === P[2].name && y.sur === P[2].sur); return q && q.comp + '#' + q.emp; }, P);
+  H.check('список активных загружен после ADR — компания и таб. № третьего заполнены', t === 'ТОО Позже#9999', t);
   // выгрузка ADR: в колонке компании снова пометка изоляции
   t = await p.evaluate(() => { const S = adrPlan(); const all = S.flatMap((s) => Object.values(s.cells).map((c) => String(c.val ?? ''))); return ['изоляция ключ', 'ИЗОЛЯЦИЯ ТУРАН', 'изоляция'].map((m) => all.filter((x) => x === m).length).join(','); });
   H.check('выгрузка ADR: «изоляция ключ», «ИЗОЛЯЦИЯ ТУРАН», «изоляция» на месте компании', !/(^|,)0(,|$)/.test(t), t);
   // повторный импорт того же файла — компания не теряется
   await p.evaluate(() => { DB.staff = []; ACT = { v: '', at: '', by: '', file: '', n: 0, L: [] }; ACT_IX = null; save(); });
   await H.importFile(p, 'importXlsx', 'iso_p.xlsx'); await H.dlg(p, true).catch(() => {}); await H.settle(p, 1500);
-  t = await p.evaluate((P) => P.map((x) => DB.people.find((y) => y.name === x.name && y.sur === x.sur)?.comp).join('|'), P);
-  H.check('повторный импорт: компании сохранены из прежних записей', t === 'ТОО Справочник|ТОО Список|ТОО Позже', t);
+  t = await p.evaluate((P) => P.map((x) => { const q = DB.people.find((y) => y.name === x.name && y.sur === x.sur); return q && q.comp + '#' + q.emp; }).join('|'), P);
+  H.check('повторный импорт: компании и таб. № сохранены из прежних записей', t === 'ТОО Справочник#7777|ТОО Список#8888|ТОО Позже#9999', t);
   // Кереге: «изоляция» вместо имени — отметка комнаты «место человека на изоляции», а не департамент
   fs.copyFileSync(H.DATA + 'ADR_KEREGE_10.12.xlsx', H.REPO + '/_t/iso_k.xlsx');
   const k = await H.open(C, 'kerege', 'index', 'board', 'ed@test.kz'); k.on('pageerror', (e) => errs.push(e.message));
