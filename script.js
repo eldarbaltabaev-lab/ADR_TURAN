@@ -600,7 +600,7 @@ const PAGES = {
   employees: ['Сотрудники', 'Все закреплённые и проживающие'],
   rating: ['Рейтинг жильцов', 'Оценки от 1 до 5 и комментарии — сохраняются и после выезда'],
   assign: ['Закрепления', 'Комнаты, закреплённые за департаментами и людьми'],
-  out: ['Выезды', 'Проживающие по дате выезда'],
+  out: ['Выезды', 'Выезды по дате и ожидаемые заезды по ротации'],
   book: ['Брони', 'Будущие заезды по дате'],
   search: ['Поиск мест и овертайм', 'Свободные места на дату и продление проживания'],
   depts: ['Департаменты', 'Справочник департаментов'],
@@ -2745,17 +2745,22 @@ function asgHere(id) {
 }
 
 // ───────── ВЫЕЗДЫ ─────────
+// две вкладки: «Выезды» — проживающие по дате выезда, «Заезды» — ожидаемые по ротации (дата выезда + дни отдыха)
 function pOut() {
+  const R = rotPlan().filter((r) => r.n >= -7 && r.n <= 30);
+  const tab = S.outTab === 'in' ? 'in' : 'out';
+  const bar = `<div class="bar dt-bar">${[['out', 'Выезды', DB.people.length], ['in', 'Заезды', R.length]].map(([k, t, n]) => `<button class="pill ${tab === k ? 'on' : ''}" onclick="S.outTab='${k}';pOut()">${t}${n ? `<span class="n">${n}</span>` : ''}</button>`).join('')}</div>`;
+  if (tab === 'in') {
+    $('#main').innerHTML = bar + `<div class="mu" style="margin:0 0 12px">Ожидаемый заезд = дата выезда + дни отдыха по ротации. Показаны ближайшие 30 дней и опоздавшие до 7 дней.</div>` +
+      tw(['ФИО', 'Таб. №', 'Компания', 'Ротация', 'Выехал', 'Ожидается'], R.map((r) => `<tr><td><b>${esc(nm(r))}</b>${r.dept ? `<div class="sub">${esc(r.dept)}</div>` : ''}</td><td>${esc(r.emp) || '<span class="mu">—</span>'}</td><td>${esc(r.comp)}</td><td>${esc(r.rot)}</td><td>${fd(r.left)}</td><td>${rotChip(r)}</td></tr>`).join('') || noRows(6, 'Никого: ротация известна только у тех, кому её выбрали при заселении'));
+    return;
+  }
   const L = [...DB.people].sort((a, b) => (a.out || '9').localeCompare(b.out || '9'));
-  $('#main').innerHTML = tw(['ФИО', 'Комната', 'Вахта', 'Дата выезда', 'Осталось', 'Продлить'],
+  $('#main').innerHTML = bar + tw(['ФИО', 'Комната', 'Вахта', 'Дата выезда', 'Осталось', 'Продлить'],
     L.slice(0, 500).map((p) => `<tr><td class="k" onclick="openRoom('${p.key}')"><b>${esc(nm(p))}</b><div class="sub">${esc(p.comp || '')}</div></td><td>${kd(p.key)}</td><td>${shB(p.shift)}</td>
       <td><input type="date" value="${p.out}" onchange="setOut(${p.id},this.value)" style="height:32px"></td><td>${chip(p)}</td>
       <td style="white-space:nowrap">${[1, 3, 7].map((n) => `<button class="b s" onclick="ext(${p.id},${n})">+${n}</button>`).join(' ')}</td></tr>`).join('') || noRows(6, 'Никто не проживает'),
     L.length > 500 ? `Показаны первые 500 из ${L.length}` : '');
-  // кто приедет по ротации: дата выезда + дни отдыха (14 дней вперёд, просроченные до 7 дней)
-  const R = rotPlan().filter((r) => r.n >= -7 && r.n <= 14);
-  $('#main').insertAdjacentHTML('beforeend', `<h3 class="rot-plan" style="margin-top:22px">Ожидаются по ротации <span class="cnt">${R.length}</span><span class="mu" style="text-transform:none;letter-spacing:0;font-weight:400"> · ближайшие 14 дней: дата выезда + дни отдыха</span></h3>` +
-    tw(['ФИО', 'Таб. №', 'Компания', 'Ротация', 'Выехал', 'Ожидается'], R.map((r) => `<tr><td><b>${esc(nm(r))}</b></td><td>${esc(r.emp) || '<span class="mu">—</span>'}</td><td>${esc(r.comp)}</td><td>${esc(r.rot)}</td><td>${fd(r.left)}</td><td>${rotChip(r)}</td></tr>`).join('') || noRows(6, 'Никого: ротация известна только у тех, кому её выбрали при заселении')));
 }
 
 // ───────── ДАННЫЕ ─────────
