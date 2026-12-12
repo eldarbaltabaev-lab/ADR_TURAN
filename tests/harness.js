@@ -39,6 +39,7 @@ class Server {
       if (op.since) rows = rows.filter((r) => r.updated_at > op.since);
       if (op.eq) rows = rows.filter((r) => String(r[op.eq[0]]) === String(op.eq[1]));
       if (op.lt) rows = rows.filter((r) => r[op.lt[0]] < op.lt[1]);
+      (op.rng || []).forEach(([c, o, v]) => { rows = rows.filter((r) => (o === '>=' ? r[c] >= v : r[c] <= v)); });
       if (op.ord) { const [c, asc] = op.ord; rows.sort((a, b) => (a[c] < b[c] ? -1 : a[c] > b[c] ? 1 : (a.id < b.id ? -1 : 1)) * (asc ? 1 : -1)); }
       else rows.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
       rows = rows.slice(op.from || 0, (op.to ?? 1e9) + 1).map((r) => { const o = {}; op.cols.split(',').forEach((c) => (o[c] = r[c])); return o; });
@@ -88,7 +89,7 @@ const CLIENT = () => {
     const op = { t, k: 'select', cols: 'id,data' };
     const api = {
       select(c) { op.cols = c; return api; }, gt(c, v) { op.since = v; return api; }, eq(c, v) { op.eq = [c, v]; return api; },
-      order(c, o) { if (c !== 'id') op.ord = [c, !(o && o.ascending === false)]; return api; }, lt(c, v) { op.lt = [c, v]; return api; }, range(a, b) { op.from = a; op.to = b; return api; }, maybeSingle() { op.single = true; return api; }, single() { op.single = true; return api; },
+      order(c, o) { if (c !== 'id') op.ord = [c, !(o && o.ascending === false)]; return api; }, lt(c, v) { op.lt = [c, v]; return api; }, gte(c, v) { (op.rng ||= []).push([c, '>=', v]); return api; }, lte(c, v) { (op.rng ||= []).push([c, '<=', v]); return api; }, range(a, b) { op.from = a; op.to = b; return api; }, maybeSingle() { op.single = true; return api; }, single() { op.single = true; return api; },
       then(res, rej) { return window.srv(op).then(res, rej); },
       upsert(rows, opt) { return window.srv({ t, k: 'upsert', rows: JSON.parse(JSON.stringify(rows)), opt: opt || null }); },
       delete() { return { in: (k, ids) => window.srv({ t, k: 'delete', ids }), eq: (k, v) => window.srv({ t, k: 'delete', ids: [v] }) }; },

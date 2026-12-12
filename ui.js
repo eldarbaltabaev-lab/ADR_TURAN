@@ -822,7 +822,10 @@ async function uiXMove(p) {
   const at = new Date().toISOString();
   [...new Set(F.map((x) => x.xc))].forEach((c, i) => {
     const rooms = F.filter((x) => x.xc === c).map((x) => uiXRoom(x.key)).join(', ');
-    DB.msgs.push({ id: Date.now() * 10 + i, from: window.sbEmail || 'local', camp: CAMP.id, to: 'camp:' + c, at, read: [window.sbEmail || 'local'], xmv: 1,
+    // xmv — данные для кнопки «Выселить» у получателя: кого (id жильцов того городка) и куда переселён
+    const X = F.filter((x) => x.xc === c);
+    DB.msgs.push({ id: Date.now() * 10 + i, from: window.sbEmail || 'local', camp: CAMP.id, to: 'camp:' + c, at, read: [window.sbEmail || 'local'],
+      xmv: { ids: X.map((x) => x.id), name: p.name || '', sur: p.sur || '', emp: p.emp || '', camp: CAMP.id, room: uiXRoom(p.key) },
       text: `Переселение: ${who} теперь живёт в ${here}. У вас ещё числится в комнате ${rooms} — выселите, пожалуйста.` });
   });
   if (typeof log === 'function') log('Сообщение о переселении', `${who}: ${F.map((x) => x.xt + ' ' + uiXRoom(x.key)).join(', ')}`);
