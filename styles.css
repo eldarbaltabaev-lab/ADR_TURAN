@@ -484,8 +484,28 @@ td.hist-d { white-space: normal; overflow-wrap: anywhere; min-width: 260px; colo
 button.b.s.undo { height: 26px; padding: 0 9px; font-size: 12px }
 /* департаменты: отметка галочками и действия над отмеченными */
 td.ck, th.ck { width: 34px }
-.dsel { gap: 8px; padding: 8px 12px; border-radius: var(--r); background: #f6f7f9 }
+.tw tr.sel td { background: var(--ac-s) }
+.bk-co-l .tw { max-height: 55vh; overflow: auto }
+.dsel { gap: 8px; padding: 8px 12px; border-radius: var(--r); background: var(--bg2, #f6f7f9) }
 .dsel.on { background: var(--ac-s) }
+/* панель отметки — плавает внизу экрана и появляется, только когда что-то отмечено */
+.dsel.float { position: fixed; z-index: 40; bottom: 22px; left: calc(var(--side) + (100vw - var(--side)) / 2); transform: translateX(-50%);
+  margin: 0; padding: 10px 12px 10px 18px; gap: 10px; flex-wrap: nowrap; white-space: nowrap; background: var(--nv); color: #fff; box-shadow: var(--sh3); animation: dsel-in .16s ease-out }
+.dsel.float b { color: #fff }
+.dsel.float button.b { background: transparent; color: #fff; border-color: rgba(255, 255, 255, .25) }
+.dsel.float button.b:hover { background: rgba(255, 255, 255, .1) }
+.dsel.float button.b.d { background: var(--rd); border-color: var(--rd) }
+.dsel.float button.b.g { border-color: transparent; color: rgba(255, 255, 255, .75) }
+@keyframes dsel-in { from { opacity: 0; transform: translate(-50%, 8px) } }
+body:has(.dsel.float) main { padding-bottom: 90px }
+/* форма «Бронь на компанию» свёрнута в кнопку */
+details.bk-new:not([open]) { background: none; border: 0; box-shadow: none; padding: 0; margin-bottom: 6px }
+details.bk-new > summary { list-style: none; display: inline-flex; align-items: center; gap: 7px; width: max-content; height: 38px; padding: 0 14px; cursor: pointer; font-weight: 500;
+  background: var(--ac); color: #fff; border: 1px solid var(--ac); border-radius: var(--r-sm); user-select: none }
+details.bk-new > summary:hover { background: var(--ac-h) }
+details.bk-new > summary::-webkit-details-marker { display: none }
+details.bk-new[open] > summary { background: transparent; color: var(--mu); border-color: var(--bd); margin-bottom: 12px }
+.pill.late:not(.on) .n { background: var(--rd) }
 .dt-bar input[type=text], .dt-bar input:not([type]) { height: 34px }
 /* сверка закреплений ADR ↔ файл «Закрепления» */
 .achk { margin-bottom: 14px }
@@ -592,3 +612,44 @@ button.cp .i { width: 13px; height: 13px }
 .st-tip { display: none; position: absolute; top: 28px; min-width: 210px; background: var(--sf); border: 1px solid var(--bd2); border-radius: var(--r); padding: 8px 10px; font-size: 12px; line-height: 1.6; box-shadow: var(--sh2); pointer-events: none; color: var(--tx) }
 .bd-co:hover td { background: var(--bg) }
 .bd-p td { font-size: 13px; background: #fafbfc }
+
+
+/* ───────── Тёмная тема (переключатель в шапке, запоминается в браузере) ─────────
+   Те же переменные, свои значения: фон и карточки тёмно-синие, текст светлый, акцент светлее — для контраста. */
+html[data-theme=dark] {
+  color-scheme: dark;
+  --bg: #0e131a; --bg2: #19202a; --sf: #151b23; --cd: #151b23; --bd: #262f3b; --bd2: #36414f;
+  --tx: #e4e8ee; --tx2: #c2c9d3; --mu: #8b95a4;
+  --ac: #2f7fd0; --ac-h: #4a92dc; --ac-s: rgba(74, 146, 220, .16); --ac-b: #2c5d8c;
+  --gr: #3cbf7c; --gr-s: rgba(60, 191, 124, .14); --yl: #e3a33b; --yl-s: rgba(227, 163, 59, .14);
+  --rd: #ef6a6a; --rd-s: rgba(239, 106, 106, .14); --vi: #a58bf0; --vi-s: rgba(165, 139, 240, .14);
+  --sh1: 0 1px 1px rgba(0, 0, 0, .3); --sh2: 0 2px 8px rgba(0, 0, 0, .35); --sh3: 0 20px 40px rgba(0, 0, 0, .55);
+  --nv: #0a0f16;
+}
+html[data-theme=dark] #side nav button:hover, html[data-theme=dark] button.b:hover, html[data-theme=dark] label.b:hover, html[data-theme=dark] a.b:hover,
+html[data-theme=dark] button.b.g:hover, html[data-theme=dark] tr.k:hover td, html[data-theme=dark] td.k:hover,
+html[data-theme=dark] .matrix-table tr.k:hover td.sticky-col { background: rgba(255, 255, 255, .05) }
+html[data-theme=dark] th, html[data-theme=dark] .matrix-table th.sticky-col { background: #1a212b }
+html[data-theme=dark] th, html[data-theme=dark] td, html[data-theme=dark] .more, html[data-theme=dark] .matrix-table th, html[data-theme=dark] .matrix-table td,
+html[data-theme=dark] .res .ctl, html[data-theme=dark] .lst .it, html[data-theme=dark] .hist div, html[data-theme=dark] .bed { border-color: var(--bd) }
+html[data-theme=dark] .mtabs button small, html[data-theme=dark] .lst .it.mine, html[data-theme=dark] .bd-p td { background: #1a212b }
+html[data-theme=dark] .top, html[data-theme=dark] #tabs { background: rgba(14, 19, 26, .92) }
+html[data-theme=dark] button.b.d { border-color: #6e3333 }
+html[data-theme=dark] h3 .cnt, html[data-theme=dark] .meter { background: #232c38 }
+html[data-theme=dark] .dup:hover { background: rgba(239, 106, 106, .2) }
+html[data-theme=dark] input::placeholder, html[data-theme=dark] textarea::placeholder { color: #5f6a79 }
+html[data-theme=dark] input:focus, html[data-theme=dark] select:focus, html[data-theme=dark] textarea:focus { box-shadow: 0 0 0 3px rgba(74, 146, 220, .25) }
+html[data-theme=dark] .c.g { border-color: #275c42; background: rgba(60, 191, 124, .08); color: #6fd6a0 }
+html[data-theme=dark] .c.y { border-color: #6b5222; background: rgba(227, 163, 59, .08); color: #ecbd6a }
+html[data-theme=dark] .c.r { border-color: #6e3333; background: rgba(239, 106, 106, .08); color: #f29191 }
+html[data-theme=dark] .c.a { background: rgba(74, 146, 220, .08); color: #8dbdf0 }
+html[data-theme=dark] .stars svg, html[data-theme=dark] .stars.ed svg:hover ~ svg { fill: #3a4452 }
+html[data-theme=dark] .stars i, html[data-theme=dark] .stars.ed i:hover ~ i { color: #3a4452 }
+html[data-theme=dark] body.ro #md input, html[data-theme=dark] body.ro #md select:not(.ro-ok), html[data-theme=dark] body.ro .ctl input,
+html[data-theme=dark] body.ro td input[type=date] { background: #1a212b }
+html[data-theme=dark] .rc.ns { background: repeating-linear-gradient(135deg, var(--sf) 0 10px, #1a212b 10px 20px) }
+html[data-theme=dark] #toast { background: #e4e8ee; color: #0e131a }
+html[data-theme=dark] .tip-b { background: #2a3442 }
+html[data-theme=dark] img:not(.keep) { filter: brightness(.92) }
+/* кнопка-переключатель темы */
+.theme-b svg.i { width: 17px; height: 17px }
