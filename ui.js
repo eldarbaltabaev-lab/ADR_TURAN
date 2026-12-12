@@ -1,5 +1,7 @@
 // ui.js — общий каркас: иконки и боковое меню. Подключается первым на обеих страницах.
 const UI_ICONS = {
+  moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   building: '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4M8 6h.01M12 6h.01M16 6h.01M8 10h.01M12 10h.01M16 10h.01M8 14h.01M12 14h.01M16 14h.01"/>',
   users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
@@ -34,6 +36,30 @@ const UI_ICONS = {
   send: '<path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/>',
 };
 const ico = (n, cls) => `<svg class="i${cls ? ' ' + cls : ''}" viewBox="0 0 24 24" aria-hidden="true">${UI_ICONS[n] || ''}</svg>`;
+
+// ───────── тёмная тема: выбор запоминается в браузере (общий для городков и Enclosement), применяется сразу при загрузке ─────────
+function uiTheme(t) {
+  if (t === undefined) { try { t = localStorage.getItem('adr-theme') || ''; } catch (e) { t = ''; } }
+  if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
+  document.querySelectorAll('.theme-b').forEach((b) => { b.innerHTML = ico(t === 'dark' ? 'sun' : 'moon'); b.title = t === 'dark' ? 'Светлая тема' : 'Тёмная тема'; });
+}
+function uiThemeToggle() {
+  const t = document.documentElement.dataset.theme === 'dark' ? '' : 'dark';
+  try { if (t) localStorage.setItem('adr-theme', t); else localStorage.removeItem('adr-theme'); } catch (e) {}
+  uiTheme(t);
+}
+uiTheme();
+document.addEventListener('DOMContentLoaded', () => {
+  const top = document.querySelector('header.top');
+  if (top && !top.querySelector('.theme-b')) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'b ic ro-ok theme-b'; b.onclick = uiThemeToggle;
+    const m = top.querySelector('#msg-btn, a.b');
+    if (m) top.insertBefore(b, m); else top.appendChild(b);
+  }
+  uiTheme();
+});
+window.addEventListener('storage', (e) => { if (e.key === 'adr-theme') uiTheme(); });
 
 // пункты меню: [страница, подпись, иконка]; null — заголовок группы
 const UI_NAV = [
@@ -171,7 +197,8 @@ function uiDialog({ title, body, ok = 'OK', cancel = 'Отмена', danger = fa
   return new Promise((res) => {
     let d = document.getElementById('uidlg');
     if (!d) { d = document.createElement('div'); d.id = 'uidlg'; d.className = 'pk'; document.body.appendChild(d); }
-    const done = (v) => { d.style.display = 'none'; d.innerHTML = ''; document.removeEventListener('keydown', key); res(v); };
+    // значения полей окна (по id) остаются в uiDialog.vals — окно очищается до того, как вызвавший код их прочтёт
+    const done = (v) => { uiDialog.vals = {}; d.querySelectorAll('input[id],textarea[id],select[id]').forEach((e) => (uiDialog.vals[e.id] = e.value)); d.style.display = 'none'; d.innerHTML = ''; document.removeEventListener('keydown', key); res(v); };
     const key = (e) => { if (e.key === 'Escape') done(false); };
     d.innerHTML = `<div class="card dlg"><div class="mh"><div><h2>${title}</h2></div></div>${body}
       <div class="mf">${cancel ? `<button class="b ro-ok" data-v="0">${cancel}</button>` : ''}<button class="b ro-ok ${danger ? 'd' : 'p'}" data-v="1">${ok}</button></div></div>`;

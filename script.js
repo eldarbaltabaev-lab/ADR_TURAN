@@ -2182,10 +2182,10 @@ function pDepts() {
     <div class="bar dt-bar">${[['all', 'Все', all.length], ['unused', 'Не используются', unused.length]].map(([k, t, c]) => `<button class="pill ${DS.f === k ? 'on' : ''}" onclick="DS.f='${k}';pDepts()">${t}<span class="n">${c}</span></button>`).join('')}
       <input placeholder="Найти…" value="${esc(DS.q)}" oninput="DS.q=this.value;clearTimeout(window.dqT);window.dqT=setTimeout(()=>{pDepts();const x=document.querySelector('.dt-bar input');if(x){x.focus();x.setSelectionRange(x.value.length,x.value.length)}},250)" style="width:200px;margin-left:auto">
     </div>
-    ${ed ? `<div class="bar dsel${n ? ' on' : ''}"><span class="mu">Отмечено: <b>${n}</b></span>
-      <button class="b" ${n ? '' : 'disabled'} onclick="deptMergeAsk()">Объединить в…</button>
-      <button class="b d" ${n ? '' : 'disabled'} onclick="deptDelSel()">${ico('x', 'sm')}Удалить</button>
-      ${n ? `<button class="b g" onclick="DS.sel.clear();pDepts()">Снять отметки</button>` : ''}</div>` : ''}` +
+    ${ed && n ? `<div class="bar dsel float"><span>Отмечено: <b>${n}</b></span>
+      <button class="b" onclick="deptMergeAsk()">Объединить в…</button>
+      <button class="b d" onclick="deptDelSel()">${ico('x', 'sm')}Удалить</button>
+      <button class="b g" onclick="DS.sel.clear();pDepts()">Снять отметки</button></div>` : ''}` +
     tw([[ed ? `<input type="checkbox" title="Отметить все в списке" ${L.length && L.every((d) => DS.sel.has(d)) ? 'checked' : ''} onchange="deptSelAll(this.checked)">` : '', 'ck'], 'Департамент', ['Комнат', 'num'], ['Людей', 'num'], ''],
       L.map((d) => { const a = qa(d); return `<tr><td class="ck">${ed ? `<input type="checkbox" ${DS.sel.has(d) ? 'checked' : ''} onchange="deptSel(decodeURIComponent('${a}'),this.checked)">` : ''}</td><td><b>${esc(d)}</b></td><td class="num">${R[d] || 0}</td><td class="num">${P[d] || 0}</td>
       <td class="act"><button class="b s ro-ok" onclick="S.dashDept=decodeURIComponent('${a}');go('dashboard')" title="Показать на дашборде">Комнаты</button><button class="b s ic" title="Переименовать или объединить с другим" onclick="renameDept(decodeURIComponent('${a}'))">${ico('edit', 'sm')}</button><button class="b s d ic" title="Удалить" onclick="delDept(decodeURIComponent('${a}'))">${ico('x', 'sm')}</button></td></tr>`; }).join('') ||
@@ -2421,13 +2421,14 @@ async function checkInBookGo(id) {
 }
 // Брони: на человека — строкой; на компанию (места без ФИО) — одна строка на компанию с числом комнат и мест,
 // нажатие открывает окно с её комнатами. Галочки и массовая отмена — и в списке, и в окне компании.
-const BS = { q: '', sel: new Set(), co: '', msel: new Set() };
+const BS = { q: '', f: 'all', sel: new Set(), co: '', msel: new Set() };
+const bkLate = (b) => diff(b.from) <= -2;                  // заезд прошёл 2+ дня назад, а бронь всё ещё висит
 const bkCoK = (b) => String(b.comp || '').trim().toLowerCase() || '—';
 const bkWord = (n, w1, w2, w5) => { const m = n % 100, k = n % 10; return m > 10 && m < 20 ? w5 : k === 1 ? w1 : k > 1 && k < 5 ? w2 : w5; };
 // строки списка: группы компаний и личные брони, по дате заезда; поиск — по ФИО, компании, комнате
 function bkRows() {
   const q = BS.q.trim(), G = new Map(), out = [];
-  [...bk()].sort((a, b) => a.from.localeCompare(b.from)).forEach((b) => {
+  [...bk()].filter((b) => BS.f !== 'late' || bkLate(b)).sort((a, b) => a.from.localeCompare(b.from)).forEach((b) => {
     if (!b.co) { if (!q || uiFind(q, nm(b) + ' ' + (b.emp || '') + ' ' + (b.comp || '') + ' ' + kd(b.key) + ' ' + (b.dept || ''))) out.push({ b }); return; }
     const k = bkCoK(b);
     if (!G.has(k)) { const g = { k, comp: (b.comp || '').trim() || 'Без компании', L: [] }; G.set(k, g); out.push({ g }); }
@@ -2461,21 +2462,23 @@ async function bkDelSel() { if (await bkCancel(new Set(BS.sel))) pBook(); }
 function pBook() {
   const all = bk(), R = bkRows(), ids = bkIds(R), ed = canEdit();
   BS.sel = new Set([...BS.sel].filter((id) => all.some((b) => +b.id === id)));
+  const late = all.filter(bkLate).length;
   const n = BS.sel.size, ck = (on, h) => (ed ? `<input type="checkbox" ${on ? 'checked' : ''} onchange="${h}">` : '');
   $('#main').innerHTML =
-    `<div class="card edit"><h4>${ico('cal', 'sm')}Забронировать комнаты за компанией ${uiTip('Одна комната или несколько: «101-127» — все комнаты с 101 по 127, через запятую — «101-110, 115». В каждой комнате бронируются свободные на эти даты места (все или по одному). Бронь на одного человека — в карточке комнаты, вкладка «Брони».')}</h4>
+    `<details class="card edit bk-new"${S.bkForm ? ' open' : ''} ontoggle="S.bkForm=this.open"><summary class="b p">${ico('plus', 'sm')}Бронь на компанию</summary><h4>${ico('cal', 'sm')}Забронировать комнаты за компанией ${uiTip('Одна комната или несколько: «101-127» — все комнаты с 101 по 127, через запятую — «101-110, 115». В каждой комнате бронируются свободные на эти даты места (все или по одному). Бронь на одного человека — в карточке комнаты, вкладка «Брони».')}</h4>
     <div class="grid3">${fld('Блок', `<select id="mb-b">${opts(BL(), S.blk)}</select>`)}${fld('Комнаты', '<input id="mb-r" placeholder="101 или 101-127">')}
       ${fld('Компания', `<input id="mb-c" list="co-l" autocomplete="off">${coDatalist()}`)}
       ${fld('Мест в комнате', '<select id="mb-q"><option value="0">Все свободные</option><option value="1">1</option></select>')}
       ${fld('Вахта', `<select id="mb-s">${opts(['A', 'B'], '', 'Не указана')}</select>`)}${fld('Департамент', `<input id="mb-d" list="mb-dl" placeholder="как у комнаты"><datalist id="mb-dl">${depts().map((d) => `<option value="${esc(d)}">`).join('')}</datalist>`)}
       ${fld('С', `<input id="mb-f" type="date" value="${today()}">`)}${fld('По', `<input id="mb-t" type="date" value="${addDays(today(), 15)}">`)}</div>
-    <div class="mf"><button class="b p" onclick="bookMany()">${ico('cal', 'sm')}Забронировать</button></div></div>` +
+    <div class="mf"><button class="b p" onclick="bookMany()">${ico('cal', 'sm')}Забронировать</button></div></details>` +
     `<div class="hint-q">${uiTip('Бронь на одного человека или на компанию в одной комнате — в карточке комнаты (вкладка «Брони»). Брони за компанией собраны в одну строку — нажмите на неё, чтобы увидеть комнаты.', 'Бронь одной комнаты')}</div>` +
-    `<div class="bar dt-bar"><span class="mu">Броней: <b>${all.length}</b>${BS.q.trim() ? ` · найдено <b>${ids.length}</b>` : ''}</span>
+    `<div class="bar dt-bar">${[['all', 'Все', all.length], ['late', 'Просроченные', late]].map(([k, t, c]) => `<button class="pill ro-ok ${BS.f === k ? 'on' : ''}${k === 'late' && c ? ' late' : ''}" onclick="BS.f='${k}';pBook()" title="${k === 'late' ? 'Дата заезда прошла 2 и более дней назад, а по брони никто не заселился' : ''}">${t}<span class="n">${c}</span></button>`).join('')}
+      ${BS.q.trim() ? `<span class="mu">найдено <b>${ids.length}</b></span>` : ''}
       <input id="bk-q" class="ro-ok" placeholder="Найти: ФИО, компания, комната…" value="${esc(BS.q)}" oninput="BS.q=this.value;clearTimeout(window.bqT);window.bqT=setTimeout(()=>{pBook();const x=$('#bk-q');if(x){x.focus();x.setSelectionRange(x.value.length,x.value.length)}},250)" style="width:260px;margin-left:auto"></div>
-    ${ed ? `<div class="bar dsel${n ? ' on' : ''}"><span class="mu">Отмечено: <b>${n}</b></span>
-      <button class="b d" ${n ? '' : 'disabled'} onclick="bkDelSel()">${ico('x', 'sm')}Отменить брони</button>
-      ${n ? `<button class="b g" onclick="BS.sel.clear();pBook()">Снять отметки</button>` : ''}</div>` : ''}` +
+    ${ed && n ? `<div class="bar dsel float"><span>Отмечено: <b>${n}</b></span>
+      <button class="b d" onclick="bkDelSel()">${ico('x', 'sm')}Отменить брони</button>
+      <button class="b g" onclick="BS.sel.clear();pBook()">Снять отметки</button></div>` : ''}` +
     tw([[ed ? `<input type="checkbox" title="Отметить все в списке" ${ids.length && ids.every((id) => BS.sel.has(id)) ? 'checked' : ''} onchange="bkSelAll(this.checked)">` : '', 'ck'], 'ФИО / компания', 'Таб. №', 'Комната', 'Вахта', 'Период', 'Заезд', ''],
       R.map(({ b, g }) => {
         if (g) {
@@ -2485,12 +2488,12 @@ function pBook() {
           return `<tr class="k bk-g${on ? ' sel' : ''}" onclick="bkCo(decodeURIComponent('${a}'))" title="Открыть комнаты компании"><td class="ck" onclick="event.stopPropagation()">${ck(on, `bkSelG(decodeURIComponent('${a}'),this.checked)`)}${part ? '<span class="mu" title="Отмечена часть комнат">◐</span>' : ''}</td>
             <td><b>${esc(g.comp)}</b><div class="sub">бронь на компанию</div></td><td><span class="mu">—</span></td>
             <td><b>${rooms.length}</b> ${bkWord(rooms.length, 'комната', 'комнаты', 'комнат')} · ${g.L.length} ${bkWord(g.L.length, 'место', 'места', 'мест')}</td><td></td>
-            <td>${fd(f)} → ${fd(t)}</td><td>${fromChip({ from: f })}</td><td class="act"><button class="b s ro-ok" onclick="event.stopPropagation();bkCo(decodeURIComponent('${a}'))">Комнаты ${ico('right', 'sm')}</button></td></tr>`;
+            <td>${fd(f)} → ${fd(t)}</td><td>${fromChip({ from: f })}${g.L.some(bkLate) && BS.f !== 'late' ? ` <span class="c r" title="Есть места, по которым никто не заехал 2+ дня">просрочено: ${g.L.filter(bkLate).length}</span>` : ''}</td><td class="act"><button class="b s ro-ok" onclick="event.stopPropagation();bkCo(decodeURIComponent('${a}'))">Комнаты ${ico('right', 'sm')}</button></td></tr>`;
         }
         return `<tr class="k${BS.sel.has(+b.id) ? ' sel' : ''}" onclick="openRoom('${b.key}','book')"><td class="ck" onclick="event.stopPropagation()">${ck(BS.sel.has(+b.id), `bkSel(${b.id},this.checked)`)}</td><td><b>${esc(nm(b))}</b><div class="sub">${esc(b.comp || '')}</div></td><td>${esc(b.emp) || '<span class="mu">—</span>'}</td>
         <td>${kd(b.key)}</td><td>${shB(b.shift)}</td><td>${fd(b.from)} → ${fd(b.to)}</td><td>${fromChip(b)}</td>
         <td class="act"><button class="b s p" onclick="event.stopPropagation();checkInBook(${b.id})">Заселить</button><button class="b s d ic" title="Удалить" onclick="event.stopPropagation();if(confirm('Удалить бронь?'))delBook(${b.id})">${ico('x', 'sm')}</button></td></tr>`;
-      }).join('') || noRows(8, BS.q.trim() ? 'Ничего не найдено' : 'Броней нет'));
+      }).join('') || noRows(8, BS.q.trim() ? 'Ничего не найдено' : BS.f === 'late' ? 'Просроченных броней нет' : 'Броней нет'));
 }
 // окно брони компании: комнаты с местами и датами; отметка комнат, отмена отмеченных, переход в комнату
 function bkCo(k, keep) {
@@ -2506,7 +2509,9 @@ function bkCo(k, keep) {
   const per = (x) => { const f = [...new Set(x.map((b) => fd(b.from) + ' → ' + fd(b.to)))]; return f.join(', '); };
   $('#md').innerHTML = `<div class="mh"><div><h2>${esc(comp)}</h2><div class="mu">Бронь на компанию: ${keys.length} ${bkWord(keys.length, 'комната', 'комнаты', 'комнат')} · ${L.length} ${bkWord(L.length, 'место', 'места', 'мест')}</div></div>
     <button class="b g ic x" onclick="closeM()">${ico('x')}</button></div>
-    ${ed ? `<div class="bar dsel${n ? ' on' : ''}" style="margin:0 0 10px"><span class="mu">Отмечено комнат: <b>${n}</b>${n ? ` (${places} ${bkWord(places, 'место', 'места', 'мест')})` : ''}</span>
+    ${ed ? `<div class="bar dsel" style="margin:0 0 10px"><span class="mu">${n ? `Отмечено комнат: <b>${n}</b> (${places} ${bkWord(places, 'место', 'места', 'мест')})` : 'Отметьте комнаты — или действия применятся ко всем'}</span>
+      <button class="b" onclick="bkCoDates()">${ico('cal', 'sm')}Изменить даты</button>
+      <button class="b" onclick="bkCoList()">${ico('users', 'sm')}Заселить по списку</button>
       <button class="b d" ${n ? '' : 'disabled'} onclick="bkCoDel()">${ico('x', 'sm')}Отменить бронь</button>
       ${n ? `<button class="b g" onclick="BS.msel.clear();bkCo(BS.co,1)">Снять отметки</button>` : ''}</div>` : ''}
     <div class="bk-co-l">${tw([[ed ? `<input type="checkbox" title="Отметить все комнаты" ${n === keys.length ? 'checked' : ''} onchange="bkCoSelAll(this.checked)">` : '', 'ck'], 'Комната', 'Мест', 'Период', 'Заезд', ''],
@@ -2518,6 +2523,93 @@ function bkCo(k, keep) {
 }
 function bkCoSel(x, on) { if (on) BS.msel.add(x); else BS.msel.delete(x); bkCo(BS.co, 1); }
 function bkCoSelAll(on) { BS.msel = new Set(on ? bk().filter((b) => b.co && bkCoK(b) === BS.co).map((b) => b.key) : []); bkCo(BS.co, 1); }
+// брони компании, с которыми работаем: отмеченные комнаты, а если ничего не отмечено — все
+const bkCoWork = () => { const L = bk().filter((b) => b.co && bkCoK(b) === BS.co); return BS.msel.size ? L.filter((b) => BS.msel.has(b.key)) : L; };
+// изменить даты: свободные места проверяются без учёта самих меняемых броней
+async function bkCoDates() {
+  const L = bkCoWork();
+  if (!L.length) return;
+  const f0 = L.reduce((m, b) => (b.from < m ? b.from : m), L[0].from), t0 = L.reduce((m, b) => (b.to > m ? b.to : m), L[0].to);
+  const rooms = [...new Set(L.map((b) => b.key))];
+  const ok = await uiDialog({ title: `Изменить даты: ${rooms.length} ${bkWord(rooms.length, 'комната', 'комнаты', 'комнат')}, ${L.length} ${bkWord(L.length, 'место', 'места', 'мест')}`, ok: 'Изменить',
+    body: `<div class="grid2">${fld('С', `<input type="date" id="bkd-f" value="${f0}">`)}${fld('По', `<input type="date" id="bkd-t" value="${t0}">`)}</div><p class="mu" style="margin-top:8px">Сайт проверит, что в каждой комнате на новые даты хватает свободных мест.</p>` });
+  if (!ok) return;
+  const f = uiDialog.vals['bkd-f'], t = uiDialog.vals['bkd-t'];
+  if (!f || !t || t < f) return toast('Проверьте даты');
+  const ex = new Set(L.map((b) => +b.id)), bad = [];
+  rooms.forEach((k) => {
+    const need = L.filter((b) => b.key === k).length;
+    const res = DB.people.filter((p) => p.key == k && (!p.out || p.out >= f)).length;
+    const bs = bk().filter((b) => b.key == k && !ex.has(+b.id) && bOver(b, f, t)).length;
+    if (2 - res - bs < need) bad.push(k);
+  });
+  let go2 = L;
+  if (bad.length) {
+    go2 = L.filter((b) => !bad.includes(b.key));
+    const ok2 = await uiDialog({ title: 'Не везде хватает мест', ok: go2.length ? `Изменить в остальных (${go2.length})` : 'Понятно', cancel: go2.length ? 'Не менять' : '',
+      body: `<p>На ${fdy(f)} — ${fdy(t)} в этих комнатах уже живут или забронировали другие:</p><p><b>${esc(bad.map(kd).join(', '))}</b></p>` });
+    if (!ok2 || !go2.length) return;
+  }
+  go2.forEach((b) => { b.from = f; b.to = t; });
+  log('Бронь: даты', `${(L[0].comp || '').trim()} — ${go2.length} мест в ${new Set(go2.map((b) => b.key)).size} комн.: ${f} — ${t}`);
+  save(); if (S.page === 'book') pBook(); bkCo(BS.co, 1);
+  toast(`Даты изменены: ${go2.length} ${bkWord(go2.length, 'место', 'места', 'мест')}`);
+}
+// строка списка → человек: таб. № (цифры) и ФИО «Фамилия Имя Отчество»; по таб. № данные берутся из справочника
+function bkParse(line) {
+  const parts = line.split(/[\t;,]+|\s{2,}/).map((x) => x.trim()).filter(Boolean);
+  let emp = '', words = [];
+  (parts.length > 1 ? parts : line.split(/\s+/)).forEach((x) => { if (!emp && /^\d{3,}$/.test(x.replace(/\s/g, ''))) emp = x.replace(/\s/g, ''); else words.push(...x.split(/\s+/)); });
+  words = words.filter((w) => !/^\d+[.)]?$/.test(w));            // номер строки «1.» — не часть имени
+  const f = emp ? findByEmp(emp) : null;
+  if (f && (f.name || f.sur)) return { emp, name: f.name || '', sur: f.sur || '', dept: f.dept || '', found: true };
+  if (!words.length) return null;
+  return { emp, sur: words[0], name: words.slice(1).join(' '), dept: '' };
+}
+const bkLive = (x) => DB.people.find((p) => (normEmp(x.emp) && normEmp(p.emp) === normEmp(x.emp)) || (!normEmp(x.emp) && uiXSame(p, x)));
+async function bkCoList() {
+  const L = bkCoWork().sort((a, b) => kd(a.key).localeCompare(kd(b.key), 'ru', { numeric: true }) || a.from.localeCompare(b.from));
+  if (!L.length) return;
+  const ok = await uiDialog({ title: 'Заселить по списку', ok: 'Дальше',
+    body: `<p class="mu">Вставьте список из Excel: по человеку в строке — таб. № и/или ФИО (Фамилия Имя). Люди займут свободные места брони${BS.msel.size ? ' в отмеченных комнатах' : ''} по порядку комнат.</p>
+      <textarea id="bkl-t" rows="10" style="width:100%;margin-top:8px;font:inherit" placeholder="12345 Иванов Иван&#10;Петров Пётр"></textarea>` });
+  if (!ok) return;
+  const txt = (uiDialog.vals['bkl-t'] || '').trim();
+  const P = txt.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map(bkParse).filter(Boolean);
+  if (!P.length) return toast('Список пуст');
+  const cnt = {}, plan = [], skip = [], here = [];
+  const slots = L.filter((b) => !uiRoomSt(DB.rooms[b.key]));
+  const notReady = [...new Set(L.filter((b) => uiRoomSt(DB.rooms[b.key])).map((b) => kd(b.key)))];
+  let i = 0;
+  P.forEach((x) => {
+    const lv = bkLive(x);
+    if (lv) return void here.push(`${nm(x)} — уже живёт в ${kd(lv.key)}`);
+    while (i < slots.length && (cnt[slots[i].key] ?? (cnt[slots[i].key] = DB.people.filter((p) => p.key === slots[i].key).length)) >= 2) i++;
+    if (i >= slots.length) return void skip.push(nm(x));
+    const b = slots[i++]; cnt[b.key]++;
+    plan.push({ x, b });
+  });
+  if (!plan.length) return uiDialog({ title: 'Некого заселить', ok: 'Понятно', cancel: '', body: `<p>${[...here, ...skip.map((s) => s + ' — нет свободного места')].map(esc).join('<br>')}</p>` });
+  const ok2 = await uiDialog({ title: `Заселить ${plan.length} ${bkWord(plan.length, 'человека', 'человек', 'человек')}?`, ok: 'Заселить',
+    body: `<div class="tw" style="max-height:45vh;overflow:auto"><table><thead><tr><th>Кто</th><th>Таб. №</th><th>Комната</th><th>До</th></tr></thead><tbody>${plan.map(({ x, b }) => `<tr><td>${esc(nm(x))}${x.found ? '' : x.emp ? ' <span class="c y" title="Таб. № нет в справочнике — ФИО из списка">не в справочнике</span>' : ''}</td><td>${esc(x.emp) || '—'}</td><td>${kd(b.key)}</td><td>${fd(b.to)}</td></tr>`).join('')}</tbody></table></div>` +
+      (here.length ? `<p class="mu" style="margin-top:8px">Пропущены — уже живут здесь: ${esc(here.join('; '))}</p>` : '') +
+      (skip.length ? `<div class="bkw bad"><div class="bkw-h">${ico('alert', 'sm')}Не хватило мест (${skip.length})</div><div class="bkw-i">${esc(skip.join(', '))}</div></div>` : '') +
+      (notReady.length ? `<p class="mu">Не готовы к заселению, пропущены: ${esc(notReady.join(', '))}</p>` : '') });
+  if (!ok2) return;
+  const made = [], at = new Date().toISOString();
+  plan.forEach(({ x, b }) => {
+    const p = { id: newId(), key: b.key, name: x.name, sur: x.sur, emp: x.emp, comp: b.comp, dept: x.dept || b.dept || '', shift: b.shift || '', in: today(), out: b.to, at };
+    const pr = profGet(DB, p); if (pr?.rot) p.rot = pr.rot; if (pr?.wk) p.wk = pr.wk;
+    DB.people.push(p); made.push(p);
+  });
+  const used = new Set(plan.map(({ b }) => +b.id));
+  DB.book = bk().filter((b) => !used.has(+b.id));
+  log('Заселение по брони (списком)', `${(L[0].comp || '').trim()}: ${made.length} чел. — ${made.map((p) => nm(p) + ' → ' + kd(p.key)).join(', ')}`);
+  save(); BS.msel.clear();
+  if (S.page === 'book') pBook(); bkCo(BS.co, 1);
+  toast(`Заселено: ${made.length}`);
+  for (const p of made) await uiXMove(p);                     // кто ещё числится в другом городке — сообщение туда
+}
 async function bkCoDel() {
   const ids = new Set(bk().filter((b) => b.co && bkCoK(b) === BS.co && BS.msel.has(b.key)).map((b) => +b.id));
   if (!(await bkCancel(ids))) return;
