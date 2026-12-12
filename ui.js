@@ -188,6 +188,9 @@ const UI_ROTS = ['14-14', '15-15', '21-21', '30-30'];
 const UI_WK = { day: 'День', night: 'Ночь' };
 const uiRotNorm = (s) => { const m = String(s || '').match(/(\d{1,3})\s*[-–—\/ ]\s*(\d{1,3})/); return m ? +m[1] + '-' + +m[2] : ''; };
 const uiRotDays = (rot) => +String(rot || '').split('-')[0] || 0;            // дней на вахте (первое число)
+const uiRotOff = (rot) => +String(rot || '').split('-')[1] || 0;            // дней отдыха (второе число)
+const uiRotNext = (rot, left) => (uiRotOff(rot) && left ? uiAddDays(left, uiRotOff(rot)) : '');   // ожидаемый заезд
+const uiLocDay = (d) => new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 const uiAddDays = (s, n) => { const d = new Date(s + 'T00:00:00'); d.setDate(d.getDate() + n); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
 const profGet = (db, p) => (p && (db.prof || {})[uiRk(p)]) || null;
 // метки для карточек: «День» / «Ночь», «Ротация 14-14», комментарий
@@ -269,6 +272,9 @@ function uiDayRange(D) {
 // выселение: человек уходит в архив DB.left (10 дней) — чтобы собрать отчёт за прошедший день
 function uiGone(db, p) {
   db.people = db.people.filter((x) => x.id !== p.id);
+  // ротация известна — запоминаем день выезда: по нему считается ожидаемый заезд (выезд + дни отдыха)
+  const P = db.prof || (db.prof = {}), k = uiRk(p), rot = p.rot || (P[k] && P[k].rot);
+  if (rot) P[k] = { ...(P[k] || {}), rot, name: p.name || '', sur: p.sur || '', emp: p.emp || '', comp: p.comp || '', dept: p.dept || '', left: uiLocDay(new Date()) };
   const now = new Date(), lim = new Date(now - 10 * 864e5).toISOString();
   db.left = (db.left || []).filter((x) => x.id !== p.id && x.gone > lim);
   db.left.push({ ...p, gone: now.toISOString() });
@@ -785,7 +791,7 @@ async function uiXPeople(force) {
     for (const c of CAMP_LIST.filter((x) => x.id !== CAMP.id)) {
       try {
         const rows = await sbCamp.fetch(c.prefix, 'people');
-        rows.forEach((r) => { const p = r && r.data; if (p && p.key && (p.name || p.sur)) out.push({ ...p, xc: c.id, xt: c.title }); });
+        rows.forEach((r) => { const p = r && r.data; if (p && p.key && !p.gone && (p.name || p.sur)) out.push({ ...p, xc: c.id, xt: c.title }); });
       } catch (e) { console.warn('Жильцы ' + c.title + ' не загружены:', (e && e.message) || e); }
     }
     XC.L = out; XC.at = Date.now();

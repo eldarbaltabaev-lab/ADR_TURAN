@@ -600,7 +600,7 @@ const PAGES = {
   employees: ['Сотрудники', 'Все закреплённые и проживающие'],
   rating: ['Рейтинг жильцов', 'Оценки от 1 до 5 и комментарии — сохраняются и после выезда'],
   assign: ['Закрепления', 'Комнаты, закреплённые за департаментами и людьми'],
-  out: ['Выезды', 'Проживающие по дате выезда'],
+  out: ['Выезды', 'Выезды по дате и ожидаемые заезды по ротации'],
   book: ['Брони', 'Будущие заезды по дате'],
   search: ['Поиск мест и овертайм', 'Свободные места на дату и продление проживания'],
   depts: ['Департаменты', 'Справочник департаментов'],
@@ -1339,6 +1339,25 @@ function roomTabRes(r, key, res) {
     })
     .join('');
 }
+// ───────── ОЖИДАЕМЫЕ ЗАЕЗДЫ ПО РОТАЦИИ ─────────
+// Кто выехал с известной ротацией (профиль сотрудника или архив выселенных): ожидаемый заезд = день выезда + дни отдыха.
+// Кто сейчас живёт в городке — не ожидается.
+const rotKey = (x) => { const e = normEmp(x.emp); return e ? 'e' + e : 'n' + nm(x).split(/\s+/).filter(Boolean).map(uiNrm).sort().join(' '); };
+function rotPlan() {
+  const live = new Set(), out = new Map();
+  DB.people.forEach((p) => { live.add(rotKey(p)); live.add('n' + nm(p).split(/\s+/).filter(Boolean).map(uiNrm).sort().join(' ')); });
+  const add = (x, left, rot) => {
+    const d = uiRotNext(rot, left), k = rotKey(x);
+    if (!d || live.has(k) || live.has('n' + nm(x).split(/\s+/).filter(Boolean).map(uiNrm).sort().join(' '))) return;
+    const o = out.get(k);
+    if (!o || left > o.left) out.set(k, { name: x.name || '', sur: x.sur || '', emp: x.emp || '', comp: x.comp || '', dept: x.dept || '', rot, left, d, n: diff(d) });
+  };
+  (DB.left || []).forEach((p) => p.gone && add(p, uiLocDay(new Date(p.gone)), p.rot || profGet(DB, p)?.rot));
+  Object.values(DB.prof || {}).forEach((p) => p.left && add(p, p.left, p.rot));
+  return [...out.values()].sort((a, b) => a.d.localeCompare(b.d) || nm(a).localeCompare(nm(b), 'ru'));
+}
+const rotWhen = (n) => (n === 0 ? 'сегодня' : n > 0 ? `через ${n} дн.` : `ожидался ${-n} дн. назад`);
+const rotChip = (r) => (r ? `<span class="c ${r.n < 0 ? 'r' : r.n <= 2 ? 'y' : 'a'}" title="Ротация ${esc(r.rot)}, выехал ${fd(r.left)}">заезд ${fd(r.d)} · ${rotWhen(r.n)}</span>` : '');
 // ───────── ПОИСК ПО ФИО (подрядчики без табельного №) ─────────
 // Все, кого система знает: проживающие, недавно выехавшие (архив 10 дней), справочник, брони, рейтинг.
 function nameSources() {
@@ -1349,7 +1368,7 @@ function nameSources() {
     const e = normEmp(x.emp), n = nk(x);
     // кто сейчас живёт — не показываем ещё раз как «выехал», «рейтинг», «справочник» или «бронь»
     if (src !== 'live' && ((e && live.has('e' + e)) || live.has(n))) return;
-    const id = (e ? 'e' + e : n) + '|' + (src === 'live' ? x.id : '');
+    const id = (e ? 'e' + e : n) + '|' + (src === 'live' || src === 'xc' ? src + x.id : '');
     if (seen.has(id)) return;
     seen.add(id);
     if (src === 'live') { if (e) live.add('e' + e); live.add(n); }
@@ -1360,6 +1379,11 @@ function nameSources() {
   (DB.staff || []).forEach((s) => add('staff', { name: s.n, sur: s.s, emp: s.e, comp: s.c }, { f: s.f, sk: s.k, sw: s.w, sx: s.x }));
   bk().forEach((b) => add('book', b, { key: b.key, from: b.from }));
   Object.values(rts()).forEach((r) => add('rate', r));
+  rotPlan().forEach((r) => add('rot', r, { left: r.left }));
+  // жильцы других городков (кэш из облака) — чтобы переселить к себе
+  (XC.L || []).forEach((p) => add('xc', p, { xt: p.xt, key: p.key }));
+  const R = new Map(rotPlan().map((r) => [rotKey(r), r]));
+  out.forEach((x) => { if (x.src !== 'live' && x.src !== 'xc') x.rp = R.get(rotKey(x)); });
   return out;
 }
 function nameSearch(q) {
@@ -1367,7 +1391,12 @@ function nameSearch(q) {
     .filter((x) => x.sc).sort((a, b) => b.sc - a.sc || (a.src === 'live' ? -1 : 0));
 }
 function nfWhere(x) {
+  return nfWhere0(x) + (x.rp ? ' ' + rotChip(x.rp) : '');
+}
+function nfWhere0(x) {
   if (x.src === 'live') return `<span class="c g">живёт ${kd(x.key)}</span>`;
+  if (x.src === 'xc') return `<span class="c a">живёт в ${esc(x.xt)} · ${esc(uiXRoom(x.key))}</span>`;
+  if (x.src === 'rot') return `<span class="c">выехал ${fd(x.left)}</span>`;
   if (x.src === 'left') return `<span class="c">выехал ${fdt(x.gone)}${x.key ? ' из ' + kd(x.key) : ''}</span>`;
   if (x.src === 'book') return `<span class="c y">бронь ${kd(x.key)} с ${fd(x.from)}</span>`;
   if (x.src === 'staff') return `<span class="c a">справочник${x.sk ? ' · закреплён ' + kd(x.sk) : x.sw && x.sw !== CAMP.id ? ' · ' + esc(campT(x.sw)) : ''}${x.sx ? ' · ' + esc(x.sx) : ''}</span>`;
@@ -1378,6 +1407,8 @@ const nameFinder = (f) => `<div class="nf"><div class="nf-in">${ico('search', 's
 function nameFind(f) {
   const q = $('#nf-' + f).value.trim(), box = $('#nf-' + f + '-r');
   if (q.length < 2) { box.innerHTML = ''; return; }
+  if (!(XC.L && Date.now() - XC.at < 120000) && window.sbCamp && sbCamp.ok() && !XC.busy)
+    uiXPeople().then(() => { const i = $('#nf-' + f); if (i && i.value.trim() === q) nameFind(f); });
   const L = (S.nf = nameSearch(q).slice(0, 8));
   box.innerHTML = L.map((x, i) => `<button class="nf-i" onclick="namePick('${f}',${i})"><span><b>${esc(nm(x))}</b>${x.f ? ` <span class="mu">${esc(x.f)}</span>` : ''}<br><span class="mu">${[x.emp && 'таб. ' + esc(x.emp), esc(x.comp)].filter(Boolean).join(' · ') || 'компания не указана'}</span></span>${nfWhere(x)}${rOf(x)?.s ? stars(rOf(x).s) : ''}</button>`).join('')
     || '<div class="mu" style="padding:8px 2px">Никого не найдено — заполните данные вручную</div>';
@@ -1399,10 +1430,12 @@ function namePick(f, i) {
   $('#nf-' + f + '-r').innerHTML = '';
   $('#nf-' + f).value = '';
   const rt = rOf(x);
+  if (x.src === 'xc') return toast(`${nm(x)} живёт в ${x.xt}, комн. ${uiXRoom(x.key)} — после заселения предложим отправить туда сообщение о переселении`);
   toast('Данные подставлены: ' + nm(x) + (rt && rt.s <= 2 ? ` · ⚠ рейтинг ${rt.s}/5` : ''));
 }
 function roomTabIn(r, key, res) {
   if (res.length >= 2) return '<div class="empty" style="padding:30px">Мест нет — сначала выселите жильца.</div>';
+  if (window.sbCamp && sbCamp.ok() && !XC.busy) uiXPeople().catch(() => {});        // жильцы других городков — для поиска
   return `${bookWarn(key)}<div class="hint-q" style="margin:0 0 12px">${uiTip('Введите табельный номер и нажмите Enter — данные подставятся автоматически. Нет таб. № (подрядчик) — найдите по ФИО.', 'Как заселить')}</div>
   ${nameFinder('in')}
   <div class="grid3">
@@ -1501,12 +1534,18 @@ function findByEmp(emp) {
   const m = (x) => normEmp(x.emp) === e;
   return DB.people.find(m) || bk().find(m) || DB.assign.find(m) || staffByEmp(e) || Object.values(rts()).find(m) || null;
 }
-function lookupEmp(e) {
+async function lookupEmp(e) {
   if (e.key !== 'Enter') return;
   e.preventDefault();
   const emp = e.target.value.trim();
   if (!emp) return;
-  const found = findByEmp(emp);
+  let found = findByEmp(emp), xc = null;
+  // нет в этом городке — ищем среди жильцов других городков (переселение)
+  if (!found && window.sbCamp && sbCamp.ok()) {
+    try { await uiXPeople(); } catch (er) {}
+    xc = found = (XC.L || []).find((x) => normEmp(x.emp) === normEmp(emp)) || null;
+    if (!$('#fn')) return;
+  }
   // человек уже живёт в другой комнате — предлагаем переселить (а не заселить второй раз)
   if (found && DB.people.includes(found) && S.open) {
     if (found.key === S.open) return toast(nm(found) + ' уже живёт в этой комнате');
@@ -1521,7 +1560,7 @@ function lookupEmp(e) {
   // уже есть оценка — подставляем её (с предупреждением, если низкая), сотрудник может изменить
   $('#in-rt-box').innerHTML = rtField('in-rt', rOf(found));
   inStay(found);
-  toast('Сотрудник найден: ' + nm(found));
+  toast(xc ? `${nm(found)} живёт в ${xc.xt}, комн. ${uiXRoom(xc.key)} — после заселения предложим отправить туда сообщение о переселении` : 'Сотрудник найден: ' + nm(found));
 }
 
 function closeM() {
@@ -2706,9 +2745,18 @@ function asgHere(id) {
 }
 
 // ───────── ВЫЕЗДЫ ─────────
+// две вкладки: «Выезды» — проживающие по дате выезда, «Заезды» — ожидаемые по ротации (дата выезда + дни отдыха)
 function pOut() {
+  const R = rotPlan().filter((r) => r.n >= -7 && r.n <= 30);
+  const tab = S.outTab === 'in' ? 'in' : 'out';
+  const bar = `<div class="bar dt-bar">${[['out', 'Выезды', DB.people.length], ['in', 'Заезды', R.length]].map(([k, t, n]) => `<button class="pill ${tab === k ? 'on' : ''}" onclick="S.outTab='${k}';pOut()">${t}${n ? `<span class="n">${n}</span>` : ''}</button>`).join('')}</div>`;
+  if (tab === 'in') {
+    $('#main').innerHTML = bar + `<div class="mu" style="margin:0 0 12px">Ожидаемый заезд = дата выезда + дни отдыха по ротации. Показаны ближайшие 30 дней и опоздавшие до 7 дней.</div>` +
+      tw(['ФИО', 'Таб. №', 'Компания', 'Ротация', 'Выехал', 'Ожидается'], R.map((r) => `<tr><td><b>${esc(nm(r))}</b>${r.dept ? `<div class="sub">${esc(r.dept)}</div>` : ''}</td><td>${esc(r.emp) || '<span class="mu">—</span>'}</td><td>${esc(r.comp)}</td><td>${esc(r.rot)}</td><td>${fd(r.left)}</td><td>${rotChip(r)}</td></tr>`).join('') || noRows(6, 'Никого: ротация известна только у тех, кому её выбрали при заселении'));
+    return;
+  }
   const L = [...DB.people].sort((a, b) => (a.out || '9').localeCompare(b.out || '9'));
-  $('#main').innerHTML = tw(['ФИО', 'Комната', 'Вахта', 'Дата выезда', 'Осталось', 'Продлить'],
+  $('#main').innerHTML = bar + tw(['ФИО', 'Комната', 'Вахта', 'Дата выезда', 'Осталось', 'Продлить'],
     L.slice(0, 500).map((p) => `<tr><td class="k" onclick="openRoom('${p.key}')"><b>${esc(nm(p))}</b><div class="sub">${esc(p.comp || '')}</div></td><td>${kd(p.key)}</td><td>${shB(p.shift)}</td>
       <td><input type="date" value="${p.out}" onchange="setOut(${p.id},this.value)" style="height:32px"></td><td>${chip(p)}</td>
       <td style="white-space:nowrap">${[1, 3, 7].map((n) => `<button class="b s" onclick="ext(${p.id},${n})">+${n}</button>`).join(' ')}</td></tr>`).join('') || noRows(6, 'Никто не проживает'),
