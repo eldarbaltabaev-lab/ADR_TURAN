@@ -221,8 +221,19 @@ const uiLocDay = (d) => new Date(d - d.getTimezoneOffset() * 6e4).toISOString().
 const uiAddDays = (s, n) => { const d = new Date(s + 'T00:00:00'); d.setDate(d.getDate() + n); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
 const profGet = (db, p) => (p && (db.prof || {})[uiRk(p)]) || null;
 // метки для карточек: «День» / «Ночь», «Ротация 14-14», комментарий
+// «ИЗОЛЯЦИЯ», «изоляция Туран», «изоляция ключ» вместо компании в ADR: где человек на изоляции и не сдал ли ключи.
+// Просто «изоляция» — медпункт; с названием городка — изоляция в этом городке; «ключ» — ключи от комнаты у него
+function uiIsol(c) {
+  const s = String(c || '').replace(/\s+/g, ' ').trim();
+  if (!/изол|isolat/i.test(s)) return null;
+  const pl = /туран|turan/i.test(s) ? 'turan' : /перманент|permanent/i.test(s) ? 'permanent' : /кереге|kerege/i.test(s) ? 'kerege' : 'med';
+  return { pl, key: /ключ|key/i.test(s), raw: s };
+}
+const UI_ISO_PL = { med: 'медпункт', turan: 'Туран', permanent: 'Перманент', kerege: 'Кереге' };
+const uiIsoTxt = (p) => (p && p.iso ? `на изоляции: ${UI_ISO_PL[p.iso] || p.iso}${p.isoKey ? ' · ключи не сдал' : ''}` : '');
 function stayTags(p) {
-  return (p.wk ? `<span class="c ${p.wk === 'night' ? 'n' : 'y'}">${p.wk === 'night' ? '☾ Ночь' : '☀ День'}</span>` : '') +
+  return (p.iso ? `<span class="c r" title="Сейчас не в комнате: ${p.iso === 'med' ? 'изоляция в медпункте' : 'изоляция в городке ' + uiEsc(UI_ISO_PL[p.iso] || p.iso)}${p.isoKey ? '; ключи от комнаты у него' : ''}">${uiEsc(uiIsoTxt(p))}</span>` : '') +
+    (p.wk ? `<span class="c ${p.wk === 'night' ? 'n' : 'y'}">${p.wk === 'night' ? '☾ Ночь' : '☀ День'}</span>` : '') +
     (p.rot ? `<span class="c a">Ротация ${uiEsc(p.rot)}</span>` : '') +
     (p.cmt ? `<span class="c" title="Комментарий">${uiEsc(p.cmt)}</span>` : '');
 }

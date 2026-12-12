@@ -183,6 +183,15 @@ function rerender() {
 }
 
 // ───────── ИМПОРТ EXCEL ─────────
+// компания человека на изоляции (в ADR вместо компании — «изоляция»): прежняя запись, справочник, список активных
+function isoComp(x, prev) {
+  if (prev && prev.comp && !uiIsol(prev.comp)) return prev.comp;
+  const s = staffByEmp(x.emp) || null, f = s ? null : staffFor(x);
+  if (s && s.comp) return s.comp;
+  if (f && f.c) return f.c;
+  const a = actByEmp(x.emp) || (ACT.L.length ? (actIx().byN.get(nmK(nm(x))) || []).map((y) => y.p)[0] : null);
+  return a ? a.comp : '';
+}
 // столбец департамента в ADR: «день» / «ночь» — смена сотрудника, «обучение» — комментарий; в департаменте их не оставляем
 const DEPT_NOTE = /^(?:[\d\s.,/\\-]+|(?:до|с|со|по|овер|over|завтра|сегодня|послезавтра)(?=$|[\s\d.,/])[\s\S]*)$|(?:^|\s)ключ(?:и|ей)?(?=$|[\s.,])|нужен|нужна|сломан|не работает|нет кровати/i;
 // ключ сравнения департаментов: «Admin» = «ADMIN», «MMA» (латиница) = «ММА» (кириллица), «PLANT1, 2» = «PLANT1 2»,
@@ -493,7 +502,7 @@ function importXlsx(f) {
                   books.push({ id: ob ? ob.id : newId(), key, name, sur, emp: emp1, comp: c(5) || (co ? (name + ' ' + sur).trim() : ''), dept: dp.dept, shift: '', from, to: kd && kd > from ? kd : uiAddDays(from, 14),
                     ...(co ? { co: true } : {}), ...(dp.wk || wkS || wkN ? { wk: dp.wk || wkS || wkN } : {}), ...(notes.length ? { cmt: notes.join(' ') } : {}), src: 'adr', by: 'ADR', at: ob?.at || new Date().toISOString() });
                 }
-                else people.push({
+                else { const iso = uiIsol(c(5)); people.push({
                   // тот же человек в той же комнате — тот же номер записи (иначе каждый импорт заново создаёт все записи)
                   id: o2 ? (usedP.add(o2.id), o2.id) : newId(),
                   key,
@@ -501,7 +510,9 @@ function importXlsx(f) {
                   sur,
                   // таб. № короче 3 цифр («1») — заглушка, а не номер
                   emp: emp1,
-                  comp: c(5),
+                  // «изоляция» вместо компании — настоящая компания (из прежней записи, справочника, списка активных) и пометка
+                  comp: iso ? isoComp({ name, sur, emp: emp1, key }, o2) : c(5),
+                  ...(iso ? { iso: iso.pl, isoRaw: iso.raw, ...(iso.key ? { isoKey: true } : {}) } : {}),
                   dept: dp.dept,
                   ...(dp.wk || wkS || wkN || o2?.wk ? { wk: dp.wk || wkS || wkN || o2.wk } : {}),
                   ...(dp.cmt ? { cmt: dp.cmt } : {}),
@@ -512,7 +523,7 @@ function importXlsx(f) {
                   ...(ot ? { ot: true } : {}),
                   ...(mv ? { mv } : {}),
                   ...(notes.length ? { note: notes.join(' ') } : {}),
-                });
+                }); }
               }
               W.asg.forEach(([x, s]) => {
                 if (c(x) || c(x + 1))
@@ -930,7 +941,7 @@ const adrOrd = (f) => (f == 1 ? '1ST' : f == 2 ? '2ND' : f == 3 ? '3RD' : f + 'T
 // src — какие комнаты выгружать: по умолчанию весь лагерь, при выборе департамента — только его комнаты
 function adrPlan(src = DB) {
   // овертайм возвращается в шаблон как « over» после фамилии
-  src = { ...src, people: src.people.map((p) => ({ ...p, dept: deptOut(p), ...(p.ot || p.mv || p.note ? { sur: [p.sur, p.note, p.mv && p.mv.replace('|', '/'), p.ot && 'over'].filter(Boolean).join(' ') } : {}) })) };
+  src = { ...src, people: src.people.map((p) => ({ ...p, dept: deptOut(p), ...(p.iso ? { comp: p.isoRaw || 'изоляция' } : {}), ...(p.ot || p.mv || p.note ? { sur: [p.sur, p.note, p.mv && p.mv.replace('|', '/'), p.ot && 'over'].filter(Boolean).join(' ') } : {}) })) };
   const I = idx(src.people), A = idx(src.assign);
   const blocks = [...new Set(Object.values(src.rooms).map((r) => r.b))].sort((a, b) => a.localeCompare(b, 0, { numeric: true }));
   const order = [...ADR_ORDER.filter((b) => blocks.includes(b)), ...blocks.filter((b) => !ADR_ORDER.includes(b))];
@@ -2018,14 +2029,21 @@ function actIx() {
     x.p = { name: x.name, sur: x.sur, emp: x.emp, comp: x.comp };              // для поиска и подстановки (департамент городка — свой)
     return x;
   });
-  O.forEach((x) => { const e = normEmp(x.emp); if (e && !byE.has(e)) byE.set(e, x); });
-  return (ACT_IX = { L: ACT.L, O, byE });
+  const byN = new Map();
+  O.forEach((x) => { const e = normEmp(x.emp); if (e && !byE.has(e)) byE.set(e, x); const k = nmK(x.name + ' ' + x.sur); if (!byN.has(k)) byN.set(k, []); byN.get(k).push(x); });
+  return (ACT_IX = { L: ACT.L, O, byE, byN });
 }
 const actByEmp = (emp) => { const e = normEmp(emp), x = e && ACT.L.length ? actIx().byE.get(e) : null; return x ? x.p : null; };
 async function actSet(o, store) {
   ACT = { v: o.v || '', at: o.at || '', by: o.by || '', file: o.file || '', n: o.L.length, L: o.L };
   ACT_IX = null; EMP_C = null;
-  if (store) await actIdb(ACT);
+  if (store) {
+    await actIdb(ACT);
+    // на изоляции без компании (её не было в справочнике при импорте ADR) — компания из нового списка
+    let n = 0;
+    if (canEdit()) DB.people.forEach((p) => { if (p.iso && !p.comp) { const c = isoComp(p); if (c) { p.comp = c; n++; } } });
+    if (n) { log('Изоляция', `компания из списка активных сотрудников: ${n}`); save(); }
+  }
   if ($('#eq')) listEmp();
 }
 actIdb().then((o) => { if (o && Array.isArray(o.L) && !ACT.L.length) actSet(o); });
