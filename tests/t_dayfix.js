@@ -1,0 +1,25 @@
+// Рабочий день ушёл вперёд (отчёт закрыли несколько раз) — «Исправить рабочий день»; повторно закрыть отчёт за будущий день нельзя
+const H = require('./harness');
+(async () => { H.makePages(); const b = await H.launch(); const srv = new H.Server();
+  H.section('Исправление рабочего дня', 'turan');
+  const C = await H.computer(b, srv, 'A');
+  const p = await H.open(C, 'turan', 'index', 'dashboard', 'ed@test.kz');
+  await H.seedTuran(p); await H.settle(p, 300);
+  const cal = await p.evaluate(() => uiIso(new Date()));
+  await p.evaluate((cal) => { DB.repDay = { d: uiAddDays(cal, 3), closed: { [cal]: new Date().toISOString(), [uiAddDays(cal, 1)]: new Date().toISOString(), [uiAddDays(cal, 2)]: new Date().toISOString() } }; save(); go('dashboard'); }, cal);
+  let t = await p.textContent('.daybar');
+  H.check('плашка «впереди календаря» и кнопка «Исправить»', /впереди календаря/.test(t) && /Исправить рабочий день/.test(t), t.replace(/\s+/g, ' ').slice(0, 200));
+  await p.evaluate(() => { closeReport(); }); t = await H.dlg(p, true);
+  H.check('«Закрыть отчёт» за ненаступивший день — отказ, день не меняется', /уже закрыт/.test(t) && (await p.evaluate(() => today())) === (await p.evaluate((c) => uiAddDays(c, 3), cal)), t.slice(0, 160));
+  await p.click('.daybar button:has-text("Исправить рабочий день")');
+  const def = await p.inputValue('#rdf');
+  H.check('по умолчанию — завтра (отчёт за сегодня уже закрыт)', def === (await p.evaluate((c) => uiAddDays(c, 1), cal)), def);
+  await H.dlg(p, true); await H.settle(p, 400);
+  const r = await p.evaluate(() => DB.repDay);
+  H.check('рабочий день исправлен, лишние закрытия сняты', r.d === def && Object.keys(r.closed).every((k) => k < def), JSON.stringify(r));
+  t = await p.textContent('.daybar');
+  H.check('плашки больше нет', !/впереди календаря/.test(t), t.replace(/\s+/g, ' ').slice(0, 160));
+  const kv = srv.tbl('kv').get('repDay');
+  H.check('ушло в облако (всем компьютерам)', kv && JSON.stringify(kv.data).includes(def), JSON.stringify(kv && kv.data));
+  H.check('без ошибок', !C.errors.length, C.errors.join('\n'));
+  console.log(`\nИтого: ${H.R.ok} ok / ${H.R.fail} fail`); await b.close(); process.exit(H.R.fail ? 1 : 0); })().catch((e) => { console.error(e); process.exit(1); });

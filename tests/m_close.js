@@ -59,6 +59,9 @@ const dls = (ctx) => { const L = []; ctx.on('page', (pg) => pg.on('download', (d
   const inD = await a.evaluate(() => { const k = Object.keys(DB.rooms).find((k) => !DB.people.some((p) => p.key === k)); DB.people.push({ id: newId(), key: k, name: 'Новый', sur: 'День', in: today(), out: uiAddDays(today(), 5), at: new Date().toISOString() }); save(); return DB.people[DB.people.length - 1].in; });
   check('Заселение после закрытия получает дату нового рабочего дня', inD === N, inD);
   await a.evaluate(() => { const c = {}; for (let i = 1; i <= 35; i++) c['2026-0' + (1 + (i % 9)) + '-' + String(i % 28 + 1).padStart(2, '0')] = new Date().toISOString(); DB.repDay = { ...DB.repDay, closed: { ...c, ...DB.repDay.closed } }; save(); });
+  await a.evaluate(() => { closeReport(); }); let rt = await H.dlg(a, true); await a.waitForTimeout(300);
+  check('Повторное нажатие «Закрыть отчёт» в тот же день — отказ, рабочий день не уходит вперёд', /уже закрыт/.test(rt) && (await a.evaluate(() => today())) === N, rt.slice(0, 120));
+  await a.clock.setFixedTime(new Date(N + 'T16:00:00'));                       // наступил следующий день — закрыть можно
   await a.evaluate(() => { closeReport(); }); await H.dlg(a, true); await a.waitForTimeout(2500); await S2(a);
   const rd = await a.evaluate(() => DB.repDay);
   check('История закрытий хранит последние 30 дней (не растёт бесконечно)', Object.keys(rd.closed).length <= 30, Object.keys(rd.closed).length + ' записей');
