@@ -26,6 +26,8 @@ const H = require('./harness');
 
   H.section('Облако недоступно (нет таблицы backups)', 'turan');
   srv.missing.add('backups'); dl.length = 0; al.length = 0;
+  // наступил следующий календарный день: рабочий день снова «сегодня» (иначе второй раз подряд закрыть нельзя)
+  await p.evaluate(() => { DB.repDay.d = uiIso(new Date()); save(); }); await H.settle(p, 300);
   const D2 = await p.evaluate(() => today());
   await p.evaluate(() => { closeReport(); }); await H.dlg(p, true);
   await p.waitForFunction((D) => DB.repDay && DB.repDay.d !== D, D2, { timeout: 30000 }); await H.settle(p, 800);

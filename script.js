@@ -4195,7 +4195,7 @@ const USR_NO = 'Пользователей и роли меняет только
 function usersCard() {
   const R = DB.roles || {}, L = Object.entries(R).filter(([e]) => !isAdm(e)).sort((a, b) => a[0].localeCompare(b[0])), A = admList(), can = usrCan();
   return `<div class="card edit"><h4>${ico('shield', 'sm')}Пользователи и доступ ${uiTip('Пока список пуст — у всех полный доступ. Когда он заполнен, аккаунты, которых в нём нет, могут только смотреть. «Только просмотр» — видит всё, оставляет комментарии к комнатам и пишет сообщения, но ничего не меняет. Имя из списка показывается в истории изменений («Кто»). Администратор назначается только в Supabase и с сайта не меняется.')}</h4>
-    <div class="mu">Вы вошли как <b>${esc(me())}</b>${window.sbIsAdmin ? ' · администратор' : ''}.</div>
+    <div class="mu">Вы вошли как <b>${esc(me())}</b>${window.sbIsOwner ? ' · владелец' : window.sbIsAdmin ? ' · администратор' : ''}.</div>
     ${A.length ? `<div class="lst" style="margin-top:12px">${A.map(([e, u]) => `<div class="it"><div style="flex:1;min-width:180px"><b>${esc(u.name || e)}</b><div class="mu">${esc(e)}${e === me() ? ' · это вы' : ''}</div></div>
       <span class="adm-lock" title="Меняется только в Supabase">${ico('shield', 'sm')}Администратор</span></div>`).join('')}</div>` : ''}
     ${L.length ? `<div class="lst" style="margin-top:12px">${L.map(([e, u]) => `<div class="it"><div style="flex:1;min-width:180px"><b>${esc(u.name || e)}</b><div class="mu">${esc(e)}${e === me() ? ' · это вы' : ''}</div></div>

@@ -1,4 +1,23 @@
 // ui.js — общий каркас: иконки и боковое меню. Подключается первым на обеих страницах.
+// ── журнал ошибок: ошибки JavaScript и предупреждения синхронизации ──
+// на этом компьютере (localStorage, последние 60) и на сервере (таблица errlog) — их видит владелец в кабинете owner.html
+const UI_ERR_K = 'adr-err';
+function uiErrPush(kind, msg, src) {
+  try {
+    const L = JSON.parse(localStorage.getItem(UI_ERR_K) || '[]');
+    const m = String(msg || '').slice(0, 400), last = L[0];
+    if (last && last.m === m && Date.now() - Date.parse(last.at) < 60000) { last.n = (last.n || 1) + 1; last.at = new Date().toISOString(); }
+    else {
+      L.unshift({ at: new Date().toISOString(), k: kind, m, s: String(src || '').slice(0, 160), p: document.body?.dataset.page === 'enc' ? 'Enclosement' : (location.hash.slice(1) || 'dashboard') });
+      if (window.sbErrSend) window.sbErrSend(L[0]);       // повтор той же ошибки в течение минуты — только счётчик здесь
+    }
+    localStorage.setItem(UI_ERR_K, JSON.stringify(L.slice(0, 60)));
+  } catch (e) {}
+}
+const uiErrs = () => { try { return JSON.parse(localStorage.getItem(UI_ERR_K) || '[]'); } catch (e) { return []; } };
+window.addEventListener('error', (e) => { if (e && e.message) uiErrPush('js', e.message, (e.filename || '').split('/').pop() + ':' + (e.lineno || '')); });
+window.addEventListener('unhandledrejection', (e) => uiErrPush('promise', (e.reason && (e.reason.message || e.reason)) || 'Promise rejected'));
+(() => { const w = console.warn.bind(console); console.warn = (...a) => { try { if (/^sync|список активных|облак/i.test(String(a[0]))) uiErrPush('sync', a.map((x) => (x && x.message) || String(x)).join(' ')); } catch (e) {} w(...a); }; })();
 const UI_ICONS = {
   moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
