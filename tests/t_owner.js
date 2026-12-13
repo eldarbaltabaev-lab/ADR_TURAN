@@ -1,0 +1,113 @@
+// Кабинет владельца (owner.html): отдельная страница, доступ только владельцу; сервер, данные трёх городков,
+// исправления, администраторы, ошибки со всех компьютеров. Владелец на сайте — выше администратора (вымышленные данные)
+const H = require('./harness');
+const OWN = 'chief@test.kz';
+(async () => { H.makePages(); const b = await H.launch(); const srv = new H.Server(); const errs = [];
+  const now = srv.now();
+  srv.tbl('owner').set(OWN, { id: OWN, data: { name: 'Владелец' }, updated_at: now });
+  srv.tbl('admins').set('boss@test.kz', { id: 'boss@test.kz', data: { name: 'Админ' }, updated_at: now });
+  srv.pw = {}; srv.rpcs = { admin_set_password: () => 'ok', owner_stats: () => ({ db_size: 120 * 1048576, pg: 'PostgreSQL 15.8', conn: 12, conn_max: 60, tables: [{ t: 'people', size: 40 * 1048576, rows: 900 }, { t: 'hist', size: 30 * 1048576, rows: 5000 }], users: [{ e: OWN, last: now }, { e: 'boss@test.kz', last: now }, { e: 'ed@test.kz', last: null }], at: now }) };
+  // owner видит только свою строку (как RLS): чужая почта получает пусто — проверяем, что сайт спрашивает .eq('id', почта)
+  H.section('Владелец на сайте', 'turan');
+  const C = await H.computer(b, srv, 'A');
+  const p = await H.open(C, 'turan', 'index', 'dashboard', OWN);
+  await H.seedTuran(p); await H.settle(p, 400);
+  let t = await p.evaluate(() => [window.sbIsOwner, window.sbIsAdmin, sbRole].join('|'));
+  H.check('владелец — права администратора и выше', t === 'true|true|admin', t);
+  t = await p.evaluate(() => { S.dt = 'users'; go('data'); return [!!document.querySelector('#side nav button[data-p="admin"]') && getComputedStyle(document.querySelector('#side nav button[data-p="admin"]')).display !== 'none', /владелец/.test(document.querySelector('#main').textContent)].join('|'); });
+  H.check('видит вкладку «Администратор», в «Данных» подписан «владелец»', t === 'true|true', t);
+  H.check('в меню системы кабинета нет (только ссылка внизу у владельца)', await p.evaluate(() => !document.querySelector('#side nav button[data-p="owner"]') && /кабинет владельца/.test(document.querySelector('#sb-badge').textContent)));
+  const D2 = await H.computer(b, srv, 'B');
+  const q = await H.open(D2, 'turan', 'index', 'dashboard', 'boss@test.kz');
+  t = await q.evaluate(() => [window.sbIsOwner, window.sbIsAdmin, /кабинет владельца/.test((document.querySelector('#sb-badge') || {}).textContent || '')].join('|'));
+  H.check('администратор — не владелец и ссылки на кабинет не видит', t === 'false|true|false', t);
+  // ошибка у пользователя на другом компьютере уходит в журнал на сервер
+  await q.evaluate(() => { setTimeout(() => { throw new Error('Сбой у пользователя XYZ'); }, 0); });
+  await q.waitForTimeout(400);
+  H.check('ошибка с другого компьютера записана в errlog', [...srv.tbl('errlog').values()].some((r) => /XYZ/.test(r.msg) && r.email === 'boss@test.kz' && r.camp === 'turan'), JSON.stringify([...srv.tbl('errlog').values()]).slice(0, 200));
+  // поломки данных (на сервере)
+  await p.evaluate(() => {
+    const K = Object.keys(DB.rooms);
+    for (let i = 0; i < 3; i++) DB.people.push({ id: newId(), key: K[0], name: 'Lishniy', sur: 'Zhilec' + i, emp: '', comp: 'KAL', in: today(), out: addDays(today(), 3) });
+    const a = DB.people[5], free = K.filter((k) => !DB.people.some((x) => x.key === k)); DB.people.push({ ...a, id: newId(), key: free[3] });
+    DB.people[7].out = '2020-01-01';
+    DB.people.push({ id: newId(), key: 'Z9|999', name: 'Bez', sur: 'Komnaty', emp: '', comp: 'KAL', in: today(), out: addDays(today(), 3) });
+    save();
+  });
+  await H.settle(p, 400);
+
+  H.section('Кабинет: доступ', 'turan');
+  const E = await H.computer(b, srv, 'C');
+  const own = async (email) => { const o = await E.newPage(); o.on('pageerror', (e) => errs.push(e.message)); o.on('dialog', (d) => d.accept(o.__ans ? o.__ans.shift() : undefined)); await o.goto('http://localhost:8765/_t/owner.html'); await o.waitForFunction(() => window.__own); await o.evaluate((e) => __own.start(mockSb, e), email); return o; };
+  let o = await own('');
+  H.check('без входа — форма входа', await o.evaluate(() => !!document.querySelector('#ow-e') && /Кабинет владельца/.test(document.body.textContent)));
+  await o.close(); o = await own('boss@test.kz');
+  t = await o.evaluate(() => document.body.textContent);
+  H.check('администратор в кабинет не попадает: «Нет доступа»', /Нет доступа/.test(t) && !/Сервер и база/.test(t));
+  await o.close(); o = await own('ed@test.kz');
+  H.check('обычный пользователь — «Нет доступа»', await o.evaluate(() => /Нет доступа/.test(document.body.textContent)));
+  await o.close();
+  o = await own(OWN);
+  await o.waitForFunction(() => OWN.at && !OWN.busy, null, { timeout: 30000 });
+
+  H.section('Кабинет: сервер и данные', 'turan');
+  t = await o.evaluate(() => ({ txt: document.querySelector('#main').textContent.replace(/\s+/g, ' '), g: [...document.querySelectorAll('.ctl-g h4')].map((h) => h.textContent.trim()), bad: [...document.querySelectorAll('.own-c-turan .ctl-r.bad b')].map((x) => x.textContent), sum: document.querySelector('.ctl-sum').textContent.replace(/\s+/g, ' ') }));
+  H.check('разделы: сервер, три городка, память', t.g.length === 5 && /Сервер/.test(t.g[0]) && /Память/.test(t.g[1]) && /Turan/.test(t.g[2]) && /Permanent/.test(t.g[3]) && /Kerege/.test(t.g[4]), t.g.join(' | '));
+  H.check('сервер: время ответа, realtime, размер базы, подключения', /Время ответа сервера: \d+ мс/.test(t.txt) && /реальном времени работают/.test(t.txt) && /Размер базы: 120\.0 МБ \(24% от 500 МБ/.test(t.txt) && /Подключений к базе: 12 из 60/.test(t.txt), t.txt.slice(0, 500));
+  H.check('Turan: переполненная комната, двойное проживание, комната не существует — красным', t.bad.some((x) => /Переполненные комнаты: 1/.test(x)) && t.bad.some((x) => /в двух местах: 1/.test(x)) && t.bad.some((x) => /несуществующих комнатах: 1/.test(x)), t.bad.join(' | '));
+  H.check('Turan: неверные даты — предупреждение', /Неверные даты у жильцов: 1/.test(t.txt));
+  H.check('Permanent/Kerege: «Комнат нет»', (t.txt.match(/Комнат нет/g) || []).length === 2);
+  H.check('сводка: «Есть проблемы», в заголовке вкладки число', /Есть проблемы: [3-9]/.test(t.sum) && /^\(\d+\) Кабинет владельца/.test(await o.title()), t.sum);
+  H.check('пользователи: владелец, администратор, последний вход', await o.evaluate(() => { const x = document.querySelector('.own-users').textContent; return /владелец/.test(x) && /boss@test\.kz/.test(x) && /администратор/.test(x) && /ed@test\.kz/.test(x); }));
+  H.check('ошибки со всех компьютеров: видна ошибка пользователя', await o.evaluate(() => /Сбой у пользователя XYZ/.test(document.querySelector('.own-errs').textContent) && /boss@test\.kz/.test(document.querySelector('.own-errs').textContent)));
+  H.check('последние действия городка', await o.evaluate(() => /Последние действия/.test(document.querySelector('.own-c-turan').textContent)));
+
+  H.section('Кабинет: исправления', 'turan');
+  // исправить даты
+  const bad = await p.evaluate(() => DB.people[7].id);
+  await o.evaluate(() => { const r = [...document.querySelectorAll('.own-c-turan .ctl-r')].find((x) => /Неверные даты/.test(x.textContent)); r.querySelector('.ctl-f button').click(); });
+  o.__ans = ['2026-12-01', '2026-12-20'];
+  await o.evaluate(() => { [...document.querySelectorAll('.own-c-turan .own-li button')].find((x) => x.textContent === 'Изменить даты').click(); });
+  await o.waitForTimeout(500);
+  t = srv.tbl('people').get(String(bad)).data.out;
+  H.check('«Изменить даты» — записано на сервер', t === '2026-12-20', t);
+  await p.waitForTimeout(300);
+  H.check('сайт получил исправление сразу', (await p.evaluate((id) => DB.people.find((x) => x.id == id).out, bad)) === '2026-12-20');
+  H.check('исправление записано в историю городка', [...srv.tbl('hist').values()].some((r) => /Кабинет владельца: изменены даты/.test(r.data.a) && r.data.u === OWN));
+  // удалить лишнюю запись в несуществующей комнате
+  await o.evaluate(() => { const r = [...document.querySelectorAll('.own-c-turan .ctl-r')].find((x) => /несуществующих комнатах/.test(x.textContent)); r.querySelector('.ctl-f button').click(); });
+  await o.evaluate(() => { const r = [...document.querySelectorAll('.own-c-turan .ctl-r')].find((x) => /несуществующих комнатах/.test(x.textContent)); r.querySelector('.own-li button').click(); });
+  await o.waitForTimeout(500);
+  H.check('«Удалить запись» — удалено на сервере и на сайте', !srv.dump('people').some((x) => x.key === 'Z9|999') && !(await p.evaluate(() => DB.people.some((x) => x.key === 'Z9|999'))));
+  await o.evaluate(() => ownRun()); await o.waitForFunction(() => OWN.at && !OWN.busy);
+  t = await o.evaluate(() => document.querySelector('.own-c-turan').textContent);
+  H.check('после проверки снова: даты и комнаты в порядке', /Даты жильцов в порядке/.test(t) && !/несуществующих комнатах/.test(t));
+  // администраторы
+  o.__ans = ['new.admin@test.kz', 'Новый'];
+  await o.evaluate(() => ownAdmAdd()); await o.waitForTimeout(400);
+  H.check('владелец назначает администратора', srv.tbl('admins').has('new.admin@test.kz') && (await o.evaluate(() => /new\.admin@test\.kz/.test(document.querySelector('.own-users').textContent))));
+  await o.evaluate(() => ownAdmDel(encodeURIComponent('new.admin@test.kz'))); await o.waitForTimeout(400);
+  H.check('и снимает', !srv.tbl('admins').has('new.admin@test.kz'));
+  o.__ans = ['NewPass2026'];
+  await o.evaluate(() => { window.__pwc = []; const r = mockSb.rpc; mockSb.rpc = (fn, a) => { __pwc.push([fn, a]); return r(fn, a); }; });
+  await o.evaluate(() => { [...document.querySelectorAll('.own-users tr')].find((x) => /ed@test\.kz/.test(x.textContent)).querySelector('button').click(); }); await o.waitForTimeout(400);
+  t = await o.evaluate(() => JSON.stringify(__pwc.find((c) => c[0] === 'admin_set_password')));
+  H.check('владелец меняет пароль из кабинета', /"p_email":"ed@test\.kz","p_password":"NewPass2026"/.test(t) && [...srv.tbl('hist').values()].some((r) => /ed@test\.kz: пароль изменён владельцем/.test(r.data.d) && !/NewPass/.test(JSON.stringify(r))), t);
+  await o.evaluate(() => ownErrClear()); await o.waitForTimeout(300);
+  H.check('журнал ошибок очищен', srv.tbl('errlog').size === 0 && (await o.evaluate(() => /Ошибок не было/.test(document.querySelector('.own-errs').textContent))));
+  // нет таблицы городка / сервер недоступен
+  H.section('Кабинет: сбои сервера', 'turan');
+  srv.missing.add('kerege_people'); srv.missing.add('errlog');
+  await o.evaluate(() => ownRun()); await o.waitForFunction(() => OWN.at && !OWN.busy);
+  t = await o.evaluate(() => document.querySelector('#main').textContent.replace(/\s+/g, ' '));
+  H.check('нет таблицы — видно в «Сервере» и у городка', /Таблицы недоступны: 1/.test(t) && /Данные городка не загрузились/.test(t) && /таблицы городка не созданы/.test(t));
+  H.check('журнала нет — подсказка выполнить owner.sql', /Журнал ошибок не создан/.test(t));
+  srv.missing.clear();
+  srv.fail = () => true;
+  await o.evaluate(() => ownRun()); await o.waitForFunction(() => OWN.at && !OWN.busy, null, { timeout: 30000 });
+  t = await o.evaluate(() => document.querySelector('.ctl-sum').textContent + document.querySelector('#main').textContent);
+  H.check('сервер не отвечает — «Есть проблемы»', /Есть проблемы/.test(t) && /Сервер не отвечает/.test(t));
+  srv.fail = null;
+  H.check('нет ошибок JS', errs.length === 0 && C.errors.length === 0 && E.errors.length === 0, errs.concat(C.errors, E.errors).join(' | '));
+  console.log(`\nИтого: ${H.R.ok} ok / ${H.R.fail} fail`); await b.close(); process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });

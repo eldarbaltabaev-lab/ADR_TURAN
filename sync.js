@@ -38,8 +38,14 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
   // Как только он заполнен, аккаунты, которых в нём нет, получают только просмотр.
   // Администратор — почта в таблице admins (supabase/admin_role.sql). Её видят все, а меняют только в Supabase (SQL Editor):
   // с сайта её не изменить никому. Администратор — полный доступ во всех городках и вкладка «Администратор».
-  let admins = {}, adminsOk = false;
+  // Владелец (supabase/owner.sql) — выше администратора: все права администратора и отдельный кабинет owner.html.
+  // Таблицу owner читает только сам владелец — остальные не знают, кто он.
+  let admins = {}, adminsOk = false, owner = false;
   async function loadAdmins() {
+    try {
+      const { data, error } = await sb.from('owner').select('id').eq('id', email);
+      owner = !error && !!email && (data || []).some((r) => String(r.id).trim().toLowerCase() === email);
+    } catch (e) { owner = false; }
     try {
       const { data, error } = await sb.from('admins').select('id,data');
       if (error) throw error;
@@ -49,11 +55,12 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
     } catch (e) { admins = {}; adminsOk = false; }   // таблицы ещё нет — администратора нет, всё как раньше
   }
   function computeRole() {
-    const R = DB.roles || {}, me = R[email], adm = !!(email && admins[email]);
+    const R = DB.roles || {}, me = R[email], adm = !!(email && (admins[email] || owner));
     const role = adm ? 'admin' : !Object.keys(R).length ? 'editor' : me ? me.role || 'editor' : 'viewer';
     window.sbEmail = email;
     window.sbRole = role;
     window.sbIsAdmin = adm;
+    window.sbIsOwner = !!(email && owner);
     window.sbSocial = avail.comments && avail.msgs;
     document.body.classList.toggle('ro', role === 'viewer');
     document.body.classList.toggle('adm', adm);
@@ -124,7 +131,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
     }
     const t = { ok: '☁ синхронизировано', pending: '☁ отправка…', load: '☁ загрузка…', off: '☁ ' + (msg || 'не подключено'), err: '⚠ нет связи — данные сохранены на этом компьютере' }[state];
     b.style.color = state === 'err' ? 'var(--rd,#f75f5f)' : state === 'ok' ? 'var(--gr,#3ecf8e)' : 'var(--mu,#7d8590)';
-    b.innerHTML = t + ' · <a href="#" style="color:inherit" onclick="sbLogout();return false">выйти</a>';
+    b.innerHTML = t + (window.sbIsOwner ? ` · <a href="${SB_ASSETS}owner.html" target="_blank" style="color:inherit">кабинет владельца</a>` : '') + ' · <a href="#" style="color:inherit" onclick="sbLogout();return false">выйти</a>';
     if (msg && state === 'err') console.warn('sync:', msg);
   }
 
@@ -801,6 +808,17 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
     const { data, error } = await sb.rpc(fn, args || {});
     if (error) throw new Error(/does not exist|PGRST202|Could not find the function/i.test(error.message || '') ? 'NOFN' : error.message);
     return data;
+  };
+  // журнал ошибок со всех компьютеров (supabase/owner.sql, таблица errlog) — его видит владелец в своём кабинете.
+  // Не больше 30 записей за открытие страницы; таблицы нет — молча ничего не отправляем.
+  let errOff = false, errSent = 0;
+  window.sbErrSend = async (x) => {
+    if (!sb || !email || errOff || errSent >= 30) return;
+    errSent++;
+    try {
+      const { error } = await sb.from('errlog').insert([{ email, camp: CAMP.id, page: String(x.p || '').slice(0, 60), kind: x.k, msg: String(x.m || '').slice(0, 500), src: String(x.s || '').slice(0, 200), ua: navigator.userAgent.slice(0, 300) }]);
+      if (error && /relation|does not exist|PGRST205|schema cache|permission|policy/i.test(error.message || '')) errOff = true;
+    } catch (e) {}
   };
   // состояние синхронизации этого компьютера (вкладка «Администратор» → «Сервер»)
   window.sbStatus = () => ({ cloud: !!sb, ready, live, pushing, pushFailed, booting, dirty: lsGet(LS_DIRTY) === '1', pending: ready ? ownPending().length : 0,

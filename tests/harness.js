@@ -19,6 +19,8 @@ function makePages() {
       .replace(/(src|href)="(?!https?:)([a-z]+\.(js|css|png|html))/g, '$1="../$2');
     fs.writeFileSync(`${REPO}/_t/${c}_${f}.html`, h);
   }
+  // кабинет владельца
+  fs.writeFileSync(`${REPO}/_t/owner.html`, fs.readFileSync(`${REPO}/owner.html`, 'utf8').replace(/(src|href)="(?!https?:)([a-z]+\.(js|css|png|html))/g, '$1="../$2'));
   for (const [k, f] of Object.entries(FILES)) if (fs.existsSync(f)) fs.copyFileSync(f, REPO + '/_t/' + k + '.xlsx');
 }
 const cleanPages = () => fs.rmSync(REPO + '/_t', { recursive: true, force: true });
@@ -68,6 +70,11 @@ class Server {
       this.broadcast(op.t, ev, page);
       return { error: null };
     }
+    if (op.k === 'rpc') {
+      const f = this.rpcs && this.rpcs[op.fn];
+      if (!f) return { data: null, error: { message: `Could not find the function public.${op.fn}` } };
+      return { data: f(page), error: null };
+    }
     return { error: { message: 'unknown op' } };
   }
   broadcast(t, ev, from) {
@@ -92,11 +99,12 @@ const CLIENT = () => {
       order(c, o) { if (c !== 'id') op.ord = [c, !(o && o.ascending === false)]; return api; }, lt(c, v) { op.lt = [c, v]; return api; }, gte(c, v) { (op.rng ||= []).push([c, '>=', v]); return api; }, lte(c, v) { (op.rng ||= []).push([c, '<=', v]); return api; }, range(a, b) { op.from = a; op.to = b; return api; }, maybeSingle() { op.single = true; return api; }, single() { op.single = true; return api; },
       then(res, rej) { return window.srv(op).then(res, rej); },
       upsert(rows, opt) { return window.srv({ t, k: 'upsert', rows: JSON.parse(JSON.stringify(rows)), opt: opt || null }); },
+      insert(rows) { return window.srv({ t, k: 'upsert', rows: JSON.parse(JSON.stringify(rows)).map((r) => ({ id: r.id || String(Date.now()) + Math.random().toString(36).slice(2, 7), at: new Date().toISOString(), n: 1, ...r })) }); },
       delete() { return { in: (k, ids) => window.srv({ t, k: 'delete', ids }), eq: (k, v) => window.srv({ t, k: 'delete', ids: [v] }) }; },
     };
     return api;
   };
-  window.mockSb = { from: q, channel: () => { const ch = { on(ev, f, cb) { window.__rt.push({ t: f.table, cb }); return ch; }, subscribe(cb) { window.srvSub(); cb && cb('SUBSCRIBED'); return ch; } }; return ch; } };
+  window.mockSb = { from: q, rpc: (fn, args) => window.srv({ k: 'rpc', fn, args: args || {} }), removeChannel: () => {}, auth: { signOut: async () => {} }, channel: () => { const ch = { on(ev, f, cb) { window.__rt.push({ t: f.table, cb }); return ch; }, subscribe(cb) { window.srvSub(); cb && cb('SUBSCRIBED'); return ch; } }; return ch; } };
 };
 
 async function launch() { return chromium.launch(); }

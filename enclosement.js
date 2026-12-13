@@ -97,10 +97,18 @@ function cpMark(id) {
     CP_UNDO.push(x.id);
   });
 }
-const cpBtn = (e) => cpTxt(e) ? `<button class="cp${cpd(e) ? ' on' : ''}" type="button" title="Копировать: ${esc(cpTxt(e))}${esc(cpWho(e))}" onclick="event.stopPropagation();encCopy(${e.id})">${ico(cpd(e) ? 'check' : 'copy', 'sm')}</button>` : '';
+// значок: «копировать»; у скопированного — зелёная галочка, нажатие на неё снимает отметку (копирование отменено)
+const cpBtn = (e) => cpTxt(e) ? `<button class="cp${cpd(e) ? ' on' : ''}" type="button" title="${cpd(e) ? 'Отменить копирование (снять отметку)' : 'Копировать: ' + esc(cpTxt(e))}${esc(cpWho(e))}" onclick="event.stopPropagation();encCopy(${e.id})">${ico(cpd(e) ? 'check' : 'copy', 'sm')}</button>` : '';
+function cpUnmark(id) {
+  let nm0 = '';
+  mut(() => { const x = DB.enc.find((y) => y.id == id); if (x && x.cp) { delete x.cp; nm0 = full(x); } });
+  const i = CP_UNDO.lastIndexOf(id); if (i >= 0) CP_UNDO.splice(i, 1);
+  return nm0;
+}
 async function encCopy(id) {
   const e = DB.enc.find((x) => x.id == id), t = e && cpTxt(e);
   if (!t) return;
+  if (e.cp) { const n = cpUnmark(e.id); return toast('Копирование отменено' + (n ? ': ' + n : '')); }
   let ok = false;
   try { await navigator.clipboard.writeText(t); ok = true; } catch (_) {
     const a = document.createElement('textarea'); a.value = t; a.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(a); a.select();
@@ -803,9 +811,7 @@ document.addEventListener('keydown', (e) => {
   if (/^(INPUT|TEXTAREA|SELECT)$/.test(tag) || (t && t.isContentEditable)) return;
   if (!CP_UNDO.length) return;
   e.preventDefault();
-  const id = CP_UNDO.pop();
-  let nm0 = '';
-  mut(() => { const x = DB.enc.find((y) => y.id == id); if (x && x.cp) { delete x.cp; nm0 = full(x); } });
+  const nm0 = cpUnmark(CP_UNDO[CP_UNDO.length - 1]);
   toast('Отметка «скопировано» снята' + (nm0 ? ': ' + nm0 : ''));
 });
 document.addEventListener('keydown', (e) => {
