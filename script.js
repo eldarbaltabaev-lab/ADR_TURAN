@@ -1334,7 +1334,7 @@ function board() {
     const L = col.rooms.filter(
       (r) =>
         (!dm || (r.dept ? dm(r.dept) : (I[r.key] || []).some((p) => dm(p.dept)))) &&
-        (!S.free || ((I[r.key] || []).length < 2 && !uiRoomSt(r)))
+        (!S.free || ((I[r.key] || []).length < (uiSingle(r) ? 1 : 2) && !uiRoomSt(r)))
     );
     h += `<div class="floor-column"><h3>${col.title} <span class="cnt">${L.length}</span></h3><div class="fl">`;
     h += L.map((r) => roomCard(r, I[r.key] || [], (A[r.key] || []).length)).join('');
@@ -1604,6 +1604,7 @@ function roomTabIn(r, key, res) {
     ${fld('Департамент', `<input id="fd" list="dl" value="${esc(r.dept)}">`)}
     ${fld('Вахта', `<select id="fs">${opts(['A', 'B'], '', 'Не указана')}</select>`)}
   </div>
+  ${fld('Комментарий', '<input id="fk" placeholder="Например: не взял ключи" maxlength="200">')}
   <div id="in-st-box">${stayField('in-st', null, DB, { id: 'fo', from: today() })}</div>
   <div id="in-rt-box">${rtField('in-rt')}</div>
   <div class="row end" style="margin-top:14px">${fld('Дата выезда', `<input id="fo" type="date" value="${addDays(today(), 15)}">`, 'sm')}
@@ -1879,6 +1880,8 @@ async function doIn(key) {
     in: today(),
     out: $('#fo').value,
   };
+  const cmt = ($('#fk')?.value || '').trim();                 // комментарий при заселении («не взял ключи»)
+  if (cmt) p.cmt = cmt;
   if (!p.name && !p.sur) return toast('Укажите имя');
   // табельный уже живёт в лагере — не заселяем второй раз, а предлагаем переселить
   const lives = p.emp && DB.people.find((x) => normEmp(x.emp) === normEmp(p.emp));
@@ -1905,7 +1908,7 @@ async function doIn(key) {
   p.at = new Date().toISOString();                 // время заселения: после 15:00 — в отчёт следующего дня
   if (DB.people.filter((x) => x.key == key).length >= 2) p.third = true;
   DB.people.push(p);
-  log('Заселение', `${nm(p)} → ${key}${p.third ? ' (третьим)' : ''}, до ${p.out}${p.rot ? ', ротация ' + p.rot : ''}`);
+  log('Заселение', `${nm(p)} → ${key}${p.third ? ' (третьим)' : ''}, до ${p.out}${p.rot ? ', ротация ' + p.rot : ''}${p.cmt ? ', комментарий: ' + p.cmt : ''}`);
   // рейтинг, выбранный при заселении
   const v = rtRead('in-rt');
   if (rtSet(DB, p, v)) log('Рейтинг', `${nm(p)}: ${v.s}/5 (при заселении)`);
@@ -3564,7 +3567,7 @@ function otRooms(id) {
   if (!p || !sel) return;
   const to = $('#ot-to').value || addDays(otBase(p), 1), t0 = today(), dep = p.dept || DB.rooms[p.key]?.dept || '';
   const I = idx(DB.people);                          // в комнате уже двое (даже если у кого-то выезд прошёл) — не предлагаем
-  const L = Object.values(DB.rooms).filter((r) => r.key !== p.key && !uiRoomSt(r) && (I[r.key] || []).length < 2 && freeAt(r.key, t0, to) >= 1)
+  const L = Object.values(DB.rooms).filter((r) => r.key !== p.key && !uiRoomSt(r) && (I[r.key] || []).length < (uiSingle(r) ? 1 : 2) && freeAt(r.key, t0, to) >= (uiSingle(r) ? 2 : 1))
     .map((r) => ({ r, m: dep && r.dept === dep ? 0 : 1, fr: freeAt(r.key, t0, to) }))
     .sort((a, b) => a.m - b.m || a.r.b.localeCompare(b.r.b, 0, { numeric: true }) || a.r.n - b.r.n).slice(0, 300);
   sel.innerHTML = `<option value="">Остаётся в своей — ${kd(p.key)}</option>` + L.map((x) => `<option value="${x.r.key}">${kd(x.r.key)} · ${x.fr === 2 ? '2 места' : '1 место'}${x.r.dept ? ' · ' + esc(x.r.dept) : ''}</option>`).join('');
@@ -3610,7 +3613,7 @@ function runSearch() {
       // занимает место: без даты выезда, выезжает не раньше выбранной даты или уже просрочил выезд, но ещё не выселен
       busy = res.filter((p) => !p.out || p.out >= f || p.out < today()),
       fr = 2 - busy.length - bk().filter((x) => x.key === r.key && x.from <= f && x.to >= f).length;
-    if (fr < (full ? 2 : 1)) return;
+    if (fr < (full || uiSingle(r) ? 2 : 1)) return;                   // одноместная — только пустая
     L.push({ r, fr, res, as: A[r.key] || [], m: d && r.dept == d ? 0 : d && !r.dept ? 1 : 2 });
   });
   L.sort((x, y) => x.m - y.m || y.fr - x.fr || x.r.b.localeCompare(y.r.b, 0, { numeric: true }) || x.r.n - y.r.n);
@@ -3620,7 +3623,7 @@ function runSearch() {
     (nsN ? `<div class="mu" style="margin:-6px 0 10px">Не показаны комнаты на уборке или ремонте: ${nsN}.</div>` : '') +
     tw(['Комната', 'Мест', 'Департамент', 'Сейчас живут'],
       L.slice(0, 150).map((x) => `<tr class="k" onclick="openRoom('${x.r.key}')"><td><b>${x.r.b}-${x.r.n}</b></td>
-        <td><span class="c ${x.fr == 2 ? 'g' : 'y'}">${x.fr == 2 ? '2 места' : '1 место'}</span></td>
+        <td><span class="c ${x.fr == 2 ? 'g' : 'y'}">${uiSingle(x.r) ? 'одноместная' : x.fr == 2 ? '2 места' : '1 место'}</span></td>
         <td>${x.m == 0 ? `<span class="c g">${esc(x.r.dept)}</span>` : esc(x.r.dept) || '<span class="mu">—</span>'}</td>
         <td>${x.res.map((p) => esc(nm(p)) + (p.out ? ` <span class="mu">до ${fd(p.out)}</span>` : '')).join('<br>') || '<span class="mu">—</span>'}</td></tr>`).join('') || noRows(4, 'Свободных мест нет'),
       L.length > 150 ? `Показаны первые 150 из ${L.length}` : '');
