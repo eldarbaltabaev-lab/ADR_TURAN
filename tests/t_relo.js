@@ -61,6 +61,35 @@ const H = require('./harness');
   r = await p.evaluate(() => ({ L: DB.people.filter((x) => x.emp === '555900').map((x) => x.key), toast: $('#toast').textContent }));
   H.check('повторное заселение: предупреждение «уже проживает», вторая запись не создаётся', /сейчас живёт в комнате/.test(t) && r.L.length === 1 && /уже проживает в комнате/.test(r.toast), JSON.stringify(r));
 
+  H.section('Закрепление без таб. №: смешанные буквы и человек в двух комнатах', 'turan');
+  const K3 = await p.evaluate(() => {
+    const E = Object.keys(DB.rooms).filter((k) => !DB.people.some((x) => x.key === k) && !DB.assign.some((a) => a.key === k) && !DB.book.some((x) => x.key === k)).slice(0, 4);
+    DB.assign.push({ id: newId(), key: E[0], name: 'Yerlan', sur: 'Testbekov', shift: 'A' });                       // латиница
+    DB.people.push({ id: newId(), key: E[1], name: 'Yerlаn', sur: 'Тestbekov', emp: '555321', in: today(), out: '' });  // русские «а» и «Т»
+    DB.assign.push({ id: newId(), key: E[0], name: 'Dvazhdy', sur: 'Zhivushiy', shift: 'B' });
+    DB.people.push({ id: newId(), key: E[2], name: 'Dvazhdy', sur: 'Zhivushiy', emp: '', in: today(), out: '' });
+    DB.people.push({ id: newId(), key: E[3], name: 'Dvazhdy', sur: 'Zhivushiy', emp: '', in: today(), out: '' });
+    save(); openRoom(E[0], 'assign'); return E;
+  });
+  await H.settle(p, 200);
+  t = await p.evaluate(() => $('#md').textContent.replace(/\s+/g, ' '));
+  H.check('ФИО с русскими буквами в латинице — «живёт в …»', t.includes('живёт в ' + kd(K3[1])), t.slice(0, 300));
+  H.check('живёт в двух комнатах — всё равно видно, где живёт', t.includes('живёт в ' + kd(K3[2])) || t.includes('живёт в ' + kd(K3[3])));
+  await p.evaluate((k) => { fillIn('Yerlan', 'Testbekov', 'A', '', ''); doIn(k); }, K3[0]);
+  t = await H.dlg(p, false); await H.settle(p, 200);
+  H.check('«Заселить» его — предупреждение и вопрос о переселении', /сейчас живёт в комнате/.test(t) && await p.evaluate(() => DB.people.filter((x) => x.sur.includes('estbekov')).length === 1));
+
+  H.section('Блоки: «Только незакреплённые»', 'turan');
+  await p.evaluate(() => { closeM(); S.q = ''; S.blk = Object.values(DB.rooms)[0].b; go('board'); }); await H.settle(p, 200);
+  r = await p.evaluate(() => {
+    const n = () => [...document.querySelectorAll('.floor-column h3 .cnt')].reduce((s, x) => s + +x.textContent, 0);
+    const all = n(); document.querySelector('#b-noasg').click();
+    const rs = Object.values(DB.rooms).filter((x) => x.b == S.blk), free = rs.filter((x) => !DB.assign.some((a) => a.key === x.key)).length;
+    return { all, only: n(), free, total: rs.length };
+  });
+  H.check('галочка оставляет только комнаты без закреплений', r.all === r.total && r.only === r.free && r.free < r.total, JSON.stringify(r));
+  await p.evaluate(() => { S.noAsg = false; });
+
   H.section('Enclosement: комментарий в окне заселения', 'turan');
   const e = await H.open(C, 'turan', 'enclosement', '', 'ed@test.kz'); e.on('pageerror', (x) => errs.push(x.message));
   const k3 = await e.evaluate(() => { const k = Object.keys(DB.rooms).find((k) => !DB.people.some((x) => x.key === k) && !DB.book.some((x) => x.key === k) && !DB.assign.some((a) => a.key === k));

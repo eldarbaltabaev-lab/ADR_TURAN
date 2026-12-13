@@ -1324,6 +1324,7 @@ function board() {
     <input list="dl-board" value="${esc(S.dept || '')}" placeholder="Фильтр по департаменту" onchange="S.dept=this.value.trim();board()" style="width:280px"><datalist id="dl-board">${depts().map((d) => `<option value="${esc(d)}">`).join('')}</datalist>
     ${S.dept ? `<button class="b ro-ok" onclick="S.dept='';board()">${ico('x', 'sm')}Сбросить</button>` : ''}
     <label class="mu" style="display:inline-flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" ${S.free ? 'checked' : ''} onchange="S.free=this.checked;board()"> Только со свободными местами</label>
+    <label class="mu" style="display:inline-flex;gap:8px;align-items:center;cursor:pointer" title="Комнаты, за которыми никто не закреплён"><input type="checkbox" id="b-noasg" ${S.noAsg ? 'checked' : ''} onchange="S.noAsg=this.checked;board()"> Только незакреплённые</label>
     <span class="sp"></span>
     <span class="mu"><span class="c g">свободна</span> <span class="c y">1 место</span> <span class="c r">занята</span> · занято ${occ} из ${rs.length * 2}${nsN ? ` · не готовы к заселению: ${nsN}` : ''}</span>
   </div>`;
@@ -1336,7 +1337,8 @@ function board() {
     const L = col.rooms.filter(
       (r) =>
         (!dm || (r.dept ? dm(r.dept) : (I[r.key] || []).some((p) => dm(p.dept)))) &&
-        (!S.free || ((I[r.key] || []).length < (uiSingle(r) ? 1 : 2) && !uiRoomSt(r)))
+        (!S.free || ((I[r.key] || []).length < (uiSingle(r) ? 1 : 2) && !uiRoomSt(r))) &&
+        (!S.noAsg || !(A[r.key] || []).length)
     );
     h += `<div class="floor-column"><h3>${col.title} <span class="cnt">${L.length}</span></h3><div class="fl">`;
     h += L.map((r) => roomCard(r, I[r.key] || [], (A[r.key] || []).length)).join('');
@@ -2017,7 +2019,9 @@ function delA(id) {
 // кириллица, похожая на латиницу, в номерах блоков («А1», «2Е», «5С») → латиница
 const LAT = (x) => String(x || '').replace(/[АаВЕеКкМНОоРрСсТХх]/g, (c) => ({ А: 'A', а: 'A', В: 'B', Е: 'E', е: 'E', К: 'K', к: 'K', М: 'M', Н: 'H', О: 'O', о: 'O', Р: 'P', р: 'P', С: 'C', с: 'C', Т: 'T', Х: 'X', х: 'X' }[c]));
 // ключ имени: слова в нижнем регистре по алфавиту («Ivan Petrov» = «Petrov Ivan»)
-const nmK = (x) => String(x || '').toLowerCase().replace(/ё/g, 'е').split(/[\s-]+/).filter(Boolean).sort().join(' ');
+// похожие кириллица/латиница (в ADR часто «Аidarbek» с русской А) — сводим к одному написанию, чтобы ФИО совпадали
+const NM_GL = { а: 'a', е: 'e', ё: 'e', о: 'o', р: 'p', с: 'c', у: 'y', х: 'x', к: 'k', м: 'm', т: 't', в: 'b', н: 'h', і: 'i', ј: 'j' };
+const nmK = (x) => String(x || '').toLowerCase().replace(/[аеёорсухкмтвніј]/g, (c) => NM_GL[c] || c).replace(/[^\p{L}\s-]/gu, '').split(/[\s-]+/).filter(Boolean).sort().join(' ');
 const compName = (n) => String(n || '').trim().replace(/\s+/g, ' ').replace(/(^|\s)(\S)/g, (m, a, c) => a + c.toUpperCase());
 const campT = (id) => (CAMP_LIST.find((c) => c.id === id) || {}).title || id;
 // «ТAбAкбAеB»: в исходных файлах бывают русские слова с латинскими буквами-двойниками — возвращаем кириллицу,
@@ -3165,7 +3169,7 @@ function asgLiveIx() {
     let p = e ? byE.get(e) : null;
     if (!p) {
       const L = (byN.get(nmK(nm(a))) || []).filter((x) => !e || !x.emp || normEmp(x.emp) === e);
-      p = L.find((x) => x.key === a.key) || (L.length === 1 && !isCompanySlot(a) ? L[0] : null);
+      p = L.find((x) => x.key === a.key) || (L.length && !isCompanySlot(a) ? L[0] : null);
     }
     return p || null;
   };
