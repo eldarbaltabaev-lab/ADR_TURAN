@@ -959,7 +959,7 @@ function pDashboard0() {
     h += `</div>`;
   }
   { const o = overFull(); if (o.length) h = `<div class="card acc tight" style="margin-bottom:14px"><div class="row" style="margin:0"><b>Переполненные комнаты: ${o.length}</b><span class="mu">больше двух жильцов (не отмечены третьим) — заселяли одновременно с разных компьютеров?</span>${o.slice(0, 12).map(([k, n]) => `<button class="b s" onclick="openRoom('${k}')">${k.replace('|', '-')} · ${n}</button>`).join('')}</div></div>` + h; }
-  { const d = dupFind(); if (d.total) h = `<div class="card acc tight" style="margin-bottom:14px"><div class="row" style="margin:0"><b>В базе есть повторяющиеся записи: ${d.total}</b><span class="mu">проживающие ${d.people.length} · закрепления ${d.assign.length} · брони ${d.book.length} · Enclosement ${d.enc.length}</span><button class="b s p edit" style="margin-left:auto" onclick="go('data')">Убрать дубли</button></div></div>` + h; }
+  { const d = dupFind(); if (d.total || d.twice.length) h = `<div class="card acc tight" style="margin-bottom:14px"><div class="row" style="margin:0"><b>В базе есть повторяющиеся записи: ${d.total + d.twice.length}</b><span class="mu">${d.twice.length ? 'в двух комнатах ' + d.twice.length + ' · ' : ''}проживающие ${d.people.length} · закрепления ${d.assign.length} · брони ${d.book.length} · Enclosement ${d.enc.length}</span><button class="b s p edit" style="margin-left:auto" onclick="go('data')">Убрать дубли</button></div></div>` + h; }
   $('#main').innerHTML = h;
   if (S.dashFocus) {
     S.dashFocus = 0;
@@ -1896,15 +1896,12 @@ async function doIn(key) {
   const cmt = ($('#fk')?.value || '').trim();                 // комментарий при заселении («не взял ключи»)
   if (cmt) p.cmt = cmt;
   if (!p.name && !p.sur) return toast('Укажите имя');
-  // табельный уже живёт в лагере — не заселяем второй раз, а предлагаем переселить
-  const lives = p.emp && DB.people.find((x) => normEmp(x.emp) === normEmp(p.emp));
-  if (lives) return lives.key === key ? toast(nm(lives) + ' уже живёт в этой комнате') : askMove(lives, key);
-  // без таб. № (у него или у жильца) — тот же человек по ФИО: тоже предлагаем переселить, а не заселять второй раз
-  const same = DB.people.filter((x) => nmK(nm(x)) === nmK(nm(p)) && (!p.emp || !x.emp));
-  if (same.length === 1) {
-    if (same[0].key === key) return toast(nm(same[0]) + ' уже живёт в этой комнате');
-    const mv = await askMove(same[0], key);
-    if (!mv) toast('Не заселён. Если это другой человек с тем же ФИО — укажите таб. №');
+  // человек уже проживает (по таб. №, а без номера — по ФИО) — второй раз не заселяем, предлагаем переселить
+  const lives = uiLives(DB, p);
+  if (lives) {
+    if (lives.key === key) return toast(nm(lives) + ' уже живёт в этой комнате');
+    const mv = await askMove(lives, key);
+    if (!mv) toast(`Не заселён: ${nm(lives)} уже проживает в комнате ${kd(lives.key)}${p.emp && lives.emp ? '' : '. Если это другой человек с тем же ФИО — укажите таб. №'}`);
     return mv;
   }
   const n0 = DB.people.filter((x) => x.key == key).length;
@@ -2828,6 +2825,8 @@ async function checkInBookGo(id) {
     if (!v('bk-n') || !v('bk-s')) return toast('Укажите имя и фамилию сотрудника');
     Object.assign(p, { name: v('bk-n'), sur: v('bk-s'), emp: v('bk-e').replace(/\s+/g, '') });
   }
+  const lv = uiLives(DB, p);                    // уже проживает — второй раз не заселяем
+  if (lv) return uiDialog({ title: 'Уже проживает', ok: 'Понятно', cancel: '', body: `<p><b>${esc(nm(lv))}</b>${lv.emp ? ' · таб. № ' + esc(lv.emp) : ''} уже живёт в комнате <b>${kd(lv.key)}</b>. Чтобы перенести его сюда — «Переселить» в его карточке; бронь останется.</p>` });
   staySet(DB, p, stayRead('bk-st'));
   p.at = new Date().toISOString();
   DB.people.push(p);
@@ -3432,7 +3431,7 @@ function pData() {
   const ed = canEdit(), tabs = DT.filter(([k]) => ed || (k !== 'files' && k !== 'users'));
   if (!tabs.some(([k]) => k === S.dt)) S.dt = ed ? 'files' : 'hist';
   const dup = dupFind();
-  const bar = `<div class="bar dt-bar">${tabs.map(([k, t]) => `<button class="pill ${S.dt === k ? 'on' : ''}" onclick="S.dt='${k}';pData()">${t}${k === 'out' && dup.total ? `<span class="n">${dup.total}</span>` : ''}</button>`).join('')}</div>`;
+  const bar = `<div class="bar dt-bar">${tabs.map(([k, t]) => `<button class="pill ${S.dt === k ? 'on' : ''}" onclick="S.dt='${k}';pData()">${t}${k === 'out' && dup.total + dup.twice.length ? `<span class="n">${dup.total + dup.twice.length}</span>` : ''}</button>`).join('')}</div>`;
   const P = DB.people || [], R = Object.keys(DB.rooms || {}).length;
   const body = {
     files: `<div class="cards2">
@@ -3460,9 +3459,10 @@ function pData() {
     <div class="mu">Копия всей базы в JSON.</div>
     <div class="row" style="margin-bottom:0"><button class="b ro-ok" onclick="backup()">${ico('down', 'sm')}Скачать копию</button>
     ${impBtn('Восстановить из файла', '.json', 'restore(this.files[0])')}</div></div>
-  <div class="card edit${dup.total ? ' acc' : ''}"><h4>${ico('users', 'sm')}Дубли ${uiTip('Одинаковые записи: проживающий — та же комната и ФИО; закрепление — комната, ФИО и вахта; бронь — комната, ФИО и даты; Enclosement — день, направление и таб. №. Из каждой группы остаётся одна запись, пустые поля дополняются из удаляемых.')}</h4>
-    <div class="mu">${dup.total ? `Найдено повторов: <b>${dup.total}</b> — проживающие ${dup.people.length}, закрепления ${dup.assign.length}, брони ${dup.book.length}, Enclosement ${dup.enc.length}.` : 'Повторов не найдено.'}</div>
-    ${dup.total ? `<div class="row" style="margin:8px 0 0;gap:6px"><button class="b" onclick="S.dupOpen=!S.dupOpen;pData()">${S.dupOpen ? 'Скрыть' : 'Показать, где и кто'}</button><button class="b p" onclick="dupClean()">Убрать дубли</button></div>${S.dupOpen ? dupList(dup) : ''}` : ''}</div>
+  <div class="card edit${dup.total || dup.twice.length ? ' acc' : ''}"><h4>${ico('users', 'sm')}Дубли ${uiTip('Один человек в двух разных комнатах (по таб. №, без номера — по ФИО) — показывается отдельно, вы выбираете, где оставить. Одинаковые записи: проживающий — та же комната и ФИО; закрепление — комната, ФИО и вахта; бронь — комната, ФИО и даты; Enclosement — день, направление и таб. №. Из каждой группы остаётся одна запись, пустые поля дополняются из удаляемых.')}</h4>
+    <div class="mu">${dup.total ? `Найдено повторов: <b>${dup.total}</b> — проживающие ${dup.people.length}, закрепления ${dup.assign.length}, брони ${dup.book.length}, Enclosement ${dup.enc.length}.` : dup.twice.length ? '' : 'Повторов не найдено.'}</div>
+    ${dup.twice.length ? `<div class="c r" style="margin-top:6px;white-space:normal">Один человек живёт в двух комнатах: <b>${dup.twice.length}</b> — выберите, где оставить.</div>` : ''}
+    ${dup.total || dup.twice.length ? `<div class="row" style="margin:8px 0 0;gap:6px"><button class="b" onclick="S.dupOpen=!S.dupOpen;pData()">${S.dupOpen ? 'Скрыть' : 'Показать, где и кто'}</button>${dup.total ? '<button class="b p" onclick="dupClean()">Убрать дубли</button>' : ''}</div>${S.dupOpen ? dupList(dup) : ''}` : ''}</div>
   <div class="card edit"><h4>${ico('search', 'sm')}Сверка ФИО ${uiTip('ФИО проживающих, закреплений и броней сверяются со списком активных сотрудников (если он не загружен — со справочником): человек находится по таб. № или по ФИО с опечаткой в одном слове. Если в ADR написано иначе — можно исправить. Даты выезда из WFM тоже предлагают исправить ФИО по WFM.')}</h4>
     <div class="mu">${ACT.L.length ? `Эталон: список активных сотрудников (${ACT.L.length}).` : (DB.staff || []).length ? 'Эталон: справочник сотрудников (список активных не загружен).' : 'Сначала загрузите список активных сотрудников или справочник.'}</div>
     <button class="b" onclick="fioCheck()">${ico('search', 'sm')}Сверить ФИО</button></div>
@@ -3548,7 +3548,31 @@ function dupFind() {
     (DB[t] || []).forEach((x) => { if ((t === 'enc' && x.del) || (t !== 'enc' && isCompanySlot(x))) return; const k = DUP_KEYS[t](x); if (seen.has(k)) r[t].push([seen.get(k), x]); else seen.set(k, x); });
     r.total += r[t].length;
   }
+  r.twice = dupTwice();
   return r;
+}
+// один человек проживает в двух разных комнатах (по таб. №, без номера — по ФИО). Сам не удаляется: выбирают, где оставить
+function dupTwice() {
+  const byE = new Map(), byN = new Map(), out = [];
+  (DB.people || []).forEach((p) => {
+    if (p.gone || isCompanySlot(p)) return;
+    const e = uiEmpN(p.emp), k = uiNmK(p);
+    let q = e ? byE.get(e) : null;
+    if (!q && k) q = (byN.get(k) || []).find((x) => !e || !uiEmpN(x.emp));
+    if (q && q.key !== p.key) out.push([q, p]);
+    if (e && !byE.has(e)) byE.set(e, p);
+    if (k) { if (!byN.has(k)) byN.set(k, []); byN.get(k).push(p); }
+  });
+  return out;
+}
+function dupKeep(keepId, dropId) {
+  const k = DB.people.find((x) => x.id == keepId), x = DB.people.find((p) => p.id == dropId);
+  if (!k || !x) return toast('Записи изменились — обновите страницу');
+  for (const f in x) if ((k[f] === '' || k[f] == null) && x[f] !== '' && x[f] != null && f !== 'key' && f !== 'id') k[f] = x[f];
+  DB.people = DB.people.filter((p) => p !== x);
+  uiThirdFix(DB, x.key);
+  log('Дубль проживания', `${nm(k)}: оставлен в ${kd(k.key)}, запись в ${kd(x.key)} удалена`);
+  save(); toast(`${nm(k)} — оставлен в ${kd(k.key)}`); go(S.page);
 }
 // список дублей: где (комната / день Enclosement) и кто; комната открывается нажатием
 const DUP_T = { people: 'Проживающие', assign: 'Закрепления', book: 'Брони', enc: 'Enclosement' };
@@ -3560,7 +3584,11 @@ function dupList(d) {
     : t === 'book' ? `${esc(x.from ? fd(x.from) : '?')} → ${esc(x.to ? fd(x.to) : '?')}`
     : `${x.type === 'in' ? 'прибытие' : 'отправление'} ${esc(x.date ? fd(x.date) : '')}${x.time ? ' ' + esc(x.time) : ''}`;
   const where = (t, x) => (t === 'enc' ? `<span>Enclosement${x.key ? ' · ' + room(x.key) : ''}</span>` : room(x.key));
-  return `<div class="dup-l">${Object.keys(DUP_T).filter((t) => d[t].length).map((t) => `<div class="dup-g"><div class="mu">${DUP_T[t]}: ${d[t].length}</div>
+  const tw = (d.twice || []).length ? `<div class="dup-g"><div class="mu">Один человек в двух комнатах: ${d.twice.length}</div>
+    ${d.twice.map(([a, b]) => `<div class="dup-i"><div>${who(a)}</div>
+      <div class="mu">${room(a.key)} (${info('people', a)}) и ${room(b.key)} (${info('people', b)})</div>
+      ${canEdit() ? `<div class="row" style="margin:6px 0 0;gap:6px"><button class="b s" onclick="dupKeep(${a.id},${b.id})">Оставить в ${esc(kd(a.key))}</button><button class="b s" onclick="dupKeep(${b.id},${a.id})">Оставить в ${esc(kd(b.key))}</button></div>` : ''}</div>`).join('')}</div>` : '';
+  return `<div class="dup-l">${tw}${Object.keys(DUP_T).filter((t) => d[t].length).map((t) => `<div class="dup-g"><div class="mu">${DUP_T[t]}: ${d[t].length}</div>
     ${d[t].map(([a, b]) => `<div class="dup-i"><div>${where(t, a)} · ${who(a)}</div>
       <div class="mu">остаётся: ${info(t, a)} · удаляется повтор: ${info(t, b)}${b.key !== a.key ? ' · ' + where(t, b) : ''}</div></div>`).join('')}</div>`).join('')}</div>`;
 }

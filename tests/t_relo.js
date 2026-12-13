@@ -42,6 +42,25 @@ const H = require('./harness');
   r = await p.evaluate(() => DB.people.filter((x) => x.sur === 'Пробный').map((x) => x.key));
   H.check('«Переселить» — та же запись в закреплённой комнате', r.length === 1 && r[0] === K[0], JSON.stringify(r));
 
+  H.section('Один человек в двух комнатах: «Данные» → «Дубли», второе заселение запрещено', 'turan');
+  const K2 = await p.evaluate(() => {
+    const E = Object.keys(DB.rooms).filter((k) => !DB.people.some((x) => x.key === k) && !DB.book.some((x) => x.key === k)).slice(0, 3);
+    DB.people.push({ id: newId(), key: E[0], name: 'Двойной', sur: 'Жилец', emp: '555900', in: today(), out: '' });
+    DB.people.push({ id: newId(), key: E[1], name: 'Двойной', sur: 'Жилец', emp: '555900', in: today(), out: '' });
+    save(); S.dt = 'out'; S.dupOpen = true; go('data'); return E;
+  });
+  t = await p.evaluate(() => $('#main').textContent.replace(/\s+/g, ' '));
+  H.check('в «Данных» видно: живёт в двух комнатах, обе комнаты', /Один человек живёт в двух комнатах: 1/.test(t) && t.includes('комн. ' + kd(K2[0])) && t.includes('комн. ' + kd(K2[1])) && t.includes('Двойной Жилец'), t.slice(0, 200));
+  H.check('счётчик на вкладке «Отчёт и копии»', await p.evaluate(() => /\d/.test(document.querySelector('.dt-bar .pill.on .n')?.textContent || '')));
+  await p.evaluate((k) => [...document.querySelectorAll('#main button')].find((x) => x.textContent === 'Оставить в ' + k.replace('|', '-')).click(), K2[1]); await H.settle(p, 300);
+  r = await p.evaluate(() => DB.people.filter((x) => x.emp === '555900').map((x) => x.key));
+  H.check('«Оставить в …» — одна запись в выбранной комнате', r.length === 1 && r[0] === K2[1], JSON.stringify(r));
+  await p.evaluate((k) => { openRoom(k, 'in'); }, K2[2]); await H.settle(p, 200);
+  await p.evaluate((k) => { $('#fn').value = 'Двойной'; $('#fu').value = 'Жилец'; $('#fe').value = '0555900'; doIn(k); }, K2[2]);
+  t = await H.dlg(p, false); await H.settle(p, 300);
+  r = await p.evaluate(() => ({ L: DB.people.filter((x) => x.emp === '555900').map((x) => x.key), toast: $('#toast').textContent }));
+  H.check('повторное заселение: предупреждение «уже проживает», вторая запись не создаётся', /сейчас живёт в комнате/.test(t) && r.L.length === 1 && /уже проживает в комнате/.test(r.toast), JSON.stringify(r));
+
   H.section('Enclosement: комментарий в окне заселения', 'turan');
   const e = await H.open(C, 'turan', 'enclosement', '', 'ed@test.kz'); e.on('pageerror', (x) => errs.push(x.message));
   const k3 = await e.evaluate(() => { const k = Object.keys(DB.rooms).find((k) => !DB.people.some((x) => x.key === k) && !DB.book.some((x) => x.key === k) && !DB.assign.some((a) => a.key === k));
@@ -52,6 +71,11 @@ const H = require('./harness');
   await e.evaluate(() => [...document.querySelectorAll('.pkb button')].find((x) => /Заселить/.test(x.textContent)).click()); await H.settle(e, 300);
   r = await e.evaluate(() => { const x = DB.people.find((q) => q.emp === '555777'); return x && { k: x.key, c: x.cmt, h: JSON.stringify(DB.hist) }; });
   H.check('комментарий сохранён у жильца и в истории', r && r.k === k3 && r.c === 'не взял ключи' && /комментарий: не взял ключи/.test(r.h), JSON.stringify(r));
+  const k4 = await e.evaluate(() => { const k = Object.keys(DB.rooms).find((k) => !DB.people.some((x) => x.key === k) && !DB.book.some((x) => x.key === k) && !DB.assign.some((a) => a.key === k));
+    mut(() => DB.enc.push({ id: 9302, n: 2, type: 'in', date: uiOpDay(), name: 'Комент', sur: 'Ключевой', emp: '555777', comp: 'ТОО Тест' })); doArrive(9302, k, false); return k; });
+  t = await H.dlg(e, true); await H.settle(e, 300);
+  r = await e.evaluate(() => DB.people.filter((q) => q.emp === '555777').map((q) => q.key));
+  H.check('Enclosement: уже проживает — предлагает переселить, без второй записи', /уже живёт в комнате/.test(t) && r.length === 1 && r[0] === k4, JSON.stringify(r) + ' ' + t.slice(0, 100));
   H.check('нет ошибок JS', errs.length === 0 && C.errors.length === 0, errs.concat(C.errors).join(' | '));
   console.log(`\nИтого: ${H.R.ok} ok / ${H.R.fail} fail`); await b.close(); process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });
