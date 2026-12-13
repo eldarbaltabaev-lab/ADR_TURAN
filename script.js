@@ -3443,7 +3443,7 @@ function pData() {
     ${impBtn('Восстановить из файла', '.json', 'restore(this.files[0])')}</div></div>
   <div class="card edit${dup.total ? ' acc' : ''}"><h4>${ico('users', 'sm')}Дубли ${uiTip('Одинаковые записи: проживающий — та же комната и ФИО; закрепление — комната, ФИО и вахта; бронь — комната, ФИО и даты; Enclosement — день, направление и таб. №. Из каждой группы остаётся одна запись, пустые поля дополняются из удаляемых.')}</h4>
     <div class="mu">${dup.total ? `Найдено повторов: <b>${dup.total}</b> — проживающие ${dup.people.length}, закрепления ${dup.assign.length}, брони ${dup.book.length}, Enclosement ${dup.enc.length}.` : 'Повторов не найдено.'}</div>
-    ${dup.total ? `<button class="b p" onclick="dupClean()">Убрать дубли</button>` : ''}</div>
+    ${dup.total ? `<div class="row" style="margin:8px 0 0;gap:6px"><button class="b" onclick="S.dupOpen=!S.dupOpen;pData()">${S.dupOpen ? 'Скрыть' : 'Показать, где и кто'}</button><button class="b p" onclick="dupClean()">Убрать дубли</button></div>${S.dupOpen ? dupList(dup) : ''}` : ''}</div>
   <div class="card edit"><h4>${ico('search', 'sm')}Сверка ФИО ${uiTip('ФИО проживающих, закреплений и броней сверяются со списком активных сотрудников (если он не загружен — со справочником): человек находится по таб. № или по ФИО с опечаткой в одном слове. Если в ADR написано иначе — можно исправить. Даты выезда из WFM тоже предлагают исправить ФИО по WFM.')}</h4>
     <div class="mu">${ACT.L.length ? `Эталон: список активных сотрудников (${ACT.L.length}).` : (DB.staff || []).length ? 'Эталон: справочник сотрудников (список активных не загружен).' : 'Сначала загрузите список активных сотрудников или справочник.'}</div>
     <button class="b" onclick="fioCheck()">${ico('search', 'sm')}Сверить ФИО</button></div>
@@ -3530,6 +3530,20 @@ function dupFind() {
     r.total += r[t].length;
   }
   return r;
+}
+// список дублей: где (комната / день Enclosement) и кто; комната открывается нажатием
+const DUP_T = { people: 'Проживающие', assign: 'Закрепления', book: 'Брони', enc: 'Enclosement' };
+function dupList(d) {
+  const who = (x) => `<b>${esc(nm(x) || '(без имени)')}</b>${x.emp ? ' · таб. ' + esc(x.emp) : ''}${x.comp ? ' · ' + esc(x.comp) : ''}`;
+  const room = (k) => (k && DB.rooms[k] ? `<a href="#" onclick="openRoom(decodeURIComponent('${encodeURIComponent(k)}'));return false">комн. ${esc(kd(k))}</a>` : k ? `комн. ${esc(kd(k))} <span class="mu">(нет в ADR)</span>` : '');
+  const info = (t, x) => t === 'people' ? `${esc(x.in ? fd(x.in) : '?')} → ${esc(x.out ? fd(x.out) : '?')}`
+    : t === 'assign' ? 'вахта ' + esc(x.shift || '—')
+    : t === 'book' ? `${esc(x.from ? fd(x.from) : '?')} → ${esc(x.to ? fd(x.to) : '?')}`
+    : `${x.type === 'in' ? 'прибытие' : 'отправление'} ${esc(x.date ? fd(x.date) : '')}${x.time ? ' ' + esc(x.time) : ''}`;
+  const where = (t, x) => (t === 'enc' ? `<span>Enclosement${x.key ? ' · ' + room(x.key) : ''}</span>` : room(x.key));
+  return `<div class="dup-l">${Object.keys(DUP_T).filter((t) => d[t].length).map((t) => `<div class="dup-g"><div class="mu">${DUP_T[t]}: ${d[t].length}</div>
+    ${d[t].map(([a, b]) => `<div class="dup-i"><div>${where(t, a)} · ${who(a)}</div>
+      <div class="mu">остаётся: ${info(t, a)} · удаляется повтор: ${info(t, b)}${b.key !== a.key ? ' · ' + where(t, b) : ''}</div></div>`).join('')}</div>`).join('')}</div>`;
 }
 async function dupClean() {
   const d = dupFind();
@@ -4256,7 +4270,7 @@ async function admLoad() {
       if (!hist) hist = (kvv('hist') || []).slice().sort((a, b) => String(b.at).localeCompare(String(a.at)));
       const counts = {}; await Promise.all(ADM_T.map(async (t) => (counts[t] = await cnt(t))));
       const D = (L) => (L || []).map((r) => r.data).filter(Boolean);
-      const P = D(people), B = D(book), N = (rooms || []).length;
+      const P = D(people).filter((p) => !p.gone), B = D(book), N = (rooms || []).length;   // выселенные (gone) — в той же таблице, не считаем
       const last = {};
       hist.forEach((h) => { const k = /^Импорт ADR/.test(h.a) ? 'ADR' : /People On Board/.test(h.a) ? 'POB' : /^Импорт WFM/.test(h.a) ? 'WFM' : /^Справочник сотрудников/.test(h.a) ? 'Справочник' : /^Отчёт закрыт/.test(h.a) ? 'Отчёт дня' : ''; if (k && !last[k]) last[k] = h; });
       return { c, ok: rooms != null && people != null, rooms: N, places: N * 2, people: P.length, free: Math.max(0, N * 2 - P.length),

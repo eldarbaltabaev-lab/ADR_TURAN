@@ -703,3 +703,19 @@ body.own { display: block; padding: 0 }
 .own-r { flex-wrap: wrap } .own-r .ctl-f { max-width: none }
 .own-r .own-l { flex-basis: 100%; margin: 2px 0 0 32px; max-height: 320px }
 .own-col { display: flex; flex-direction: column; gap: 16px } .own-col .card { margin: 0 }
+.dup-l { margin-top: 10px; max-height: 360px; overflow: auto; font-size: 13px }
+.dup-g + .dup-g { margin-top: 10px }
+.dup-i { padding: 6px 0; border-bottom: 1px dashed var(--bd) } .dup-i .mu { font-size: 12px }
+.own-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 16px } .own-n { background: var(--rd); color: #fff; border-radius: 9px; padding: 0 6px; font-size: 11px }
+.own-kpi { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 0 0 16px }
+.own-kpi div { background: var(--sf); border: 1px solid var(--bd); border-radius: var(--r); padding: 10px 12px }
+.own-kpi span { display: block; font-size: 12px; color: var(--mu) } .own-kpi b { display: block; font-size: 20px; font-weight: 600 } .own-kpi small { color: var(--mu); font-size: 11.5px }
+.own-camp .own-kpi div { background: var(--bg) }
+.own-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 16px } .own-3 .own-scroll { max-height: 360px }
+.own-st { font-size: 13px; font-weight: 600; margin: 12px 0 6px }
+.own-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px }
+.own-bar input { flex: 1; min-width: 260px; height: 36px; border: 1px solid var(--bd); border-radius: var(--r); padding: 0 12px; font: inherit; background: var(--sf); color: var(--tx) }
+.own-bar select { height: 36px; border: 1px solid var(--bd); border-radius: var(--r); padding: 0 8px; font: inherit; background: var(--sf); color: var(--tx) }
+.own-sep { width: 1px; height: 24px; background: var(--bd); margin: 0 6px }
+.own-big { max-height: 70vh } .own-t td.bad { color: var(--rd); font-weight: 600 }
+.own-t thead th { position: sticky; top: 0; background: var(--sf); z-index: 1 }

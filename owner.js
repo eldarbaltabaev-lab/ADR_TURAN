@@ -16,7 +16,8 @@
   const DB_LIM = 500 * 1024 * 1024;              // бесплатный тариф Supabase — 500 МБ базы
   const LS_LIM = 5 * 1024 * 1024;                // localStorage браузера — около 5 МБ на сайт
   let sb = null, me = '';
-  const O = (window.OWN = { busy: false, at: '', err: '', srv: null, camps: {}, errs: null, bk: null, stats: null, mem: null, auto: true, open: {} });
+  const O = (window.OWN = { busy: false, at: '', err: '', srv: null, camps: {}, errs: null, bk: null, stats: null, mem: null, auto: true, open: {}, tab: 'ov',
+    dv: { camp: 'turan', t: 'people', q: '', n: 200 }, av: { camp: '', u: '', q: '', n: 200 } });
 
   // ───── мелочи ─────
   const $ = (s) => document.querySelector(s);
@@ -25,6 +26,7 @@
   const iso = (d) => new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
   const days = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
   const fB = (n) => (n == null ? '—' : n < 1024 ? n + ' Б' : n < 1048576 ? (n / 1024).toFixed(1) + ' КБ' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' МБ' : (n / 1073741824).toFixed(2) + ' ГБ');
+  const fdy = (s) => (s && DT.test(s) ? s.split('-').reverse().join('.') : esc(s || '—'));
   const fdt = (s) => { if (!s) return '—'; const d = new Date(s); return isNaN(d) ? String(s) : d.toLocaleDateString('ru-RU') + ' ' + d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }); };
   const ago = (s) => { if (!s) return 'никогда'; const m = Math.round((Date.now() - Date.parse(s)) / 6e4); return m < 1 ? 'только что' : m < 60 ? m + ' мин назад' : m < 1440 ? Math.round(m / 60) + ' ч назад' : Math.round(m / 1440) + ' дн. назад'; };
   const nm = (x) => [x.name, x.sur].filter(Boolean).join(' ').trim();
@@ -67,7 +69,9 @@
       try {
         const { data, error } = await sb.from(n).select('id,updated_at').order('updated_at', { ascending: false }).range(0, 0);
         if (error) throw error;
-        S.tables[n] = { ok: true, last: data && data[0] ? data[0].updated_at : '' };
+        let rows = null;
+        try { const r = await sb.from(n).select('id', { count: 'exact', head: true }); rows = r.count != null ? r.count : (r.data || []).length; } catch (e) {}
+        S.tables[n] = { ok: true, last: data && data[0] ? data[0].updated_at : '', rows };
       } catch (e) { S.tables[n] = { ok: false, err: missingT(e) ? 'нет таблицы' : e.message || 'ошибка' }; }
     })));
     try { const { data, error } = await sb.rpc('owner_stats'); if (error) throw error; O.stats = data; }
@@ -77,22 +81,27 @@
 
   // ───── данные городков ─────
   async function loadCamp(c) {
-    const D = { ok: true, err: '', rooms: {}, people: [], assign: [], book: [], kv: {}, hist: [], comments: 0 };
+    const D = { ok: true, err: '', rooms: {}, people: [], left: [], assign: [], book: [], enc: [], comments: [], kv: {}, hist: [] };
     try {
       const [R, P, A, B] = await Promise.all(['rooms', 'people', 'assign', 'book'].map((t) => fetchAll(c.prefix + t)));
       R.forEach((r) => { if (r.data) D.rooms[r.id] = r.data; });
-      D.people = P.map((r) => r.data).filter(Boolean);
+      // выселенные (архив 10 дней) лежат в той же таблице с отметкой gone — это не жильцы
+      P.map((r) => r.data).filter(Boolean).forEach((p) => (p.gone ? D.left : D.people).push(p));
       D.assign = A.map((r) => r.data).filter(Boolean);
       D.book = B.map((r) => r.data).filter(Boolean);
     } catch (e) { D.ok = false; D.err = missingT(e) ? 'таблицы городка не созданы' : e.message || 'ошибка'; return D; }
+    const opt = async (t) => { try { return (await fetchAll(c.prefix + t)).map((r) => r.data).filter(Boolean); } catch (e) { return []; } };
+    [D.enc, D.comments] = await Promise.all([opt('enc'), opt('comments')]);
     try {
       const { data } = await sb.from(c.prefix + 'kv').select('id,data,updated_at').order('id').range(0, 999);
       (data || []).forEach((r) => { if (!String(r.id).startsWith('~act:') || r.id === '~act:m') D.kv[r.id] = { v: r.data && r.data.v, at: r.updated_at }; });
     } catch (e) {}
     try {
-      const { data } = await sb.from(c.prefix + 'hist').select('id,data').order('updated_at', { ascending: false }).range(0, 9);
+      const { data } = await sb.from(c.prefix + 'hist').select('id,data').order('updated_at', { ascending: false }).range(0, 999);
       D.hist = (data || []).map((r) => r.data).filter((h) => h && h.id);
     } catch (e) {}
+    if (!D.hist.length && D.kv.hist && Array.isArray(D.kv.hist.v)) D.hist = D.kv.hist.v.slice().sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    D.today = (D.kv.repDay && D.kv.repDay.v && D.kv.repDay.v.d) || iso(new Date());
     return D;
   }
 
@@ -100,9 +109,9 @@
   function campChecks(c, D, allEmp) {
     const out = [], add = (lv, t, d, L, fix) => out.push({ lv, t, d, L: L || [], fix: fix || [] });
     if (!D.ok) return add('bad', 'Данные городка не загрузились', D.err), out;
-    const rep = D.kv.repDay && D.kv.repDay.v, today = (rep && rep.d) || iso(new Date());
+    const today = D.today;
     const R = D.rooms, P = D.people, nR = Object.keys(R).length;
-    const pp = (p, fixes) => ({ html: `<b>${esc(kd(p.key))}</b> · ${esc(nm(p) || '(без имени)')}${p.emp ? ' · таб. ' + esc(p.emp) : ''} · ${esc(p.in || '?')} → ${esc(p.out || '?')}`, fix: fixes || [] });
+    const pp = (p, fixes) => ({ html: `<b>${esc(kd(p.key))}</b> · ${esc(nm(p) || '(без имени)')}${p.emp ? ' · таб. ' + esc(p.emp) : ''}${p.comp ? ' · ' + esc(p.comp) : ''} · ${p.in ? fdy(p.in) : '?'} → ${p.out ? fdy(p.out) : '?'}`, fix: fixes || [] });
     const del = (p, t = 'people') => ['Удалить запись', `ownDel('${c.id}','${t}','${qa(p.id)}')`];
     const ed = (p) => ['Изменить даты', `ownDates('${c.id}','${qa(p.id)}')`];
     if (!nR) add('warn', 'Комнат нет', 'ADR ещё не загружен в этот городок');
@@ -120,24 +129,38 @@
     if (two.length) add('bad', 'Один таб. № живёт в двух местах: ' + two.length, 'Один человек занимает две койки', two.flat().map((p) => pp(p, [del(p)])));
     const cross = [...byE.keys()].filter((e) => (allEmp.get(e) || new Set()).size > 1);
     if (cross.length) add('warn', 'Живут сразу в двух городках: ' + cross.length, 'Тот же таб. № проживает и в другом городке', cross.flatMap((e) => byE.get(e).map((p) => pp(p))).concat(cross.map((e) => ({ html: `<span class="mu">таб. ${esc(e)} — также: ${[...allEmp.get(e)].filter((x) => x !== c.id).join(', ')}</span>` }))));
-    // дубли записей
-    const seen = new Map(), dup = [];
-    P.forEach((p) => { if (company(p)) return; const k = p.key + '|' + nm(p).toLowerCase(); if (seen.has(k)) dup.push(p); else seen.set(k, p); });
-    if (dup.length) add('warn', 'Дубли жильцов: ' + dup.length, 'Одна и та же запись дважды в одной комнате', dup.map((p) => pp(p, [del(p)])));
-    // даты
-    const bad = P.filter((p) => !DT.test(p.in || '') || (p.out && !DT.test(p.out)) || (p.out && p.in && p.out < p.in));
-    if (bad.length) add('warn', 'Неверные даты у жильцов: ' + bad.length, 'Нет даты заезда, неверный формат или выезд раньше заезда', bad.map((p) => pp(p, [ed(p)])));
+    // дубли записей — по тем же правилам, что «Данные → Дубли» на сайте
+    const DK = { people: (p) => p.key + '|' + nm(p).toLowerCase(), assign: (a) => a.key + '|' + nm(a).toLowerCase() + '|' + (a.shift || ''), book: (b) => b.key + '|' + nm(b).toLowerCase() + '|' + b.from + '|' + b.to };
+    const DN = { people: 'жильцы', assign: 'закрепления', book: 'брони' };
+    const dup = []; for (const t in DK) { const seen = new Map(); (D[t] || []).forEach((x) => { if (company(x)) return; const k = DK[t](x); if (seen.has(k)) dup.push([t, seen.get(k), x]); else seen.set(k, x); }); }
+    if (dup.length) add('warn', 'Дубли записей: ' + dup.length, 'Одна и та же запись дважды (жильцы — комната и ФИО; закрепления — ещё и вахта; брони — ещё и даты)', dup.map(([t, a, x]) => ({ html: `<span class="mu">${DN[t]}</span> · <b>${esc(kd(x.key))}</b> · ${esc(nm(x))}${x.emp ? ' · таб. ' + esc(x.emp) : ''}`, fix: [del(x, t)] })));
+    else add('ok', 'Дублей нет');
+    // даты (как на сайте: формат ГГГГ-ММ-ДД, выезд не раньше заезда)
+    const bad = P.filter((p) => (p.in && !DT.test(p.in)) || (p.out && !DT.test(p.out)) || (p.out && p.in && DT.test(p.in) && DT.test(p.out) && p.out < p.in));
+    if (bad.length) add('warn', 'Неверные даты у жильцов: ' + bad.length, 'Неверный формат или выезд раньше заезда', bad.map((p) => pp(p, [ed(p)])));
     else add('ok', 'Даты жильцов в порядке');
+    const noIn = P.filter((p) => !p.in);
+    if (noIn.length) add('warn', 'Без даты заезда: ' + noIn.length, '', noIn.slice(0, 300).map((p) => pp(p, [ed(p)])));
     const noOut = P.filter((p) => !p.out);
-    if (noOut.length) add('warn', 'Без даты выезда: ' + noOut.length, '', noOut.slice(0, 200).map((p) => pp(p, [ed(p)])));
+    if (noOut.length) add('ok', 'Без даты выезда: ' + noOut.length, 'Срок проживания не указан', noOut.slice(0, 300).map((p) => pp(p, [ed(p)])));
     const late = P.filter((p) => p.out && DT.test(p.out) && p.out < today);
-    if (late.length) add('warn', 'Не выселены вовремя: ' + late.length, 'Дата выезда прошла (рабочий день ' + today + ')', late.slice(0, 300).map((p) => pp(p, [ed(p)])));
+    if (late.length) add('warn', 'Не выселены вовремя: ' + late.length, 'Дата выезда раньше рабочего дня ' + fdy(today), late.slice(0, 300).map((p) => pp(p, [ed(p)])));
+    else add('ok', 'Просроченных выездов нет');
     const noName = P.filter((p) => !nm(p));
     if (noName.length) add('warn', 'Жильцы без имени: ' + noName.length, '', noName.map((p) => pp(p, [del(p)])));
+    // Enclosement: прошлые дни не отмечены
+    const encOld = (D.enc || []).filter((e) => !e.del && !(e.vg && e.vg !== c.id) && e.date && e.date < today && !e.done);
+    if (encOld.length) add('warn', 'Enclosement: не отмечены за прошлые дни: ' + encOld.length, 'Прибытия / отправления прошлых дней без отметки «приехал / уехал»', encOld.slice(0, 300).map((e) => ({ html: `${fdy(e.date)} · ${e.type === 'in' ? 'прибытие' : 'отправление'} · <b>${esc(nm(e))}</b>${e.emp ? ' · таб. ' + esc(e.emp) : ''}${e.comp ? ' · ' + esc(e.comp) : ''}` })));
+    // комнаты не готовы, открытые комментарии
+    const ST = { clean: 'уборка', repair: 'ремонт', broken: 'неисправно' };
+    const nr = Object.values(R).filter((r) => r.st && ST[r.st.s]);
+    if (nr.length) add('ok', 'Комнаты не готовы к заселению: ' + nr.length, Object.entries(nr.reduce((o, r) => ((o[ST[r.st.s]] = (o[ST[r.st.s]] || 0) + 1), o), {})).map(([k, v]) => k + ' ' + v).join(', '), nr.map((r) => ({ html: `<b>${esc(kd(r.key))}</b> · ${ST[r.st.s]}${r.st.r ? ' — ' + esc(r.st.r) : ''}${r.st.u ? ' <span class="mu">(' + esc(r.st.u) + ', ' + fdt(r.st.at) + ')</span>' : ''}` })));
+    const cmOpen = (D.comments || []).filter((x) => !x.done);
+    if (cmOpen.length) add('ok', 'Открытые комментарии к комнатам: ' + cmOpen.length, '', cmOpen.map((x) => ({ html: `<b>${esc(kd(x.key))}</b> · ${esc(x.text)} <span class="mu">— ${esc(x.by || '')}, ${fdt(x.at)}</span>` })));
     // брони
     const B = D.book;
-    const bLate = B.filter((b) => b.from && days(b.from, today) >= 2);
-    if (bLate.length) add('warn', 'Просроченные брони: ' + bLate.length, 'Заезд прошёл 2+ дня назад, а бронь висит', bLate.map((b) => ({ html: `<b>${esc(kd(b.key))}</b> · ${esc(nm(b) || b.comp || 'бронь')} · ${esc(b.from)} → ${esc(b.to || '?')}`, fix: [del(b, 'book')] })));
+    const bLate = B.filter((b) => b.from && DT.test(b.from) && days(b.from, today) >= 2);
+    if (bLate.length) add('warn', 'Просроченные брони: ' + bLate.length, 'Заезд прошёл 2+ дня назад, а бронь висит', bLate.map((b) => ({ html: `<b>${esc(kd(b.key))}</b> · ${esc(nm(b) || b.comp || 'бронь')} · ${fdy(b.from)} → ${b.to ? fdy(b.to) : '?'}`, fix: [del(b, 'book')] })));
     const bNo = B.filter((b) => nR && b.key && !R[b.key]);
     if (bNo.length) add('warn', 'Брони в несуществующих комнатах: ' + bNo.length, '', bNo.map((b) => ({ html: `<b>${esc(kd(b.key))}</b> · ${esc(nm(b) || 'бронь')}`, fix: [del(b, 'book')] })));
     // закрепления: больше двух на комнату и смену
@@ -148,9 +171,10 @@
     if (aNo.length) add('warn', 'Закрепления в несуществующих комнатах: ' + aNo.length, '', aNo.map((a) => ({ html: `<b>${esc(kd(a.key))}</b> · ${esc(nm(a))}`, fix: [del(a, 'assign')] })));
     // рабочий день и импорты
     const lag = days(today, iso(new Date()));
-    if (lag > 1) add('warn', 'Отчёт дня не закрывают ' + lag + ' дн.', 'Рабочий день городка — ' + today + '. Его закрывают кнопкой «Закрыть отчёт» на дашборде.');
-    else add('ok', 'Рабочий день: ' + today);
-    const hist = D.kv.hist && D.kv.hist.v, imp = (D.hist || []).concat(Array.isArray(hist) ? hist : []).find((h) => /ADR/i.test(h.a || ''));
+    if (lag > 1) add('warn', 'Отчёт дня не закрывают ' + lag + ' дн.', 'Рабочий день городка — ' + fdy(today) + '. Его закрывают кнопкой «Закрыть отчёт» на дашборде.');
+    else add('ok', 'Рабочий день: ' + fdy(today));
+    const imp = D.hist.find((h) => /^Импорт ADR/i.test(h.a || ''));
+    if (nR && imp) { const n = days(imp.at.slice(0, 10), iso(new Date())); add(n > 7 ? 'warn' : 'ok', 'Последний импорт ADR: ' + ago(imp.at), esc(String(imp.d || '').slice(0, 140)) + ' — ' + esc(imp.u || '')); }
     if (D.hist.length) add('ok', 'Последнее действие: ' + ago(D.hist[0].at), `${esc(D.hist[0].a || '')} — ${esc(D.hist[0].u || '')}`);
     else add('warn', 'Истории изменений нет', 'В этом городке ещё ничего не делали или таблицы истории нет');
     return out;
@@ -304,6 +328,167 @@
     }).join('');
   }
   const card = (g, title, L, extra = '') => `<div class="card ctl-g own-${g}"><h4><span class="ctl-i ${worst(L)}">${I[worst(L)]}</span>${title}</h4>${rows(g, L)}${extra}</div>`;
+  // ───── вкладки ─────
+  const TABS = [['ov', 'Обзор'], ['camps', 'Городки'], ['data', 'Данные'], ['act', 'Действия'], ['users', 'Пользователи'], ['errs', 'Ошибки'], ['srv', 'Сервер']];
+  window.ownTab = (t) => { O.tab = t; draw(); window.scrollTo(0, 0); };
+  const CN = (id) => (CAMPS.find((c) => c.id === id) || {}).name || id;
+  const ownCamp = (c, e) => !e.del && !(e.vg && e.vg !== c.id);
+  const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
+  const roleMap = () => { const R = {}; CAMPS.forEach((c) => { const v = O.camps[c.id] && O.camps[c.id].kv.roles && O.camps[c.id].kv.roles.v; Object.entries(v || {}).forEach(([e, u]) => { const x = (R[e] = R[e] || { name: '', c: {} }); x.c[c.id] = u.role || 'editor'; if (u.name && !x.name) x.name = u.name; }); }); return R; };
+  const uName = (e, R) => (R[e] && R[e].name ? R[e].name : e);
+  const top = (L, f, n = 10) => Object.entries(L.reduce((o, x) => { const k = f(x) || '—'; o[k] = (o[k] || 0) + 1; return o; }, {})).sort((a, b) => b[1] - a[1]).slice(0, n);
+  const tbl = (head, rowsH, cls = '') => `<div class="own-scroll ${cls}"><table class="own-t"><thead><tr>${head.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rowsH}</tbody></table></div>`;
+
+  function campStat(c, D) {
+    const R = Object.values(D.rooms), P = D.people, nR = R.length, places = nR * 2, T = D.today;
+    const third = P.filter((p) => p.third).length, live = P.length - third;
+    const E = (D.enc || []).filter((e) => ownCamp(c, e) && e.date === T), ein = E.filter((e) => e.type === 'in'), eout = E.filter((e) => e.type === 'out');
+    return { nR, places, live, third, free: Math.max(0, places - live), load: pct(live, places), left: D.left.length,
+      book: D.book.filter((b) => !b.co).length, cobook: D.book.filter((b) => b.co).length, assign: D.assign.length,
+      ein: ein.length, einD: ein.filter((e) => e.done).length, eout: eout.length, eoutD: eout.filter((e) => e.done).length,
+      outT: P.filter((p) => p.out === T).length, inT: P.filter((p) => p.in === T).length, cm: (D.comments || []).filter((x) => !x.done).length,
+      nr: R.filter((r) => r.st && r.st.s).length, empty: R.filter((r) => !P.some((p) => p.key === r.key)).length };
+  }
+  const kpiRow = (L) => `<div class="own-kpi">${L.map(([t, v, s]) => `<div><span>${t}</span><b>${v}</b>${s ? `<small>${s}</small>` : ''}</div>`).join('')}</div>`;
+
+  function vOv(S, M, EL, C, all) {
+    const T = CAMPS.map((c) => O.camps[c.id] && O.camps[c.id].ok ? campStat(c, O.camps[c.id]) : null).filter(Boolean);
+    const sum = (k) => T.reduce((s, x) => s + x[k], 0);
+    const H = CAMPS.flatMap((c) => (O.camps[c.id] && O.camps[c.id].hist) || []), d0 = iso(new Date());
+    const act = H.filter((h) => String(h.at).slice(0, 10) === d0), users = new Set(act.map((h) => h.u).filter(Boolean));
+    return kpiRow([['Проживают', sum('live'), 'из ' + sum('places') + ' мест · ' + pct(sum('live'), sum('places')) + '%'], ['Свободно мест', sum('free'), 'пустых комнат ' + sum('empty')], ['Заезд сегодня', sum('ein'), 'Enclosement · отмечено ' + sum('einD')], ['Выезд сегодня', sum('eout'), 'Enclosement · отмечено ' + sum('eoutD')], ['Брони', sum('book'), sum('cobook') ? 'и на компании ' + sum('cobook') : ''], ['Выселены (10 дн.)', sum('left'), ''], ['Действий сегодня', act.length, 'пользователей ' + users.size], ['Ошибок за сутки', EL.n, '']])
+      + `<div class="adm-g">
+        <div class="own-col">${card('srv', 'Сервер и база', S)}${card('mem', 'Память этого компьютера', M)}${card('err', 'Ошибки', EL.L)}</div>
+        ${C.map(({ c, D, L }) => card('c-' + c.id, `${c.name} — данные`, L, D && D.ok ? (() => { const x = campStat(c, D); return `<div class="adm-k"><div>Проживают<b>${x.live} / ${x.places}</b></div><div>Загрузка<b>${x.load}%</b></div><div>Свободно<b>${x.free}</b></div></div><div class="mu" style="font-size:12px">Рабочий день ${fdy(D.today)} · заезд ${x.ein} · выезд ${x.eout} · брони ${x.book} · закреплений ${x.assign}${x.third ? ' · третьих ' + x.third : ''}</div>`; })() : '')).join('')}
+      </div>`;
+  }
+
+  function vCamps() {
+    return CAMPS.map((c) => {
+      const D = O.camps[c.id];
+      if (!D || !D.ok) return `<div class="card"><h4>${c.name}</h4><div class="mu">${esc((D && D.err) || 'нет данных')}</div></div>`;
+      const x = campStat(c, D), P = D.people, R = Object.values(D.rooms);
+      if (!R.length && !P.length) return `<div class="card own-camp own-camp-${c.id}"><h4>${c.name}</h4><div class="mu">ADR ещё не загружен — комнат и жильцов нет.${D.book.length || D.assign.length ? ` Брони: ${D.book.length}, закреплений: ${D.assign.length}.` : ''}</div></div>`;
+      const blocks = {}; R.forEach((r) => { const b = (blocks[r.b || '—'] = blocks[r.b || '—'] || { rooms: 0, live: 0, over: 0, nr: 0, empty: 0 }); b.rooms++; const n = P.filter((p) => p.key === r.key && !p.third).length; b.live += n; if (n > 2) b.over++; if (!n) b.empty++; if (r.st && r.st.s) b.nr++; });
+      const bl = Object.entries(blocks).sort((a, b) => a[0].localeCompare(b[0], 'ru', { numeric: true }));
+      const T = D.today, enc = (D.enc || []).filter((e) => ownCamp(c, e) && e.date === T);
+      const soon = P.filter((p) => p.out && p.out >= T && p.out <= addD(T, 2)).sort((a, b) => a.out.localeCompare(b.out));
+      return `<div class="card own-camp own-camp-${c.id}"><h4>${c.name} <span class="mu" style="font-weight:400">· рабочий день ${fdy(T)}</span></h4>
+        ${kpiRow([['Комнат', x.nR, 'пустых ' + x.empty + (x.nr ? ' · не готовы ' + x.nr : '')], ['Мест', x.places, ''], ['Проживают', x.live, x.third ? '+ третьих ' + x.third : ''], ['Свободно', x.free, x.load + '% загрузка'], ['Заехали сегодня', x.inT, 'по дате заезда'], ['Выезд сегодня', x.outT, 'по дате выезда'], ['Enclosement', x.ein + ' / ' + x.eout, 'прибытие / отправление · отмечено ' + x.einD + ' / ' + x.eoutD], ['Брони', x.book, x.cobook ? 'на компании ' + x.cobook : ''], ['Закреплений', x.assign, ''], ['Выселены', x.left, 'за 10 дней'], ['Комментарии', x.cm, 'открытых']])}
+        <div class="own-3">
+          <div><div class="own-st">По блокам</div>${tbl(['Блок', 'Комнат', 'Мест', 'Живут', 'Своб.', 'Загр.', 'Пустых', 'Перепол.', 'Не готовы'], bl.map(([b, v]) => `<tr><td><b>${esc(b)}</b></td><td>${v.rooms}</td><td>${v.rooms * 2}</td><td>${v.live}</td><td>${Math.max(0, v.rooms * 2 - v.live)}</td><td>${pct(v.live, v.rooms * 2)}%</td><td>${v.empty}</td><td${v.over ? ' class="bad"' : ''}>${v.over || ''}</td><td>${v.nr || ''}</td></tr>`).join(''))}</div>
+          <div><div class="own-st">Компании (проживают)</div>${tbl(['Компания', 'Чел.'], top(P, (p) => p.comp, 15).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v}</td></tr>`).join(''))}
+            <div class="own-st">Департаменты</div>${tbl(['Департамент', 'Чел.'], top(P, (p) => p.dept, 15).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v}</td></tr>`).join(''))}</div>
+          <div><div class="own-st">Выезд в ближайшие 3 дня: ${soon.length}</div>${tbl(['Дата', 'Комната', 'ФИО'], soon.slice(0, 100).map((p) => `<tr><td>${fdy(p.out)}</td><td>${esc(kd(p.key))}</td><td>${esc(nm(p))}</td></tr>`).join(''))}
+            <div class="own-st">Enclosement сегодня: ${enc.length}</div>${tbl(['', 'ФИО', 'Отмечен'], enc.slice(0, 100).map((e) => `<tr><td>${e.type === 'in' ? 'приб.' : 'отпр.'}</td><td>${esc(nm(e))}</td><td>${e.done ? '✓' : '<span class="mu">нет</span>'}</td></tr>`).join(''))}</div>
+        </div></div>`;
+    }).join('');
+  }
+  const addD = (s, n) => { const d = new Date(s + 'T00:00:00'); d.setDate(d.getDate() + n); return iso(d); };
+
+  // ── «Данные»: любая таблица любого городка, поиск, выгрузка в CSV ──
+  const fD = (v) => (v && DT.test(v) ? v.split('-').reverse().join('.') : v || '');
+  const DV = {
+    people: ['Проживают', (D) => D.people, [['Комната', (x) => kd(x.key)], ['ФИО', nm], ['Таб. №', (x) => x.emp], ['Компания', (x) => x.comp], ['Департамент', (x) => x.dept], ['Вахта', (x) => x.shift], ['Д/Н', (x) => (x.wk === 'night' ? 'ночь' : x.wk === 'day' ? 'день' : '')], ['Заезд', (x) => fD(x.in)], ['Выезд', (x) => fD(x.out)], ['Комментарий', (x) => x.cmt || (x.third ? 'третий' : '')]]],
+    left: ['Выселены (10 дней)', (D) => D.left, [['Комната', (x) => kd(x.key)], ['ФИО', nm], ['Таб. №', (x) => x.emp], ['Компания', (x) => x.comp], ['Заезд', (x) => fD(x.in)], ['Выезд (план)', (x) => fD(x.out)], ['Выселен', (x) => (x.gone ? fdt(x.gone) : '')]]],
+    assign: ['Закрепления', (D) => D.assign, [['Комната', (x) => kd(x.key)], ['Вахта', (x) => x.shift], ['ФИО', nm], ['Таб. №', (x) => x.emp], ['Компания', (x) => x.comp], ['Департамент', (x) => x.dept]]],
+    book: ['Брони', (D) => D.book, [['Комната', (x) => kd(x.key)], ['ФИО / компания', (x) => nm(x) || x.comp], ['С', (x) => fD(x.from)], ['По', (x) => fD(x.to)], ['На компанию', (x) => (x.co ? 'да' : '')], ['Кто', (x) => x.by || x.u || '']]],
+    enc: ['Enclosement', (D) => D.enc.filter((e) => !e.del), [['Дата', (x) => fD(x.date)], ['Тип', (x) => (x.type === 'in' ? 'прибытие' : 'отправление')], ['Время', (x) => x.time], ['ФИО', nm], ['Таб. №', (x) => x.emp], ['Компания', (x) => x.comp], ['Комната', (x) => kd(x.key || '')], ['Отмечен', (x) => (x.done ? 'да' : '')], ['ВГ', (x) => x.vg || '']]],
+    rooms: ['Комнаты', (D) => Object.values(D.rooms), [['Комната', (x) => kd(x.key)], ['Блок', (x) => x.b], ['Этаж', (x) => x.f], ['Департамент', (x) => x.dept], ['Состояние', (x) => (x.st && x.st.s ? { clean: 'уборка', repair: 'ремонт', broken: 'неисправно' }[x.st.s] + (x.st.r ? ' — ' + x.st.r : '') : '')]]],
+    comments: ['Комментарии', (D) => D.comments, [['Комната', (x) => kd(x.key)], ['Текст', (x) => x.text], ['Кто', (x) => x.by], ['Когда', (x) => fdt(x.at)], ['Закрыт', (x) => (x.done ? 'да' : '')]]],
+    hist: ['История', (D) => D.hist, [['Когда', (x) => fdt(x.at)], ['Кто', (x) => x.u], ['Действие', (x) => x.a], ['Подробно', (x) => String(x.d || '').slice(0, 300)]]],
+    staff: ['Справочник', (D) => (D.kv.staff && Array.isArray(D.kv.staff.v) ? D.kv.staff.v : []), [['ФИО', (x) => [x.n, x.s].filter(Boolean).join(' ')], ['Таб. №', (x) => x.e], ['Компания', (x) => x.c], ['Департамент', (x) => x.d], ['Комната', (x) => kd(x.k || '')], ['ВГ', (x) => x.w || '']]],
+  };
+  function dvRows() {
+    const v = O.dv, D = O.camps[v.camp], def = DV[v.t];
+    if (!D || !D.ok) return { def, L: [] };
+    const q = v.q.trim().toLowerCase();
+    let L = def[1](D).map((x) => def[2].map(([, f]) => String(f(x) == null ? '' : f(x))));
+    if (q) L = L.filter((r) => r.join(' ').toLowerCase().includes(q));
+    if (v.t === 'people' || v.t === 'rooms' || v.t === 'assign') L.sort((a, b) => a[0].localeCompare(b[0], 'ru', { numeric: true }));
+    return { def, L };
+  }
+  window.ownDvDraw = () => {
+    const el = $('#own-dt'); if (!el) return;
+    const { def, L } = dvRows();
+    el.innerHTML = `<div class="mu" style="margin:6px 0">Найдено: <b>${L.length}</b>${L.length > O.dv.n ? ` · показаны первые ${O.dv.n} <button class="b s g" onclick="OWN.dv.n+=500;ownDvDraw()">Показать ещё</button>` : ''}</div>`
+      + tbl(def[2].map(([h]) => h), L.slice(0, O.dv.n).map((r) => `<tr>${r.map((c, i) => `<td>${i === 0 ? '<b>' + esc(c) + '</b>' : esc(c)}</td>`).join('')}</tr>`).join(''), 'own-big');
+  };
+  window.ownDvCsv = () => {
+    const { def, L } = dvRows(), q = (x) => '"' + String(x).replace(/"/g, '""') + '"';
+    const csv = '﻿' + [def[2].map(([h]) => h), ...L].map((r) => r.map(q).join(';')).join('\r\n');
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = `${O.dv.camp}_${O.dv.t}_${iso(new Date())}.csv`; a.click();
+  };
+  function vData() {
+    const v = O.dv, D = O.camps[v.camp] || {};
+    return `<div class="card own-data"><div class="own-bar">
+      ${CAMPS.map((c) => `<button class="pill ${v.camp === c.id ? 'on' : ''}" onclick="OWN.dv.camp='${c.id}';OWN.dv.n=200;ownTab('data')">${c.name}</button>`).join('')}
+      <span class="own-sep"></span>
+      ${Object.entries(DV).map(([k, d]) => `<button class="pill ${v.t === k ? 'on' : ''}" onclick="OWN.dv.t='${k}';OWN.dv.n=200;ownTab('data')">${d[0]} <span class="mu">${D.ok ? d[1](D).length : ''}</span></button>`).join('')}</div>
+      <div class="own-bar"><input id="own-q" placeholder="Поиск по любому полю: ФИО, таб. №, комната, компания…" value="${esc(v.q)}" oninput="OWN.dv.q=this.value;OWN.dv.n=200;ownDvDraw()">
+      <button class="b" onclick="ownDvCsv()">Скачать CSV (Excel)</button></div><div id="own-dt"></div></div>`;
+  }
+
+  // ── «Действия»: история всех городков, по пользователям ──
+  function actAll() { return CAMPS.flatMap((c) => ((O.camps[c.id] && O.camps[c.id].hist) || []).map((h) => ({ ...h, c: c.id }))).sort((a, b) => String(b.at).localeCompare(String(a.at))); }
+  window.ownActDraw = () => {
+    const el = $('#own-at'); if (!el) return;
+    const v = O.av, q = v.q.trim().toLowerCase(), R = roleMap();
+    const L = actAll().filter((h) => (!v.camp || h.c === v.camp) && (!v.u || h.u === v.u) && (!q || (h.a + ' ' + h.d + ' ' + h.u).toLowerCase().includes(q)));
+    el.innerHTML = `<div class="mu" style="margin:6px 0">Событий: <b>${L.length}</b>${L.length > v.n ? ` · показаны ${v.n} <button class="b s g" onclick="OWN.av.n+=500;ownActDraw()">Ещё</button>` : ''}</div>`
+      + tbl(['Когда', 'Городок', 'Кто', 'Действие', 'Подробно'], L.slice(0, v.n).map((h) => `<tr><td style="white-space:nowrap">${fdt(h.at)}</td><td>${CN(h.c)}</td><td>${esc(uName(h.u, R))}</td><td><b>${esc(h.a || '')}</b></td><td>${esc(String(h.d || '').slice(0, 300))}</td></tr>`).join(''), 'own-big');
+  };
+  function vAct() {
+    const H = actAll(), R = roleMap(), d0 = iso(new Date()), d7 = addD(d0, -6), U = {};
+    H.forEach((h) => { const u = h.u || '—', x = (U[u] = U[u] || { t: 0, w: 0, n: 0, last: '', c: new Set(), a: {} }); x.n++; x.c.add(h.c); const d = String(h.at).slice(0, 10); if (d === d0) x.t++; if (d >= d7) x.w++; if (!x.last || h.at > x.last) x.last = h.at; x.a[h.a] = (x.a[h.a] || 0) + 1; });
+    const UL = Object.entries(U).sort((a, b) => String(b[1].last).localeCompare(String(a[1].last)));
+    const v = O.av;
+    return `<div class="card"><h4>Кто что делает</h4><div class="mu">По последним 1000 событиям каждого городка.</div>
+      ${tbl(['Пользователь', 'Сегодня', '7 дней', 'Всего', 'Последнее', 'Городки', 'Чаще всего'], UL.map(([u, x]) => `<tr><td><b>${esc(uName(u, R))}</b>${uName(u, R) !== u ? `<div class="mu">${esc(u)}</div>` : ''}</td><td>${x.t}</td><td>${x.w}</td><td>${x.n}</td><td>${fdt(x.last)} <span class="mu">${ago(x.last)}</span></td><td>${[...x.c].map(CN).join(', ')}</td><td class="mu">${Object.entries(x.a).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, n]) => esc(k) + ' ' + n).join(', ')}</td></tr>`).join(''))}</div>
+      <div class="card"><h4>Все действия</h4><div class="own-bar">
+        <select onchange="OWN.av.camp=this.value;OWN.av.n=200;ownActDraw()"><option value="">Все городки</option>${CAMPS.map((c) => `<option value="${c.id}" ${v.camp === c.id ? 'selected' : ''}>${c.name}</option>`).join('')}</select>
+        <select onchange="OWN.av.u=this.value;OWN.av.n=200;ownActDraw()"><option value="">Все пользователи</option>${UL.map(([u]) => `<option value="${esc(u)}" ${v.u === u ? 'selected' : ''}>${esc(uName(u, R))}</option>`).join('')}</select>
+        <input placeholder="Поиск: ФИО, комната, действие…" value="${esc(v.q)}" oninput="OWN.av.q=this.value;OWN.av.n=200;ownActDraw()"></div><div id="own-at"></div></div>`;
+  }
+
+  function vUsers() {
+    const st = O.stats && !O.stats.err ? O.stats : null, A = (O.adm && O.adm.L) || [], R = roleMap(), RN = { editor: 'полный', viewer: 'просмотр' };
+    const H = actAll(), lastAct = {}; H.forEach((h) => { if (h.u && (!lastAct[h.u] || h.at > lastAct[h.u])) lastAct[h.u] = h.at; });
+    const users = st ? st.users : [...new Set([...Object.keys(R), ...A.map((a) => a.id)])].map((e) => ({ e }));
+    return `<div class="card own-users"><h4>Пользователи и доступ</h4>
+        <div class="mu" style="margin-bottom:8px">Вы — <b>владелец</b> (${esc(me)}): выше администратора, всё видите и меняете, пароли меняете только вы. Кто владелец, другие не видят.</div>
+        ${tbl(['Почта', 'Имя', 'Роль', ...CAMPS.map((c) => c.name), 'Последний вход', 'Последнее действие', 'Создан', ''], users.map((u) => { const r = (R[u.e] || {}).c || {}, adm = A.some((a) => a.id === u.e); return `<tr><td>${esc(u.e)}</td><td>${esc((R[u.e] || {}).name || '')}</td><td>${u.e === me ? '<b>владелец</b>' : adm ? 'администратор' : Object.keys(r).length ? 'пользователь' : '<span class="mu">нет в списках</span>'}</td>${CAMPS.map((c) => `<td>${adm || u.e === me ? '<span class="mu">всё</span>' : esc(RN[r[c.id]] || r[c.id] || '—')}</td>`).join('')}<td>${u.last ? fdt(u.last) + ' <span class="mu">(' + ago(u.last) + ')</span>' : '—'}</td><td>${lastAct[u.e] ? fdt(lastAct[u.e]) + ' <span class="mu">(' + ago(lastAct[u.e]) + ')</span>' : '—'}</td><td>${u.created ? fdt(u.created).slice(0, 10) : '—'}</td><td>${st ? `<button class="b s g" onclick="ownPw('${qa(u.e)}')">Сменить пароль</button>` : ''}</td></tr>`; }).join(''))}
+        ${st ? '' : '<div class="mu" style="margin-top:6px">Все аккаунты и время входа появятся после supabase/owner.sql (функция owner_stats).</div>'}
+        <h4 style="margin-top:16px">Администраторы</h4>
+        ${O.adm && O.adm.err ? `<div class="mu">${O.adm.err === 'NOTABLE' ? 'Таблицы admins нет — выполните supabase/admin_role.sql' : esc(O.adm.err)}</div>` : `<div class="lst">${A.map((a) => `<div class="it"><div style="flex:1"><b>${esc((a.data && a.data.name) || a.id)}</b><div class="mu">${esc(a.id)}</div></div><button class="b s g" onclick="ownAdmDel('${qa(a.id)}')">Снять</button></div>`).join('') || '<div class="mu">Администраторов нет</div>'}</div>
+        <button class="b s" style="margin-top:8px" onclick="ownAdmAdd()">+ Администратор</button>`}
+      </div>`;
+  }
+  function vErrs() {
+    const E = (O.errs && O.errs.L) || [], R = roleMap();
+    const by = top(E, (x) => x.msg, 10);
+    return `<div class="card own-errs"><h4>Ошибки со всех компьютеров ${E.length ? `<button class="b s g" style="margin-left:auto" onclick="ownErrClear()">Очистить</button>` : ''}</h4>
+        ${O.errs && O.errs.err ? `<div class="mu">${O.errs.err === 'NOTABLE' ? 'Журнала нет — выполните supabase/owner.sql (таблица errlog).' : esc(O.errs.err)}</div>`
+          : E.length ? `${by.length > 1 ? `<div class="own-st">Чаще всего</div>${tbl(['Ошибка', 'Раз'], by.map(([k, n]) => `<tr><td>${esc(k)}</td><td>${n}</td></tr>`).join(''))}<div class="own-st">Все</div>` : ''}${tbl(['Когда', 'Кто', 'Городок', 'Где', 'Ошибка', 'Браузер'], E.slice(0, 300).map((x) => `<tr><td style="white-space:nowrap">${fdt(x.at)}</td><td>${esc(uName(x.email, R))}</td><td>${esc(CN(x.camp || ''))}</td><td>${esc(x.page || '')}</td><td>${x.kind === 'sync' ? '<span class="mu">[синхр.]</span> ' : ''}${esc(x.msg)}${x.n > 1 ? ` <span class="mu">×${x.n}</span>` : ''}${x.src ? `<div class="mu">${esc(x.src)}</div>` : ''}</td><td class="mu" style="font-size:11px">${esc(String(x.ua || '').replace(/^Mozilla\/5\.0 /, '').slice(0, 80))}</td></tr>`).join(''), 'own-big')}` : '<div class="mu">Ошибок не было</div>'}
+      </div>`;
+  }
+  window.ownBkGet = async (id) => {
+    id = decodeURIComponent(id);
+    const { data, error } = await sb.from('backups').select('data').eq('id', id).single();
+    if (error || !data || !data.data) return toast('Не удалось скачать: ' + ((error && error.message) || 'копия пуста'));
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(data.data.db || data.data)], { type: 'application/json' })); a.download = id + '.json'; a.click();
+  };
+  function vSrv(S, M) {
+    const T = O.srv ? O.srv.tables : {}, st = O.stats && !O.stats.err ? O.stats : null, B = (O.bk && O.bk.L) || [];
+    const TB = ['rooms', 'people', 'assign', 'book', 'enc', 'kv', 'comments', 'hist'];
+    return `<div class="adm-g"><div class="own-col">${card('srv', 'Сервер и база', S)}</div><div class="own-col">${card('mem', 'Память этого компьютера', M)}
+        <div class="card"><h4>Этот компьютер</h4><div class="own-h">Браузер: ${esc(navigator.userAgent)}<br>Экран: ${screen.width}×${screen.height} · ${navigator.onLine ? 'в сети' : 'нет сети'} · язык ${esc(navigator.language)}<br>Проверено: ${fdt(O.at)}</div></div></div></div>
+      <div class="card"><h4>Таблицы по городкам</h4>${tbl(['Таблица', ...CAMPS.map((c) => c.name)], TB.map((t) => `<tr><td><b>${t}</b></td>${CAMPS.map((c) => { const x = T[c.prefix + t]; return `<td>${!x ? '—' : x.ok ? `${x.rows != null ? x.rows + ' строк' : ''}<div class="mu">${x.last ? 'изм. ' + ago(x.last) : 'пусто'}</div>` : `<span style="color:var(--rd)">${esc(x.err)}</span>`}</td>`; }).join('')}</tr>`).join(''))}</div>
+      ${st ? `<div class="card"><h4>База: ${fB(st.db_size)} · ${esc(st.pg || '')} · подключений ${st.conn} из ${st.conn_max}</h4>${tbl(['Таблица', 'Размер', 'Строк (≈)'], (st.tables || []).map((t) => `<tr><td>${esc(t.t)}</td><td>${fB(t.size)}</td><td>${t.rows}</td></tr>`).join(''))}</div>` : ''}
+      <div class="card"><h4>Резервные копии: ${B.length}</h4>${O.bk && O.bk.err ? `<div class="mu">${O.bk.err === 'NOTABLE' ? 'Выполните supabase/backups.sql' : esc(O.bk.err)}</div>` : tbl(['Городок', 'Отчёт за', 'Сохранена', 'Кто', 'Размер', ''], B.map((b) => `<tr><td>${CN(b.camp)}</td><td>${fdy(b.day)}</td><td>${fdt(b.updated_at)}</td><td>${esc(b.created_by || '')}</td><td>${b.size ? fB(b.size) : '<span class="mu">сводка</span>'}</td><td>${b.size ? `<button class="b s g" onclick="ownBkGet('${qa(b.id)}')">Скачать</button>` : ''}</td></tr>`).join(''))}</div>`;
+  }
+
   function draw() {
     const m = $('#main'); if (!m) return;
     if (!O.at) { m.innerHTML = `<div class="card">${O.busy ? 'Проверяю сервер, базу и данные трёх городков…' : O.err ? 'Ошибка: ' + esc(O.err) : ''}</div>`; return; }
@@ -311,37 +496,19 @@
     CAMPS.forEach((c) => { const D = O.camps[c.id]; (D && D.people || []).forEach((p) => { const e = emp(p.emp); if (e) (allEmp.get(e) || allEmp.set(e, new Set()).get(e)).add(c.id); }); });
     const C = CAMPS.map((c) => ({ c, D: O.camps[c.id], L: campChecks(c, O.camps[c.id], allEmp) }));
     const E = (O.errs && O.errs.L) || [], d1 = E.filter((x) => Date.now() - Date.parse(x.at) < 864e5);
-    const EL = [d1.length ? { lv: d1.length > 20 ? 'bad' : 'warn', t: 'Ошибок за сутки: ' + d1.length, d: 'Со всех компьютеров (' + new Set(d1.map((x) => x.email)).size + ' польз.)', L: [], fix: [] } : { lv: 'ok', t: 'Ошибок за сутки не было', d: E.length ? 'Всего в журнале: ' + E.length : '', L: [], fix: [] }];
-    const all = S.concat(M, EL, ...C.map((x) => x.L)), bad = all.filter((x) => x.lv === 'bad').length, warn = all.filter((x) => x.lv === 'warn').length, w = worst(all);
+    const EL = { n: d1.length, L: [d1.length ? { lv: d1.length > 20 ? 'bad' : 'warn', t: 'Ошибок за сутки: ' + d1.length, d: 'Со всех компьютеров (' + new Set(d1.map((x) => x.email)).size + ' польз.) — вкладка «Ошибки»', L: [], fix: [] } : { lv: 'ok', t: 'Ошибок за сутки не было', d: E.length ? 'Всего в журнале: ' + E.length : '', L: [], fix: [] }] };
+    const all = S.concat(M, EL.L, ...C.map((x) => x.L)), bad = all.filter((x) => x.lv === 'bad').length, warn = all.filter((x) => x.lv === 'warn').length, w = worst(all);
     document.title = (bad ? `(${bad}) ` : '') + 'Кабинет владельца — ADR';
-    const kpi = (D) => { if (!D || !D.ok) return ''; const nR = Object.keys(D.rooms).length, n = D.people.length; return `<div class="adm-k"><div>Комнат<b>${nR}</b></div><div>Проживают<b>${n} / ${nR * 2}</b></div><div>Загрузка<b>${nR ? Math.round((n / (nR * 2)) * 100) : 0}%</b></div><div>Брони<b>${D.book.length}</b></div><div>Закреплений<b>${D.assign.length}</b></div></div>`; };
-    const st = O.stats && !O.stats.err ? O.stats : null, A = (O.adm && O.adm.L) || [];
-    const roles = {}; CAMPS.forEach((c) => { const v = O.camps[c.id] && O.camps[c.id].kv.roles && O.camps[c.id].kv.roles.v; Object.entries(v || {}).forEach(([e, u]) => ((roles[e] = roles[e] || {})[c.id] = u.role || 'editor')); });
-    const users = st ? st.users : Object.keys(roles).map((e) => ({ e }));
-    const RN = { editor: 'полный', viewer: 'просмотр' };
+    const view = { ov: () => vOv(S, M, EL, C, all), camps: vCamps, data: vData, act: vAct, users: vUsers, errs: vErrs, srv: () => vSrv(S, M) }[O.tab] || (() => '');
     m.innerHTML = `
       <div class="card ctl-sum ${w}"><span class="ctl-i ${w}">${I[w]}</span><div style="flex:1"><div class="big"><b>${w === 'ok' ? 'Всё в порядке' : w === 'warn' ? 'Работает, есть на что посмотреть: ' + warn : 'Есть проблемы: ' + bad}</b></div>
         <div class="mu">Проверено ${fdt(O.at)} · ${bad} проблем, ${warn} предупреждений · ${O.auto ? 'обновляется каждые 2 минуты' : 'автообновление выключено'}</div></div>
         <label class="mu" style="display:flex;gap:6px;align-items:center"><input type="checkbox" ${O.auto ? 'checked' : ''} onchange="OWN.auto=this.checked;OWN.at&&ownRun()">авто</label>
         <button class="b p" onclick="ownRun()" ${O.busy ? 'disabled' : ''}>${O.busy ? 'Проверяю…' : 'Проверить снова'}</button></div>
-      <div class="adm-g">
-        <div class="own-col">${card('srv', 'Сервер и база', S)}${card('mem', 'Память этого компьютера', M)}</div>
-        ${C.map(({ c, D, L }) => card('c-' + c.id, `${c.name} — данные`, L, kpi(D) + (D && D.hist && D.hist.length ? `<div class="own-h"><div class="mu" style="margin:10px 0 4px">Последние действия</div>${D.hist.slice(0, 6).map((h) => `<div><span class="mu">${fdt(h.at)}</span> · <b>${esc(h.a || '')}</b> ${esc(String(h.d || '').slice(0, 120))} <span class="mu">— ${esc(h.u || '')}</span></div>`).join('')}</div>` : ''))).join('')}
-      </div>
-      <div class="card own-users"><h4>Пользователи и доступ</h4>
-        <div class="mu" style="margin-bottom:8px">Вы — <b>владелец</b> (${esc(me)}): выше администратора, всё видите и меняете. Кто владелец, другие не видят.</div>
-        <table class="own-t"><thead><tr><th>Почта</th><th>Роль</th>${CAMPS.map((c) => `<th>${c.name}</th>`).join('')}<th>Последний вход</th><th>Создан</th><th></th></tr></thead><tbody>
-        ${users.map((u) => { const r = roles[u.e] || {}, adm = A.some((a) => a.id === u.e); return `<tr><td>${esc(u.e)}</td><td>${u.e === me ? '<b>владелец</b>' : adm ? 'администратор' : Object.keys(r).length ? 'пользователь' : '<span class="mu">нет в списках</span>'}</td>${CAMPS.map((c) => `<td>${adm || u.e === me ? '<span class="mu">всё</span>' : esc(RN[r[c.id]] || r[c.id] || '—')}</td>`).join('')}<td>${u.last ? fdt(u.last) + ' <span class="mu">(' + ago(u.last) + ')</span>' : '—'}</td><td>${u.created ? fdt(u.created).slice(0, 10) : '—'}</td><td>${st ? `<button class="b s g" onclick="ownPw('${qa(u.e)}')">Сменить пароль</button>` : ''}</td></tr>`; }).join('')}
-        </tbody></table>
-        ${st ? '' : '<div class="mu" style="margin-top:6px">Аккаунты и время входа появятся после supabase/owner.sql (функция owner_stats).</div>'}
-        <h4 style="margin-top:16px">Администраторы</h4>
-        ${O.adm && O.adm.err ? `<div class="mu">${O.adm.err === 'NOTABLE' ? 'Таблицы admins нет — выполните supabase/admin_role.sql' : esc(O.adm.err)}</div>` : `<div class="lst">${A.map((a) => `<div class="it"><div style="flex:1"><b>${esc((a.data && a.data.name) || a.id)}</b><div class="mu">${esc(a.id)}</div></div><button class="b s g" onclick="ownAdmDel('${qa(a.id)}')">Снять</button></div>`).join('') || '<div class="mu">Администраторов нет</div>'}</div>
-        <button class="b s" style="margin-top:8px" onclick="ownAdmAdd()">+ Администратор</button>`}
-      </div>
-      <div class="card own-errs"><h4>Ошибки со всех компьютеров ${E.length ? `<button class="b s g" style="margin-left:auto" onclick="ownErrClear()">Очистить</button>` : ''}</h4>
-        ${O.errs && O.errs.err ? `<div class="mu">${O.errs.err === 'NOTABLE' ? 'Журнала нет — выполните supabase/owner.sql (таблица errlog).' : esc(O.errs.err)}</div>`
-          : E.length ? `<div class="own-scroll"><table class="own-t"><thead><tr><th>Когда</th><th>Кто</th><th>Городок</th><th>Где</th><th>Ошибка</th></tr></thead><tbody>${E.slice(0, 200).map((x) => `<tr><td style="white-space:nowrap">${fdt(x.at)}</td><td>${esc(x.email)}</td><td>${esc(x.camp || '')}</td><td>${esc(x.page || '')}</td><td>${x.kind === 'sync' ? '<span class="mu">[синхр.]</span> ' : ''}${esc(x.msg)}${x.n > 1 ? ` <span class="mu">×${x.n}</span>` : ''}${x.src ? `<div class="mu">${esc(x.src)}</div>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<div class="mu">Ошибок не было</div>'}
-      </div>`;
+      <div class="own-tabs">${TABS.map(([k, t]) => `<button class="pill ${O.tab === k ? 'on' : ''}" data-t="${k}" onclick="ownTab('${k}')">${t}${k === 'errs' && d1.length ? ` <span class="own-n">${d1.length}</span>` : ''}</button>`).join('')}</div>
+      ${view()}`;
+    if (O.tab === 'data') { ownDvDraw(); const q = $('#own-q'); if (q && O.dv.q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }
+    if (O.tab === 'act') ownActDraw();
   }
 
   // ───── вход ─────

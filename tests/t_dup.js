@@ -1,0 +1,30 @@
+// «Данные» → «Дубли»: по нажатию видно, где дубль и кто это; комната открывается (вымышленные данные)
+const H = require('./harness');
+(async () => { H.makePages(); const b = await H.launch(); const srv = new H.Server(); const errs = [];
+  H.section('Дубли: где и кто', 'turan');
+  const C = await H.computer(b, srv, 'A');
+  const p = await H.open(C, 'turan', 'index', 'dashboard', 'ed@test.kz'); p.on('pageerror', (e) => errs.push(e.message));
+  await H.seedTuran(p); await H.settle(p, 300);
+  await p.evaluate(() => {
+    const a = DB.people[3]; DB.people.push({ ...a, id: newId(), in: '2026-12-05' });
+    const g = DB.assign[2]; DB.assign.push({ ...g, id: newId() });
+    DB.book = [{ id: newId(), key: 'A1|105', name: 'Bron', sur: 'Dublev', from: '2026-12-20', to: '2026-12-25' }]; DB.book.push({ ...DB.book[0], id: newId() });
+    save(); S.dt = 'out'; go('data');
+  });
+  let t = await p.evaluate(() => ({ txt: $('#main').textContent, btn: [...document.querySelectorAll('#main button')].map((x) => x.textContent) }));
+  H.check('найдено повторов: 3, кнопка «Показать, где и кто»', /Найдено повторов: 3/.test(t.txt) && t.btn.includes('Показать, где и кто'), t.btn.join('|'));
+  H.check('до нажатия списка нет', await p.evaluate(() => !document.querySelector('.dup-l')));
+  await p.evaluate(() => [...document.querySelectorAll('#main button')].find((x) => x.textContent === 'Показать, где и кто').click());
+  const exp = await p.evaluate(() => ({ p: DB.people[3], a: DB.assign[2] }));
+  t = await p.evaluate(() => $('.dup-l').textContent.replace(/\s+/g, ' '));
+  H.check('проживающий: комната, имя, таб. №, даты обеих записей', t.includes('Проживающие: 1') && t.includes('комн. ' + exp.p.key.replace('|', '-')) && t.includes(exp.p.name + ' ' + exp.p.sur) && t.includes('таб. ' + exp.p.emp) && /удаляется повтор: 05\.12/.test(t), t.slice(0, 300));
+  H.check('закрепление: комната, имя, вахта', t.includes('Закрепления: 1') && t.includes('комн. ' + exp.a.key.replace('|', '-')) && t.includes(exp.a.name + ' ' + exp.a.sur) && /вахта A/.test(t), t);
+  H.check('бронь: комната, имя, даты', t.includes('Брони: 1') && t.includes('комн. A1-105') && t.includes('Bron Dublev') && /20\.12 → 25\.12/.test(t), t);
+  await p.evaluate(() => document.querySelector('.dup-l a').click()); await p.waitForTimeout(300);
+  t = await p.evaluate(() => [getComputedStyle($('#ov')).display, $('#md').textContent]);
+  H.check('нажатие на комнату открывает её карточку', t[0] !== 'none' && t[1].includes(exp.p.key.split('|')[1]), t[0]);
+  await p.evaluate(() => { closeM(); [...document.querySelectorAll('#main button')].find((x) => x.textContent === 'Скрыть').click(); });
+  H.check('«Скрыть» убирает список', await p.evaluate(() => !document.querySelector('.dup-l')));
+  H.check('нет ошибок JS', errs.length === 0 && C.errors.length === 0, errs.concat(C.errors).join(' | '));
+  console.log(`\nИтого: ${H.R.ok} ok / ${H.R.fail} fail`); await b.close(); process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });
