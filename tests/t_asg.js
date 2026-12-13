@@ -143,7 +143,11 @@ const ST = { turan: H.DATA + 'STAFF_TURAN.xlsx', permanent: H.DATA + 'STAFF_PERM
     await k.evaluate(() => closeM()); }
 
   H.section('«Заедет»: имя и дата в ячейке фамилии — бронь, а не жилец', 'permanent');
-  const pb = await H.open(B, 'permanent', 'index', 'board');
+  // даты в файле — 10/12, 11/12, 15/12, 19/12: раздел проверяется на 11.12.2026 (свой «компьютер» с остановленными
+  // часами браузера), иначе после 11 декабря брони с этих дат уже считаются прошедшими и тест ломается по календарю
+  const D = await H.computer(b, srv, 'D');
+  await D.clock.setFixedTime(new Date('2026-12-11T10:00:00'));
+  const pb = await H.open(D, 'permanent', 'index', 'board');
   await pb.evaluate(() => { DB.book = [{ id: 1, key: 'C1|1', name: 'Ivan', sur: 'Testov', from: '2026-12-20', to: '2026-12-25' }]; save(); }); await S2(pb);
   for (let i = 0; i < 2; i++) await adr(pb, 'permanent.xlsx', 500);
   t = await pb.evaluate(() => ({ b: DB.book.filter((x) => !x.co).map((x) => `${kd(x.key)} ${nm(x)} ${x.from} ${x.src || ''}`), live: DB.people.filter((x) => /@@N20@@|@@N19@@/.test(nm(x))).length,
@@ -181,6 +185,6 @@ const ST = { turan: H.DATA + 'STAFF_TURAN.xlsx', permanent: H.DATA + 'STAFF_PERM
   H.check('отправление без жильца — «нет в проживании»', /нет в проживании/.test(t.gh) && !/Выбрать/.test(t.gh), t.gh);
   await ep.screenshot({ path: require('path').join(__dirname, 'out', 'asg_enc.png') });
 
-  H.check('нет ошибок JS', !errs.length && ![A, B, V].some((c) => c.errors.length), errs.concat(A.errors, B.errors, V.errors).join('; ').slice(0, 600));
+  H.check('нет ошибок JS', !errs.length && ![A, B, V, D].some((c) => c.errors.length), errs.concat(A.errors, B.errors, V.errors, D.errors).join('; ').slice(0, 600));
   console.log(`\nИтого: ${H.R.ok} ok / ${H.R.fail} fail`); await b.close(); process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });
