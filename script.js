@@ -737,7 +737,8 @@ function roomCard(r, res, as, withBlock) {
     })
     .join('');
   const nc = typeof cmOpen === 'function' ? cmOpen(r.key) : 0;
-  const icons = (as ? ico('link', 'sm') : '') + (bk().some((b) => b.key == r.key) ? ico('cal', 'sm') : '') +
+  // закрепления: значок и их число — видно без открытия комнаты
+  const icons = (as ? `<span class="asc" title="Закреплений: ${as}">${ico('link', 'sm')}${as}</span>` : '') + (bk().some((b) => b.key == r.key) ? ico('cal', 'sm') : '') +
     (nc ? `<span class="cmb" title="Комментарии: ${nc}">${ico('msg', 'sm')}${nc}</span>` : '');
   const ns = uiRoomSt(r);
   return `<div class="rc ${n == 0 ? '' : n == 1 ? 'h' : 'f'}${ns ? ' ns' : ''}" onclick="openRoom('${r.key}')">
@@ -1418,19 +1419,33 @@ const rotWhen = (n) => (n === 0 ? 'сегодня' : n > 0 ? `через ${n} д
 const rotChip = (r) => (r ? `<span class="c ${r.n < 0 ? 'r' : r.n <= 2 ? 'y' : 'a'}" title="Ротация ${esc(r.rot)}, выехал ${fd(r.left)}">заезд ${fd(r.d)} · ${rotWhen(r.n)}</span>` : '');
 // ───────── ПОИСК ПО ФИО (подрядчики без табельного №) ─────────
 // Все, кого система знает: проживающие, недавно выехавшие (архив 10 дней), справочник, брони, рейтинг.
+// источники для поиска по ФИО — собираются один раз и хранятся, пока не изменились данные (DBV), список активных,
+// жильцы других городков или день; при 15+ тыс. сотрудников сборка на каждое нажатие клавиши «вешала» сайт
+let NS_C = null;
+const NS_PREP = new Map();                                 // разобранный текст для поиска — между пересборками
 function nameSources() {
+  const c = NS_C;
+  if (c && c.v === DBV && c.act === ACT.L && c.xc === XC.L && c.d === today() && c.P === DB.people) return c.out;
+  const out = nameSources0();
+  if (NS_PREP.size > 150000) NS_PREP.clear();
+  out.forEach((x) => { const t = nm(x) + ' ' + (x.f || '') + ' ' + x.emp + ' ' + x.comp; let w = NS_PREP.get(t); if (!w) NS_PREP.set(t, (w = uiPrep(t))); x.pre = w; });
+  NS_C = { v: DBV, act: ACT.L, xc: XC.L, d: today(), P: DB.people, out };
+  return out;
+}
+function nameSources0() {
   const out = [], seen = new Set(), live = new Set();
-  const nk = (x) => 'n' + nm(x).split(/\s+/).filter(Boolean).map(uiNrm).sort().join(' ');
+  // ключ ФИО считается один раз на запись (x._nk); при 30 тыс. записей это главная часть времени
+  const nk = (x) => x._nk || (x._nk = 'n' + nm(x).split(/\s+/).filter(Boolean).map(uiNrm).sort().join(' '));
   const add = (src, x, more) => {
     if (!x || !(x.name || x.sur)) return;
-    const e = normEmp(x.emp), n = nk(x);
+    const e = normEmp(x.emp), n = 'n' + nm(x).split(/\s+/).filter(Boolean).map(uiNrm).sort().join(' ');
     // кто сейчас живёт — не показываем ещё раз как «выехал», «рейтинг», «справочник» или «бронь»
     if (src !== 'live' && ((e && live.has('e' + e)) || live.has(n))) return;
     const id = (e ? 'e' + e : n) + '|' + (src === 'live' || src === 'xc' ? src + x.id : '');
     if (seen.has(id)) return;
     seen.add(id);
     if (src === 'live') { if (e) live.add('e' + e); live.add(n); }
-    out.push({ src, name: x.name || '', sur: x.sur || '', emp: x.emp || '', comp: x.comp || '', dept: x.dept || '', shift: x.shift || '', rot: x.rot, wk: x.wk, ...more });
+    out.push({ src, name: x.name || '', sur: x.sur || '', emp: x.emp || '', comp: x.comp || '', dept: x.dept || '', shift: x.shift || '', rot: x.rot, wk: x.wk, ...more, _nk: n, _e: e });
   };
   DB.people.forEach((p) => add('live', p, { p, key: p.key }));
   (DB.left || []).slice().reverse().forEach((p) => add('left', p, { gone: p.gone, key: p.key }));
@@ -1445,7 +1460,7 @@ function nameSources() {
   // жильцы других городков (кэш из облака) — чтобы переселить к себе
   (XC.L || []).forEach((p) => add('xc', p, { xt: p.xt, key: p.key }));
   const R = new Map(rotPlan().map((r) => [rotKey(r), r]));
-  out.forEach((x) => { if (x.src !== 'live' && x.src !== 'xc') x.rp = R.get(rotKey(x)); });
+  if (R.size) out.forEach((x) => { if (x.src !== 'live' && x.src !== 'xc') x.rp = R.get(x._e ? 'e' + x._e : x._nk || rotKey(x)); });
   return nfFix(out, nk);
 }
 // неполные записи (фамилии нет — ФИО целиком в «Имени», нет компании или таб. №) дополняются из записи того же человека,
@@ -1458,7 +1473,7 @@ function nfFix(out, nk) {
     if (x.src === 'live' || x.src === 'xc') return;
     const e = normEmp(x.emp), g = (e && G.get('e' + e)) || G.get(nk(x));
     if (!g || g === x) return;
-    if (!full(x)) { x.name = g.name; x.sur = g.sur; }
+    if (!full(x)) { x.name = g.name; x.sur = g.sur; delete x._nk; }
     x.comp = x.comp || g.comp; x.emp = x.emp || g.emp; x.dept = x.dept || g.dept; x.shift = x.shift || g.shift;
   });
   const seen = new Set(), withE = new Set(out.filter((x) => normEmp(x.emp)).map(nk));
@@ -1470,8 +1485,9 @@ function nfFix(out, nk) {
   });
 }
 function nameSearch(q) {
-  return nameSources().map((x) => ({ ...x, sc: uiFind(q, nm(x) + ' ' + (x.f || '') + ' ' + x.emp + ' ' + x.comp) }))
-    .filter((x) => x.sc).sort((a, b) => b.sc - a.sc || (a.src === 'live' ? -1 : 0));
+  const L = [];
+  for (const x of nameSources()) { const sc = uiFind(q, x.pre); if (sc) L.push({ ...x, sc }); }
+  return L.sort((a, b) => b.sc - a.sc || (a.src === 'live' ? -1 : 0));
 }
 function nfWhere(x) {
   return nfWhere0(x) + (x.rp ? ' ' + rotChip(x.rp) : '');
@@ -1855,16 +1871,28 @@ const nameIdx = () => { const m = new Map(); DB.people.forEach((p) => { const n 
 function asgEmp(a, ix) {
   if (a.emp) return a.emp;
   const n = nm(a).toLowerCase();
-  const L = n && (ix ? ix.get(n) || [] : DB.people.filter((p) => nm(p).toLowerCase() == n));
+  const L = n && (ix ? ix.get(n) || [] : peopleIx().byL.get(n) || []);
   const p = n && (L.find((p) => p.key == a.key) || L[0]);
   return (p && p.emp) || staffFor(a)?.e || '';
 }
 // компания закрепления (в ADR её нет): своя → тот же человек среди жильцов → справочник → список активных
+// индекс жильцов (по таб. №, по ФИО) — пересобирается, только когда меняются данные (DBV) или сам список
+let PIX = null;
+function peopleIx() {
+  if (PIX && PIX.P === DB.people && PIX.v === DBV && PIX.n === DB.people.length) return PIX;
+  const byE = new Map(), byK = new Map(), byL = new Map();
+  DB.people.forEach((x) => {
+    const e = normEmp(x.emp); if (e && !byE.has(e)) byE.set(e, x);
+    const k = nmK(nm(x)); if (k) (byK.get(k) || byK.set(k, []).get(k)).push(x);
+    const l = nm(x).toLowerCase(); if (l) (byL.get(l) || byL.set(l, []).get(l)).push(x);
+  });
+  return (PIX = { P: DB.people, v: DBV, n: DB.people.length, byE, byK, byL });
+}
 function asgComp(a) {
   if (!a) return '';
   if (a.comp) return a.comp;
-  const e = normEmp(asgEmp(a)), k = nmK(nm(a));
-  const p = DB.people.find((x) => (e && normEmp(x.emp) === e) || (k && nmK(nm(x)) === k && (!e || !x.emp)));
+  const e = normEmp(asgEmp(a)), k = nmK(nm(a)), X = peopleIx();
+  const p = (e && X.byE.get(e)) || (k && (X.byK.get(k) || []).find((x) => !e || !x.emp));
   if (p && p.comp) return p.comp;
   const s = (e && staffByEmp(e)) || null, f = s ? null : staffFor(a);
   if (s && s.comp) return s.comp;
@@ -3527,7 +3555,8 @@ function runSearch() {
     if (b && r.b != b) return;
     if (uiRoomSt(r)) return void nsN++;           // уборка / ремонт — не предлагаем
     const res = I[r.key] || [],
-      busy = res.filter((p) => !p.out || p.out >= f),
+      // занимает место: без даты выезда, выезжает не раньше выбранной даты или уже просрочил выезд, но ещё не выселен
+      busy = res.filter((p) => !p.out || p.out >= f || p.out < today()),
       fr = 2 - busy.length - bk().filter((x) => x.key === r.key && x.from <= f && x.to >= f).length;
     if (fr < (full ? 2 : 1)) return;
     L.push({ r, fr, res, as: A[r.key] || [], m: d && r.dept == d ? 0 : d && !r.dept ? 1 : 2 });

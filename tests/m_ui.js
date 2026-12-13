@@ -67,15 +67,15 @@ const med = (a) => { const s = [...a].sort((x, y) => x - y); return s[Math.floor
 
     section('Интерфейс: поиск в шапке', camp);
     const who = await p.evaluate(() => DB.people.find((x) => x.sur && x.sur.length > 3));
-    await p.fill('#q', who.sur.slice(0, 5)); await p.waitForTimeout(200);
+    await p.fill('#q', who.sur.slice(0, 5)); await p.waitForTimeout(450);
     const sr = await p.evaluate(() => ({ title: $('#ptitle').textContent, n: document.querySelectorAll('#main [onclick*="openRoom"]').length, txt: $('#main').innerText.slice(0, 20000) }));
     check(`Поиск «${who.sur.slice(0, 5)}» в шапке показывает результаты и нужного человека`, sr.title === 'Результаты поиска' && sr.txt.includes(who.sur), `${sr.n} совпадений`);
-    await p.fill('#q', ''); await p.waitForTimeout(200);
+    await p.fill('#q', ''); await p.waitForTimeout(450);
     check('Очистка поиска возвращает обычную страницу блока', /^Блок/.test(await p.textContent('#ptitle')));
-    await p.fill('#q', 'zzqqxx12345'); await p.waitForTimeout(200);
+    await p.fill('#q', 'zzqqxx12345'); await p.waitForTimeout(450);
     const nf = await p.evaluate(() => $('#main').innerText.replace(/\s+/g, ' ').trim());
     check('Поиск без совпадений показывает понятное сообщение, а не пустой экран', /ничего не найдено|не найден/i.test(nf), nf.slice(0, 160));
-    await p.fill('#q', ''); await p.waitForTimeout(150);
+    await p.fill('#q', ''); await p.waitForTimeout(400);
 
     section('Интерфейс: Enclosement', camp);
     // как у пользователя: Enclosement открывается из меню «Проживания» (вкладки связаны), в тестовой папке подставляем страницы городка

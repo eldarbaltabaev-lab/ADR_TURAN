@@ -12,7 +12,7 @@ function load() {
   try { Object.assign(DB, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) {}
   DB.enc = DB.enc || []; DB.book = DB.book || [];
 }
-const save = () => { if (window.sbRole === 'viewer') { if (window.sbRevert) sbRevert(); else load(); toast('Режим просмотра: изменять данные нельзя'); return; } try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch (e) { alert('⚠ Не удалось сохранить данные (память браузера переполнена). Скачайте резервную копию в «Проживание → Данные».'); } if (window.sbPush) sbPush(); };
+const save = () => { ES_C = null; if (window.sbRole === 'viewer') { if (window.sbRevert) sbRevert(); else load(); toast('Режим просмотра: изменять данные нельзя'); return; } try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch (e) { alert('⚠ Не удалось сохранить данные (память браузера переполнена). Скачайте резервную копию в «Проживание → Данные».'); } if (window.sbPush) sbPush(); };
 const mut = (fn) => { load(); fn(); save(); render(); };
 const iso = (d) => new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 const today = () => uiOpDay();                     // рабочий день: меняется только кнопкой «Закрыть отчёт»
@@ -217,7 +217,19 @@ function lookup() {
   toast('Данные подставлены: ' + full(p));
 }
 // поиск по ФИО в «Добавить вручную»: проживающие, недавно выехавшие, справочник, брони, рейтинг
+// кэш: список и разобранный текст для поиска пересобираются, только когда сменились сами данные
+let ES_C = null;
+const ES_PREP = new Map();
 function encSources() {
+  const c = ES_C;
+  if (c && c.P === DB.people && c.St === DB.staff && c.Lf === DB.left && c.B === DB.book && c.R === DB.rating) return c.out;
+  const out = encSources0();
+  if (ES_PREP.size > 150000) ES_PREP.clear();
+  out.forEach((x) => { const t = full(x) + ' ' + (x.f || '') + ' ' + x.emp + ' ' + x.comp; let w = ES_PREP.get(t); if (!w) ES_PREP.set(t, (w = uiPrep(t))); x.pre = w; });
+  ES_C = { P: DB.people, St: DB.staff, Lf: DB.left, B: DB.book, R: DB.rating, out };
+  return out;
+}
+function encSources0() {
   const out = [], seen = new Set();
   const add = (src, x, more) => {
     if (!x || !(x.name || x.sur)) return;
@@ -244,7 +256,9 @@ function encWhere(x) {
 function encFind() {
   const q = $('#nf-a').value.trim(), box = $('#nf-a-r');
   if (q.length < 2) { box.innerHTML = ''; return; }
-  const L = (S.nf = encSources().map((x) => ({ ...x, sc: uiFind(q, full(x) + ' ' + (x.f || '') + ' ' + x.emp + ' ' + x.comp) })).filter((x) => x.sc).sort((a, b) => b.sc - a.sc).slice(0, 8));
+  const F = [];
+  for (const x of encSources()) { const sc = uiFind(q, x.pre); if (sc) F.push({ ...x, sc }); }
+  const L = (S.nf = F.sort((a, b) => b.sc - a.sc).slice(0, 8));
   box.innerHTML = L.map((x, i) => { const rt = rtGet(DB, x); return `<button class="nf-i" onclick="encPick(${i})"><span><b>${esc(full(x))}</b>${x.f ? ` <span class="mu">${esc(x.f)}</span>` : ''}<br><span class="mu">${[x.emp && 'таб. ' + esc(x.emp), esc(x.comp)].filter(Boolean).join(' · ') || 'компания не указана'}</span></span>${encWhere(x)}${rt?.s ? `<span class="c ${rt.s <= 2 ? 'r' : 'g'}">★ ${rt.s}/5</span>` : ''}</button>`; }).join('')
     || '<div class="mu" style="padding:8px 2px">Никого не найдено — заполните данные вручную</div>';
 }
@@ -939,7 +953,7 @@ function saveEnc(id) {
 // обновление экрана, когда из облака пришли чужие изменения (sync.js)
 // рабочий день сменили («Закрыть отчёт» на другом компьютере) — кто смотрел текущий день, переходит на новый
 // (данные в памяти синхронизация уже обновила — с диска не перечитываем: запись на диск идёт чуть позже)
-window.onSbData = () => { DB.enc = DB.enc || []; DB.book = DB.book || []; encDayCheck(); render(); };
+window.onSbData = () => { ES_C = null; DB.enc = DB.enc || []; DB.book = DB.book || []; encDayCheck(); render(); };
 render();
 // вкладка EUSS (euss.js): если страница городка подключает скрипты сама и euss.js в списке нет — догружаем рядом с enclosement.js
 (function () {
