@@ -1966,7 +1966,7 @@ function asgComp(a) {
   const e = normEmp(asgEmp(a)), k = nmK(nm(a)), X = peopleIx();
   const p = (e && X.byE.get(e)) || (k && (X.byK.get(k) || []).find((x) => !e || !x.emp));
   if (p && p.comp) return p.comp;
-  const s = (e && staffByEmp(e)) || null, f = s ? null : staffFor(a);
+  const s = (e && staffByEmp(e)) || null, f = s ? null : staffFor(a, true);
   if (s && s.comp) return s.comp;
   if (f && f.c) return f.c;
   const x = (e && actByEmp(e)) || null;
@@ -2232,13 +2232,16 @@ function staffByEmp(emp) {
 // сотрудник справочника для закрепления / жильца без таб. № (по имени и комнате)
 // латиница по-разному: Yelik / Elik, Zhanna / Janna, Aidarbek / Aydarbek — грубый ключ, только для сверки внутри одной комнаты
 const nmLoose = (x) => nmK(x).replace(/ye/g, 'e').replace(/yu/g, 'u').replace(/ya/g, 'a').replace(/kh/g, 'h').replace(/zh|dzh|j/g, 'j').replace(/iy|y/g, 'i').replace(/(.)\1+/g, '$1').split(' ').sort().join(' ');
-function staffFor(a) {
+// loose — ещё и разная латиница в той же комнате (только для компании: таб. № по такой сверке не подставляется)
+let STK = null;
+function staffFor(a, loose) {
   const k = nmK(nm(a));
   if (!k) return null;
   const L = staffIx().byN.get(k) || [];
   const s = L.find((s) => s.k === a.key) || (L.length === 1 ? L[0] : null);
-  if (s || !a.key) return s;
-  const lk = nmLoose(nm(a)), R = (DB.staff || []).filter((x) => x.k === a.key && nmLoose(x.n + ' ' + x.s) === lk);
+  if (s || !loose || !a.key) return s;
+  if (!STK || STK.A !== DB.staff) { const m = new Map(); (DB.staff || []).forEach((x) => { if (x.k) { if (!m.has(x.k)) m.set(x.k, []); m.get(x.k).push(x); } }); STK = { A: DB.staff, m }; }
+  const lk = nmLoose(nm(a)), R = (STK.m.get(a.key) || []).filter((x) => nmLoose(x.n + ' ' + x.s) === lk);
   return R.length === 1 ? R[0] : null;
 }
 
