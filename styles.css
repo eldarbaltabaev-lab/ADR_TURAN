@@ -395,6 +395,8 @@ body.solo main { margin: 0 auto; padding: 28px 40px 64px }
 .dup:hover { background: #f7d4d4 }
 .dup svg.i.sm { width: 13px; height: 13px }
 .cmb { display: inline-flex; align-items: center; gap: 2px; color: var(--yl); font-size: 12px; font-weight: 500 }
+/* закрепления комнаты: значок и число */
+.asc { display: inline-flex; align-items: center; gap: 2px; color: var(--ac); font-size: 12px; font-weight: 600 }
 .chk { display: inline-flex; align-items: center; gap: 8px; height: 38px; cursor: pointer; font-size: 14px; color: var(--tx2); white-space: nowrap }
 .matrix-table th.clk { cursor: pointer }
 .matrix-table th.clk:hover { color: var(--ac) }
