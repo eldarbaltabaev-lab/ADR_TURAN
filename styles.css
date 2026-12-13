@@ -703,3 +703,6 @@ body.own { display: block; padding: 0 }
 .own-r { flex-wrap: wrap } .own-r .ctl-f { max-width: none }
 .own-r .own-l { flex-basis: 100%; margin: 2px 0 0 32px; max-height: 320px }
 .own-col { display: flex; flex-direction: column; gap: 16px } .own-col .card { margin: 0 }
+.dup-l { margin-top: 10px; max-height: 360px; overflow: auto; font-size: 13px }
+.dup-g + .dup-g { margin-top: 10px }
+.dup-i { padding: 6px 0; border-bottom: 1px dashed var(--bd) } .dup-i .mu { font-size: 12px }
