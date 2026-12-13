@@ -71,6 +71,8 @@ svg.i.sm { width: 15px; height: 15px }
 #side nav button.on { background: var(--ac-s); color: var(--ac); font-weight: 500 }
 #side nav button.on svg { color: var(--ac) }
 #side nav button .ext { margin-left: auto; opacity: .5 }
+#side nav button .nb { margin-left: auto; min-width: 20px; padding: 0 6px; border-radius: var(--r-sm); background: var(--ac); color: #fff; font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums }
+#side nav button .nb.late { background: var(--rd) }
 
 .app { margin-left: var(--side); min-height: 100vh; display: flex; flex-direction: column }
 .top {
