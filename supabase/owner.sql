@@ -127,6 +127,140 @@ end $$;
 revoke all on function public.owner_stats() from public, anon;
 grant execute on function public.owner_stats() to authenticated;
 
+-- 6а. Сервер изнутри (вкладка «Сервер» кабинета): база, таблицы, индексы, запросы, подключения, настройки,
+-- безопасность (RLS), realtime, хранилище файлов, медленные запросы. Каждый раздел отдельно: если какой-то
+-- недоступен на тарифе — остальные всё равно приходят. Только владельцу.
+create or replace function public.owner_server() returns jsonb
+language plpgsql security definer set search_path = public, auth, storage, extensions as $$
+declare r jsonb := '{}'::jsonb; x jsonb;
+begin
+  if not public.is_owner() then raise exception 'Только владелец'; end if;
+  begin
+    select jsonb_build_object('db', current_database(), 'size', pg_database_size(current_database()), 'ver', version(),
+      'start', pg_postmaster_start_time(), 'now', now(), 'tz', current_setting('TimeZone'),
+      'xid_age', (select age(datfrozenxid) from pg_database where datname = current_database())) into x;
+    r := r || jsonb_build_object('db', x);
+  exception when others then r := r || jsonb_build_object('db_err', sqlerrm); end;
+  begin
+    select to_jsonb(d) - 'datid' - 'datname' into x from pg_stat_database d where datname = current_database();
+    r := r || jsonb_build_object('dbstat', x);
+  exception when others then r := r || jsonb_build_object('dbstat_err', sqlerrm); end;
+  begin
+    select coalesce(jsonb_agg(jsonb_build_object('t', c.relname, 'total', pg_total_relation_size(c.oid), 'table', pg_relation_size(c.oid),
+        'idx', pg_indexes_size(c.oid), 'live', s.n_live_tup, 'dead', s.n_dead_tup, 'seq', s.seq_scan, 'iscan', s.idx_scan,
+        'ins', s.n_tup_ins, 'upd', s.n_tup_upd, 'del', s.n_tup_del, 'vac', greatest(s.last_vacuum, s.last_autovacuum),
+        'an', greatest(s.last_analyze, s.last_autoanalyze), 'rls', c.relrowsecurity,
+        'pol', (select count(*) from pg_policies p where p.schemaname = 'public' and p.tablename = c.relname),
+        'rt', exists (select 1 from pg_publication_tables pt where pt.pubname = 'supabase_realtime' and pt.schemaname = 'public' and pt.tablename = c.relname))
+        order by pg_total_relation_size(c.oid) desc), '[]'::jsonb)
+      into x from pg_class c join pg_namespace n on n.oid = c.relnamespace left join pg_stat_user_tables s on s.relid = c.oid
+      where n.nspname = 'public' and c.relkind = 'r';
+    r := r || jsonb_build_object('tables', x);
+  exception when others then r := r || jsonb_build_object('tables_err', sqlerrm); end;
+  begin
+    select coalesce(jsonb_agg(jsonb_build_object('i', s.indexrelname, 't', s.relname, 'size', pg_relation_size(s.indexrelid), 'scans', s.idx_scan) order by pg_relation_size(s.indexrelid) desc), '[]'::jsonb)
+      into x from pg_stat_user_indexes s where s.schemaname = 'public';
+    r := r || jsonb_build_object('indexes', x);
+  exception when others then r := r || jsonb_build_object('indexes_err', sqlerrm); end;
+  begin
+    select coalesce(jsonb_agg(jsonb_build_object('pid', a.pid, 'user', a.usename, 'app', a.application_name, 'state', a.state,
+        'since', coalesce(a.query_start, a.backend_start), 'wait', a.wait_event_type, 'q', left(a.query, 300), 'backend', a.backend_type) order by a.query_start nulls last), '[]'::jsonb)
+      into x from pg_stat_activity a where a.datname = current_database() and a.pid <> pg_backend_pid();
+    r := r || jsonb_build_object('activity', x, 'locks_wait', (select count(*) from pg_locks where not granted),
+      'conn_max', current_setting('max_connections')::int);
+  exception when others then r := r || jsonb_build_object('activity_err', sqlerrm); end;
+  begin
+    select coalesce(jsonb_agg(jsonb_build_object('n', name, 'v', setting, 'u', unit)), '[]'::jsonb) into x from pg_settings
+      where name in ('max_connections', 'shared_buffers', 'work_mem', 'maintenance_work_mem', 'effective_cache_size', 'statement_timeout',
+        'idle_in_transaction_session_timeout', 'max_wal_size', 'autovacuum', 'TimeZone', 'server_version', 'ssl');
+    r := r || jsonb_build_object('settings', x);
+  exception when others then r := r || jsonb_build_object('settings_err', sqlerrm); end;
+  begin
+    select coalesce(jsonb_agg(jsonb_build_object('n', extname, 'v', extversion) order by extname), '[]'::jsonb) into x from pg_extension;
+    r := r || jsonb_build_object('ext', x);
+  exception when others then null; end;
+  begin
+    select coalesce(jsonb_agg(jsonb_build_object('n', p.proname, 'def', p.prosecdef) order by p.proname), '[]'::jsonb) into x
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public';
+    r := r || jsonb_build_object('funcs', x);
+    select coalesce(jsonb_agg(jsonb_build_object('n', t.tgname, 't', c.relname) order by c.relname), '[]'::jsonb) into x
+      from pg_trigger t join pg_class c on c.oid = t.tgrelid join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and not t.tgisinternal;
+    r := r || jsonb_build_object('triggers', x);
+  exception when others then null; end;
+  begin
+    execute $q$select coalesce(jsonb_agg(jsonb_build_object('b', bucket_id, 'n', n, 'size', sz)), '[]'::jsonb) from
+      (select bucket_id, count(*) n, sum(coalesce((metadata->>'size')::bigint, 0)) sz from storage.objects group by bucket_id) s$q$ into x;
+    r := r || jsonb_build_object('storage', x);
+  exception when others then r := r || jsonb_build_object('storage', '[]'::jsonb); end;
+  begin
+    execute $q$select coalesce(jsonb_agg(jsonb_build_object('q', left(query, 300), 'calls', calls, 'ms', round(total_exec_time::numeric, 1),
+        'mean', round(mean_exec_time::numeric, 2), 'rows', rows) order by total_exec_time desc), '[]'::jsonb)
+      from (select * from extensions.pg_stat_statements where dbid = (select oid from pg_database where datname = current_database())
+        order by total_exec_time desc limit 15) s$q$ into x;
+    r := r || jsonb_build_object('slow', x);
+  exception when others then r := r || jsonb_build_object('slow_err', sqlerrm); end;
+  begin
+    execute $q$select coalesce(jsonb_agg(jsonb_build_object('e', lower(u.email), 'created', s.created_at, 'upd', coalesce(to_jsonb(s)->>'refreshed_at', s.updated_at::text),
+        'ua', to_jsonb(s)->>'user_agent', 'ip', to_jsonb(s)->>'ip') order by coalesce(to_jsonb(s)->>'refreshed_at', s.updated_at::text) desc), '[]'::jsonb)
+      from auth.sessions s join auth.users u on u.id = s.user_id$q$ into x;
+    r := r || jsonb_build_object('sessions', x);
+  exception when others then r := r || jsonb_build_object('sessions_err', sqlerrm); end;
+  begin
+    select coalesce(jsonb_agg(jsonb_build_object('e', lower(email), 'until', banned_until)), '[]'::jsonb) into x from auth.users where banned_until > now();
+    r := r || jsonb_build_object('banned', x);
+  exception when others then null; end;
+  return r;
+end $$;
+revoke all on function public.owner_server() from public, anon;
+grant execute on function public.owner_server() to authenticated;
+
+-- 6б. Управление аккаунтами: завершить все входы, заблокировать / разблокировать. Владельца — нельзя.
+create or replace function public.owner_kick(p_email text) returns integer
+language plpgsql security definer set search_path = public, auth as $$
+declare uid uuid; n integer := 0; e text := lower(trim(coalesce(p_email, '')));
+begin
+  if not public.is_owner() then raise exception 'Только владелец'; end if;
+  if exists (select 1 from public.owner where id = e) then raise exception 'Входы владельца так не завершаются'; end if;
+  select id into uid from auth.users where lower(email) = e limit 1;
+  if uid is null then raise exception 'Нет такого аккаунта: %', e; end if;
+  delete from auth.sessions where user_id = uid; get diagnostics n = row_count;
+  begin delete from auth.refresh_tokens where user_id = uid::text; exception when others then null; end;
+  return n;
+end $$;
+create or replace function public.owner_ban(p_email text, p_days integer) returns text
+language plpgsql security definer set search_path = public, auth as $$
+declare uid uuid; e text := lower(trim(coalesce(p_email, '')));
+begin
+  if not public.is_owner() then raise exception 'Только владелец'; end if;
+  if exists (select 1 from public.owner where id = e) then raise exception 'Владельца заблокировать нельзя'; end if;
+  select id into uid from auth.users where lower(email) = e limit 1;
+  if uid is null then raise exception 'Нет такого аккаунта: %', e; end if;
+  if coalesce(p_days, 0) <= 0 then
+    update auth.users set banned_until = null where id = uid;
+    return 'unbanned';
+  end if;
+  update auth.users set banned_until = now() + make_interval(days => p_days) where id = uid;
+  delete from auth.sessions where user_id = uid;
+  begin delete from auth.refresh_tokens where user_id = uid::text; exception when others then null; end;
+  return 'banned';
+end $$;
+revoke all on function public.owner_kick(text) from public, anon;
+revoke all on function public.owner_ban(text, integer) from public, anon;
+grant execute on function public.owner_kick(text) to authenticated;
+grant execute on function public.owner_ban(text, integer) to authenticated;
+
+-- 6в. Объявление для всех пользователей (полоса вверху сайта во всех городках). Читают все, меняет только владелец.
+create table if not exists public.sys (id text primary key, data jsonb not null default '{}'::jsonb, updated_at timestamptz default now());
+alter table public.sys enable row level security;
+drop policy if exists sys_read on public.sys;
+drop policy if exists sys_ins on public.sys;
+drop policy if exists sys_upd on public.sys;
+drop policy if exists sys_del on public.sys;
+create policy sys_read on public.sys for select to authenticated using (true);
+create policy sys_ins on public.sys for insert to authenticated with check (public.is_owner());
+create policy sys_upd on public.sys for update to authenticated using (public.is_owner()) with check (public.is_owner());
+create policy sys_del on public.sys for delete to authenticated using (public.is_owner());
+
 -- 7. Назначить владельца: впишите почту, с которой входите на сайт (маленькими буквами), и имя
 insert into public.owner (id, data) values ('ВАША_ПОЧТА@example.com', '{"name": "Владелец"}')
 on conflict (id) do update set data = excluded.data;

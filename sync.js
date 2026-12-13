@@ -533,6 +533,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
   async function bootRun(silent) {
     badge('load');
     await loadAdmins();
+    loadNotice();
     const localHas0 = (DB.people && DB.people.length) || Object.keys(DB.rooms || {}).length;
     if (hasTs && localHas0 && lsGet(LS_SYNC) === '1' && lsGet(LS_DIRTY) !== '1' && Object.keys(TS).length) {
       try {
@@ -809,6 +810,31 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
     if (error) throw new Error(/does not exist|PGRST202|Could not find the function/i.test(error.message || '') ? 'NOFN' : error.message);
     return data;
   };
+  // объявление владельца (supabase/owner.sql, таблица sys, id 'notice') — полоса вверху у всех; «×» скрывает до нового текста
+  let noticeOff = false;
+  async function loadNotice() {
+    if (!sb || noticeOff) return;
+    let v = null;
+    try {
+      const { data, error } = await sb.from('sys').select('id,data').eq('id', 'notice');
+      if (error) { if (/relation|does not exist|PGRST205|schema cache/i.test(error.message || '')) noticeOff = true; return; }
+      v = data && data[0] && data[0].data;
+    } catch (e) { return; }
+    showNotice(v);
+  }
+  function showNotice(v) {
+    let el = document.getElementById('sys-notice');
+    const key = v && v.on && v.text ? hsh(v.text + '|' + (v.at || '')) : '';
+    if (!key || lsGet('adr-notice-x') === key) { if (el) el.remove(); return; }
+    if (!el) { el = document.createElement('div'); el.id = 'sys-notice'; document.body.prepend(el); }
+    el.className = v.lv === 'warn' || v.lv === 'bad' ? v.lv : '';
+    el.textContent = v.text;
+    const x = document.createElement('button'); x.type = 'button'; x.title = 'Скрыть'; x.textContent = '×';
+    x.onclick = () => { lsSet('adr-notice-x', key); el.remove(); };
+    el.appendChild(x);
+  }
+  window.sbNotice = loadNotice;
+  setInterval(() => { if (ready) loadNotice(); }, 120000);
   // журнал ошибок со всех компьютеров (supabase/owner.sql, таблица errlog) — его видит владелец в своём кабинете.
   // Не больше 30 записей за открытие страницы; таблицы нет — молча ничего не отправляем.
   let errOff = false, errSent = 0;

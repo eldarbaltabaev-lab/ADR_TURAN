@@ -73,7 +73,7 @@ class Server {
     if (op.k === 'rpc') {
       const f = this.rpcs && this.rpcs[op.fn];
       if (!f) return { data: null, error: { message: `Could not find the function public.${op.fn}` } };
-      return { data: f(page), error: null };
+      return { data: f(page, op.args || {}), error: null };
     }
     return { error: { message: 'unknown op' } };
   }

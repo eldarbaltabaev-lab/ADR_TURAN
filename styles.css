@@ -719,3 +719,10 @@ body.own { display: block; padding: 0 }
 .own-sep { width: 1px; height: 24px; background: var(--bd); margin: 0 6px }
 .own-big { max-height: 70vh } .own-t td.bad { color: var(--rd); font-weight: 600 }
 .own-t thead th { position: sticky; top: 0; background: var(--sf); z-index: 1 }
+.own-spark { display: flex; align-items: flex-end; gap: 3px; height: 44px; padding-top: 4px } .own-spark i { flex: 1; max-width: 14px; background: var(--ac); border-radius: 2px 2px 0 0; opacity: .8 }
+.own-acts { white-space: nowrap } .own-acts .b + .b { margin-left: 4px }
+.own-t tr.own-ban td { background: rgba(220, 60, 60, .06) }
+/* объявление владельца для всех пользователей (sys → notice) */
+#sys-notice { position: sticky; top: 0; z-index: 70; padding: 9px 16px; font-size: 14px; font-weight: 500; text-align: center; background: #e7f0fb; color: #123a6b; border-bottom: 1px solid #b9d1ee; white-space: pre-wrap }
+#sys-notice.warn { background: #fff6dc; color: #6b4a00; border-color: #f0d68a } #sys-notice.bad { background: #fde8e8; color: #8a1c1c; border-color: #f2b8b8 }
+#sys-notice button { margin-left: 10px; background: none; border: 0; color: inherit; cursor: pointer; font-size: 16px; line-height: 1; opacity: .7 }

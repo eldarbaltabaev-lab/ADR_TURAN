@@ -1637,13 +1637,17 @@ function roomTabBook(r, key, res) {
   );
 }
 function roomTabAssign(r, key, res, as) {
+  const live = asgLiveIx();
   return (
     (as.length
       ? `<div class="lst">${as.map((a) => {
-          const here = res.some((p) => nm(p).toLowerCase() == nm(a).toLowerCase());
+          // где человек живёт на самом деле (по таб. № или ФИО): здесь, в другой комнате или нигде
+          const lp = live(a), here = (lp && lp.key === key) || res.some((p) => nm(p).toLowerCase() == nm(a).toLowerCase());
+          const away = !here && lp && lp.key !== key ? lp : null;
           const emp = asgEmp(a), co = asgComp(a);
           return `<div class="it">${shB(a.shift)}<b>${esc(nm(a))}</b>${emp ? `<span class="mu">таб. № ${esc(emp)}</span>` : ''}${co ? `<span class="mu">${esc(co)}</span>` : ''}<span style="margin-left:auto"></span>${
             here ? '<span class="c g">живёт здесь</span>'
+            : away ? `<span class="c y asg-away" title="Закреплён здесь, но по факту живёт в другой комнате">живёт в <a href="#" onclick="event.preventDefault();openRoom('${away.key}')">${kd(away.key)}</a></span>${canEdit() && res.length < 3 ? `<button class="b s p" title="Переселить в закреплённую комнату" onclick="asgRelo(${a.id})">Переселить сюда</button>` : ''}`
             : res.length < 2 ? `<button class="b s p" onclick="fillIn('${qa(a.name)}','${qa(a.sur)}','${a.shift}','${qa(emp)}','${qa(co)}')">Заселить</button>` : ''
           }<button class="b s d ic" title="Снять закрепление" onclick="delA(${a.id})">${ico('x', 'sm')}</button></div>`;
         }).join('')}</div>`
@@ -1829,6 +1833,13 @@ function inStay(p) {
   const rot = (p.rot || profGet(DB, p)?.rot);
   if (rot && $('#fo')) $('#fo').value = addDays(today(), uiRotDays(rot));
 }
+// закреплённый живёт в другой комнате → переселяем его запись сюда (без второго заселения)
+function asgRelo(id) {
+  const a = DB.assign.find((x) => x.id == id), p = a && asgLiveIx()(a);
+  if (!p) return toast('Не нашли, где живёт этот человек');
+  if (p.key === a.key) return toast(nm(p) + ' уже живёт в этой комнате');
+  return askMove(p, a.key);
+}
 function fillIn(n, u, s, e, c) {
   S.mt = 'in';
   if (S.open) openRoom(S.open);
@@ -1888,6 +1899,14 @@ async function doIn(key) {
   // табельный уже живёт в лагере — не заселяем второй раз, а предлагаем переселить
   const lives = p.emp && DB.people.find((x) => normEmp(x.emp) === normEmp(p.emp));
   if (lives) return lives.key === key ? toast(nm(lives) + ' уже живёт в этой комнате') : askMove(lives, key);
+  // без таб. № (у него или у жильца) — тот же человек по ФИО: тоже предлагаем переселить, а не заселять второй раз
+  const same = DB.people.filter((x) => nmK(nm(x)) === nmK(nm(p)) && (!p.emp || !x.emp));
+  if (same.length === 1) {
+    if (same[0].key === key) return toast(nm(same[0]) + ' уже живёт в этой комнате');
+    const mv = await askMove(same[0], key);
+    if (!mv) toast('Не заселён. Если это другой человек с тем же ФИО — укажите таб. №');
+    return mv;
+  }
   const n0 = DB.people.filter((x) => x.key == key).length;
   if (n0 >= 3) return toast('В комнате уже трое — сначала выселите жильца');
   if (n0 >= 2 && !(await uiDialog({ title: 'Заселить третьим?', ok: 'Заселить третьим', danger: true,

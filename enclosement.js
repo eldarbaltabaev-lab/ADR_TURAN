@@ -904,14 +904,15 @@ function doArrive(id, k, third) {
     ${stayField('ar-st', ep, DB, { id: 'ar-out', from: f })}
     <div class="grid2" style="margin-top:12px"><label class="fld"><span>Дата выезда${rot0 ? ` <span class="mu">· по ротации ${esc(rot0)}</span>` : ''}</span><input type="date" id="ar-out" value="${e.out || (rot0 ? uiAddDays(f, uiRotDays(rot0)) : '')}"></label></div>
     ${rtField('ar-rt', rtGet(DB, e))}
+    <label class="fld" style="margin-top:12px"><span>Комментарий</span><input id="ar-cmt" placeholder="Например: не взял ключи" maxlength="200"></label>
     <div class="mf"><button class="b" onclick="closePicker()">Отмена</button><button class="b ${bad || ns ? 'd' : 'p'}" onclick="arriveGo(${id},'${k}',${!!third})">${ico('check', 'sm')}${bad || ns ? 'Всё равно заселить' : 'Заселить'}</button></div></div>`);
 }
 function arriveGo(id, k, third) {
-  const v = rtRead('ar-rt'), st = stayRead('ar-st'), out = ($('#ar-out') || {}).value || '';
+  const v = rtRead('ar-rt'), st = stayRead('ar-st'), out = ($('#ar-out') || {}).value || '', cmt = (($('#ar-cmt') || {}).value || '').trim();
   closePicker();
-  doArriveNow(id, k, third, v, st, out);
+  doArriveNow(id, k, third, v, st, out, cmt);
 }
-function doArriveNow(id, k, third, v, st, out) {
+function doArriveNow(id, k, third, v, st, out, cmt) {
   let np = null;
   mut(() => {
     const e = DB.enc.find((x) => x.id == id), r = DB.rooms[k];
@@ -921,13 +922,14 @@ function doArriveNow(id, k, third, v, st, out) {
     if (n >= 2 && !(ar && ar.key === k)) return toast('Третьим можно заселять только в закреплённую комнату');
     const p = { id: newId(), key: k, name: e.name, sur: e.sur, emp: e.emp, comp: e.comp, dept: r.dept || '', shift: ar ? ar.shift : '', in: e.date, out: out || e.out || '', third: n >= 2 };
     staySet(DB, p, st);
+    if (cmt) p.cmt = cmt;                                  // комментарий при заселении («не взял ключи») — как в «Проживании»
     p.at = new Date().toISOString();
     if (out) e.out = out;
     DB.people.push(p); np = p; e.pid = p.id; e.block = r.b; e.room = String(r.n); e.done = true;
     if (ar && ar.a && e.emp && !ar.a.emp) ar.a.emp = e.emp;                         // запоминаем табельный № в закреплении
     DB.book = DB.book.filter((b) => !(b.key === k && same(b, e)));
     if (rtSet(DB, p, v)) log('Рейтинг', `${full(p)}: ${v.s}/5 (при заселении)`);
-    log('Заселение (Enclosement)', `${full(e)} → ${k}${p.third ? ' (третьим)' : ''}${p.rot ? ', ротация ' + p.rot : ''}`);
+    log('Заселение (Enclosement)', `${full(e)} → ${k}${p.third ? ' (третьим)' : ''}${p.rot ? ', ротация ' + p.rot : ''}${p.cmt ? ', комментарий: ' + p.cmt : ''}`);
     toast('Заселён в ' + kd(k) + (p.third ? ' третьим' : ''));
   });
   if (np) uiXMove(np);
