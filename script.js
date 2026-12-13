@@ -11,6 +11,7 @@ try {
 } catch (e) {}
 const save = () => {
   DBV++;
+  try { NS_LV++; } catch (e) {}
   if (window.sbRole === 'viewer') return roRevert(); // режим просмотра
   try {
     localStorage.setItem(CAMP.ls, JSON.stringify(DB));
@@ -18,6 +19,7 @@ const save = () => {
     alert('⚠ Не удалось сохранить данные (память браузера переполнена). Скачайте резервную копию: Данные → Резервная копия.');
   }
   if (window.sbPush) sbPush(); // отправка в облако (sync.js)
+  try { nsWarm(); } catch (e) {}
 };
 const S = {
   page: 'dashboard',
@@ -1290,7 +1292,7 @@ function board() {
   // глобальный поиск из шапки
   if (q) {
     const L = DB.people
-      .map((p) => [p, uiFind(q, nm(p) + ' ' + p.emp + ' ' + p.key + ' ' + kd(p.key) + ' ' + p.dept + ' ' + p.comp)])
+      .map((p) => [p, uiFind(q, nsPrep(nm(p) + ' ' + p.emp + ' ' + p.key + ' ' + kd(p.key) + ' ' + p.dept + ' ' + p.comp))])
       .filter((x) => x[1]).sort((a, b) => b[1] - a[1]).map((x) => x[0])
       .slice(0, 200);
     // не проживают сейчас: справочник, недавно выехавшие, брони, рейтинг — для подрядчиков без таб. №
@@ -1298,7 +1300,7 @@ function board() {
     // жильцы других городков (из облака, кэш 2 минуты)
     const xs = XC.L && Date.now() - XC.at < 120000;
     if (!xs && window.sbCamp && sbCamp.ok() && !XC.busy) uiXPeople().then(() => { if (S.page === 'board' && S.q.trim()) board(); });
-    const X = (XC.L || []).map((p) => [p, uiFind(q, nm(p) + ' ' + (p.emp || '') + ' ' + uiXRoom(p.key) + ' ' + (p.dept || '') + ' ' + (p.comp || ''))])
+    const X = (XC.L || []).map((p) => [p, uiFind(q, nsPrep(nm(p) + ' ' + (p.emp || '') + ' ' + uiXRoom(p.key) + ' ' + (p.dept || '') + ' ' + (p.comp || '')))])
       .filter((x) => x[1]).sort((a, b) => b[1] - a[1]).map((x) => x[0]).slice(0, 60);
     const xh = X.length ? `<h3 style="margin-top:22px">В других городках <span class="cnt">${X.length}</span></h3>` + tw(['ФИО', 'Таб. №', 'Компания', 'Городок', 'Комната'],
       X.map((p) => `<tr><td><b>${esc(nm(p))}</b>${DB.people.some((y) => uiXSame(y, p)) ? ' <span class="c r" title="Числится и здесь, и там">и здесь</span>' : ''}</td><td>${esc(p.emp) || '<span class="mu">—</span>'}</td><td>${esc(p.comp)}</td><td><span class="c">${esc(p.xt)}</span></td><td>${esc(uiXRoom(p.key))}</td></tr>`).join(""))
@@ -1332,7 +1334,7 @@ function board() {
     const L = col.rooms.filter(
       (r) =>
         (!dm || (r.dept ? dm(r.dept) : (I[r.key] || []).some((p) => dm(p.dept)))) &&
-        (!S.free || ((I[r.key] || []).length < 2 && !uiRoomSt(r)))
+        (!S.free || ((I[r.key] || []).length < (uiSingle(r) ? 1 : 2) && !uiRoomSt(r)))
     );
     h += `<div class="floor-column"><h3>${col.title} <span class="cnt">${L.length}</span></h3><div class="fl">`;
     h += L.map((r) => roomCard(r, I[r.key] || [], (A[r.key] || []).length)).join('');
@@ -1423,14 +1425,54 @@ const rotChip = (r) => (r ? `<span class="c ${r.n < 0 ? 'r' : r.n <= 2 ? 'y' : '
 // жильцы других городков или день; при 15+ тыс. сотрудников сборка на каждое нажатие клавиши «вешала» сайт
 let NS_C = null;
 const NS_PREP = new Map();                                 // разобранный текст для поиска — между пересборками
+const nsPrep = (t) => { let w = NS_PREP.get(t); if (!w) NS_PREP.set(t, (w = uiPrep(t))); return w; };
+// Пересборка — только когда изменились источники. Свои изменения идут через save() (NS_LV). Изменения с других
+// компьютеров (onSbData) приходят новыми объектами записей — их видно по составу массивов, а комментарии, сообщения,
+// Enclosement, история и т. п. поиск больше не пересобирают (раньше каждое такое событие стоило секунды на слабом ПК)
+let NS_LV = 0;
+const NS_SRC = ['people', 'left', 'assign', 'book', 'staff', 'prof'];
+const nsSig = () => ({ A: NS_SRC.map((k) => DB[k]), E: NS_SRC.map((k) => (Array.isArray(DB[k]) ? DB[k].slice() : null)), R: DB.rating, RV: Object.values(DB.rating || {}) });
+function nsSame(g) {
+  if (!g || g.R !== DB.rating) return false;
+  for (let i = 0; i < NS_SRC.length; i++) {
+    const a = DB[NS_SRC[i]], e = g.E[i];
+    if (a !== g.A[i] && !(Array.isArray(a) && e && a.length === e.length && a.every((x, j) => x === e[j]))) return false;
+    if (a === g.A[i] && e && (a.length !== e.length || !a.every((x, j) => x === e[j]))) return false;
+  }
+  const RV = Object.values(DB.rating || {});
+  return RV.length === g.RV.length && RV.every((x, j) => x === g.RV[j]);
+}
+const NS_NK = new Map();                                   // ФИО → ключ (слова-скелеты по алфавиту) — между пересборками
+const nsNk = (t) => { let k = NS_NK.get(t); if (k === undefined) { if (NS_NK.size > 200000) NS_NK.clear(); NS_NK.set(t, (k = 'n' + t.split(/\s+/).filter(Boolean).map(uiNrm).sort().join(' '))); } return k; };
+// собрать заранее, пока человек не печатает: после загрузки и после изменений (в т. ч. от других пользователей),
+// чтобы первая буква в поиске не ждала пересборки
+let NS_WARM = 0;
+function nsWarm() {
+  clearTimeout(NS_WARM);
+  NS_WARM = setTimeout(() => (window.requestIdleCallback || setTimeout)(() => { try { nameSources(); } catch (e) {} }, { timeout: 3000 }), 600);
+}
 function nameSources() {
   const c = NS_C;
-  if (c && c.v === DBV && c.act === ACT.L && c.xc === XC.L && c.d === today() && c.P === DB.people) return c.out;
+  if (c && c.lv === NS_LV && c.act === ACT.L && c.xc === XC.L && c.d === today() && nsSame(c.sig)) return c.out;
   const out = nameSources0();
   if (NS_PREP.size > 150000) NS_PREP.clear();
-  out.forEach((x) => { const t = nm(x) + ' ' + (x.f || '') + ' ' + x.emp + ' ' + x.comp; let w = NS_PREP.get(t); if (!w) NS_PREP.set(t, (w = uiPrep(t))); x.pre = w; });
-  NS_C = { v: DBV, act: ACT.L, xc: XC.L, d: today(), P: DB.people, out };
+  out.forEach((x) => { if (!x.pre) x.pre = nsPrep(nm(x) + ' ' + (x.f || '') + ' ' + x.emp + ' ' + x.comp); });
+  NS_C = { lv: NS_LV, act: ACT.L, xc: XC.L, d: today(), sig: nsSig(), out };
   return out;
+}
+const NS_ST = {};
+function nsStatic(src, arr, mk) {
+  const c = NS_ST[src];
+  if (c && c.a === arr && c.n === arr.length) return c.L;
+  const L = [];
+  arr.forEach((y) => {
+    const [x, more] = mk(y);
+    if (!x || !(x.name || x.sur)) return;
+    const e = normEmp(x.emp), n = nsNk(nm(x));
+    L.push({ src, name: x.name || '', sur: x.sur || '', emp: x.emp || '', comp: x.comp || '', dept: x.dept || '', shift: x.shift || '', rot: x.rot, wk: x.wk, ...more, _nk: n, _e: e, _n0: n, _e0: e, _id: (e ? 'e' + e : n) + '|' });
+  });
+  NS_ST[src] = { a: arr, n: arr.length, L };
+  return L;
 }
 function nameSources0() {
   const out = [], seen = new Set(), live = new Set();
@@ -1438,7 +1480,7 @@ function nameSources0() {
   const nk = (x) => x._nk || (x._nk = 'n' + nm(x).split(/\s+/).filter(Boolean).map(uiNrm).sort().join(' '));
   const add = (src, x, more) => {
     if (!x || !(x.name || x.sur)) return;
-    const e = normEmp(x.emp), n = 'n' + nm(x).split(/\s+/).filter(Boolean).map(uiNrm).sort().join(' ');
+    const e = normEmp(x.emp), n = nsNk(nm(x));
     // кто сейчас живёт — не показываем ещё раз как «выехал», «рейтинг», «справочник» или «бронь»
     if (src !== 'live' && ((e && live.has('e' + e)) || live.has(n))) return;
     const id = (e ? 'e' + e : n) + '|' + (src === 'live' || src === 'xc' ? src + x.id : '');
@@ -1447,39 +1489,46 @@ function nameSources0() {
     if (src === 'live') { if (e) live.add('e' + e); live.add(n); }
     out.push({ src, name: x.name || '', sur: x.sur || '', emp: x.emp || '', comp: x.comp || '', dept: x.dept || '', shift: x.shift || '', rot: x.rot, wk: x.wk, ...more, _nk: n, _e: e });
   };
+  // справочник и список активных (десятки тысяч, меняются редко): записи собраны заранее и переиспользуются
+  const addS = (L) => L.forEach((x) => {
+    if ((x._e0 && live.has('e' + x._e0)) || live.has(x._n0) || seen.has(x._id)) return;
+    seen.add(x._id); out.push(x);
+  });
   DB.people.forEach((p) => add('live', p, { p, key: p.key }));
   (DB.left || []).slice().reverse().forEach((p) => add('left', p, { gone: p.gone, key: p.key }));
-  (DB.staff || []).forEach((s) => add('staff', { name: s.n, sur: s.s, emp: s.e, comp: s.c }, { f: s.f, sk: s.k, sw: s.w, sx: s.x }));
+  addS(nsStatic('staff', DB.staff || [], (s) => [{ name: s.n, sur: s.s, emp: s.e, comp: s.c }, { f: s.f, sk: s.k, sw: s.w, sx: s.x }]));
   // закрепления ADR: правильные имя, фамилия и компания (раньше в поиске их не было — находилась запись из рейтинга
   // или старой брони, где ФИО целиком в «Имени» и нет компании)
   (DB.assign || []).forEach((a) => { if (!isCompanySlot(a)) add('asg', { ...a, comp: asgComp(a) }, { key: a.key }); });
-  if (ACT.L.length) actIx().O.forEach((x) => add('act', x.p, { f: x.f, ad: x.dept }));
+  if (ACT.L.length) addS(nsStatic('act', actIx().O, (x) => [x.p, { f: x.f, ad: x.dept }]));
   bk().forEach((b) => add('book', b, { key: b.key, from: b.from }));
   Object.values(rts()).forEach((r) => add('rate', r));
   rotPlan().forEach((r) => add('rot', r, { left: r.left }));
   // жильцы других городков (кэш из облака) — чтобы переселить к себе
   (XC.L || []).forEach((p) => add('xc', p, { xt: p.xt, key: p.key }));
   const R = new Map(rotPlan().map((r) => [rotKey(r), r]));
-  if (R.size) out.forEach((x) => { if (x.src !== 'live' && x.src !== 'xc') x.rp = R.get(x._e ? 'e' + x._e : x._nk || rotKey(x)); });
+  out.forEach((x) => { if (x.src !== 'live' && x.src !== 'xc' && (R.size || x.rp)) x.rp = R.get(x._e ? 'e' + x._e : x._nk || rotKey(x)); });
   return nfFix(out, nk);
 }
 // неполные записи (фамилии нет — ФИО целиком в «Имени», нет компании или таб. №) дополняются из записи того же человека,
 // где всё есть (проживающий, закрепление ADR, справочник, список активных); повторы одного человека — убираются
 function nfFix(out, nk) {
   const full = (x) => !!(x.name && x.sur);
+  const ne = (x) => (x._eS === x.emp ? x._eN : ((x._eS = x.emp), (x._eN = normEmp(x.emp))));   // таб. № без пробелов — один раз на запись
   const G = new Map();
-  out.forEach((x) => { if (!full(x)) return; const e = normEmp(x.emp), k = nk(x); if (e && !G.has('e' + e)) G.set('e' + e, x); if (!G.has(k)) G.set(k, x); });
+  out.forEach((x) => { if (!full(x)) return; const e = ne(x), k = nk(x); if (e && !G.has('e' + e)) G.set('e' + e, x); if (!G.has(k)) G.set(k, x); });
   out.forEach((x) => {
     if (x.src === 'live' || x.src === 'xc') return;
-    const e = normEmp(x.emp), g = (e && G.get('e' + e)) || G.get(nk(x));
+    const e = ne(x), g = (e && G.get('e' + e)) || G.get(nk(x));
     if (!g || g === x) return;
-    if (!full(x)) { x.name = g.name; x.sur = g.sur; delete x._nk; }
+    if (!full(x)) { x.name = g.name; x.sur = g.sur; delete x._nk; delete x.pre; }
+    if ((!x.comp && g.comp) || (!x.emp && g.emp)) delete x.pre;                  // текст для поиска изменился
     x.comp = x.comp || g.comp; x.emp = x.emp || g.emp; x.dept = x.dept || g.dept; x.shift = x.shift || g.shift;
   });
-  const seen = new Set(), withE = new Set(out.filter((x) => normEmp(x.emp)).map(nk));
+  const seen = new Set(), withE = new Set(out.filter((x) => ne(x)).map(nk));
   return out.filter((x) => {
     if (x.src === 'live' || x.src === 'xc') return true;
-    const e = normEmp(x.emp), k = e ? 'e' + e : nk(x);
+    const e = ne(x), k = e ? 'e' + e : nk(x);
     if (seen.has(k) || (!e && withE.has(nk(x)))) return false;                // тот же человек уже есть (с таб. №)
     seen.add(k); return true;
   });
@@ -1555,6 +1604,7 @@ function roomTabIn(r, key, res) {
     ${fld('Департамент', `<input id="fd" list="dl" value="${esc(r.dept)}">`)}
     ${fld('Вахта', `<select id="fs">${opts(['A', 'B'], '', 'Не указана')}</select>`)}
   </div>
+  ${fld('Комментарий', '<input id="fk" placeholder="Например: не взял ключи" maxlength="200">')}
   <div id="in-st-box">${stayField('in-st', null, DB, { id: 'fo', from: today() })}</div>
   <div id="in-rt-box">${rtField('in-rt')}</div>
   <div class="row end" style="margin-top:14px">${fld('Дата выезда', `<input id="fo" type="date" value="${addDays(today(), 15)}">`, 'sm')}
@@ -1830,6 +1880,8 @@ async function doIn(key) {
     in: today(),
     out: $('#fo').value,
   };
+  const cmt = ($('#fk')?.value || '').trim();                 // комментарий при заселении («не взял ключи»)
+  if (cmt) p.cmt = cmt;
   if (!p.name && !p.sur) return toast('Укажите имя');
   // табельный уже живёт в лагере — не заселяем второй раз, а предлагаем переселить
   const lives = p.emp && DB.people.find((x) => normEmp(x.emp) === normEmp(p.emp));
@@ -1856,7 +1908,7 @@ async function doIn(key) {
   p.at = new Date().toISOString();                 // время заселения: после 15:00 — в отчёт следующего дня
   if (DB.people.filter((x) => x.key == key).length >= 2) p.third = true;
   DB.people.push(p);
-  log('Заселение', `${nm(p)} → ${key}${p.third ? ' (третьим)' : ''}, до ${p.out}${p.rot ? ', ротация ' + p.rot : ''}`);
+  log('Заселение', `${nm(p)} → ${key}${p.third ? ' (третьим)' : ''}, до ${p.out}${p.rot ? ', ротация ' + p.rot : ''}${p.cmt ? ', комментарий: ' + p.cmt : ''}`);
   // рейтинг, выбранный при заселении
   const v = rtRead('in-rt');
   if (rtSet(DB, p, v)) log('Рейтинг', `${nm(p)}: ${v.s}/5 (при заселении)`);
@@ -2198,7 +2250,7 @@ function actIx() {
 const actByEmp = (emp) => { const e = normEmp(emp), x = e && ACT.L.length ? actIx().byE.get(e) : null; return x ? x.p : null; };
 async function actSet(o, store) {
   ACT = { v: o.v || '', at: o.at || '', by: o.by || '', file: o.file || '', n: o.L.length, L: o.L };
-  ACT_IX = null; EMP_C = null;
+  ACT_IX = null; EMP_C = null; nsWarm();
   if (store) { await actIdb(ACT); isoFill(); }
   if ($('#eq')) listEmp();
 }
@@ -3515,7 +3567,7 @@ function otRooms(id) {
   if (!p || !sel) return;
   const to = $('#ot-to').value || addDays(otBase(p), 1), t0 = today(), dep = p.dept || DB.rooms[p.key]?.dept || '';
   const I = idx(DB.people);                          // в комнате уже двое (даже если у кого-то выезд прошёл) — не предлагаем
-  const L = Object.values(DB.rooms).filter((r) => r.key !== p.key && !uiRoomSt(r) && (I[r.key] || []).length < 2 && freeAt(r.key, t0, to) >= 1)
+  const L = Object.values(DB.rooms).filter((r) => r.key !== p.key && !uiRoomSt(r) && (I[r.key] || []).length < (uiSingle(r) ? 1 : 2) && freeAt(r.key, t0, to) >= (uiSingle(r) ? 2 : 1))
     .map((r) => ({ r, m: dep && r.dept === dep ? 0 : 1, fr: freeAt(r.key, t0, to) }))
     .sort((a, b) => a.m - b.m || a.r.b.localeCompare(b.r.b, 0, { numeric: true }) || a.r.n - b.r.n).slice(0, 300);
   sel.innerHTML = `<option value="">Остаётся в своей — ${kd(p.key)}</option>` + L.map((x) => `<option value="${x.r.key}">${kd(x.r.key)} · ${x.fr === 2 ? '2 места' : '1 место'}${x.r.dept ? ' · ' + esc(x.r.dept) : ''}</option>`).join('');
@@ -3561,7 +3613,7 @@ function runSearch() {
       // занимает место: без даты выезда, выезжает не раньше выбранной даты или уже просрочил выезд, но ещё не выселен
       busy = res.filter((p) => !p.out || p.out >= f || p.out < today()),
       fr = 2 - busy.length - bk().filter((x) => x.key === r.key && x.from <= f && x.to >= f).length;
-    if (fr < (full ? 2 : 1)) return;
+    if (fr < (full || uiSingle(r) ? 2 : 1)) return;                   // одноместная — только пустая
     L.push({ r, fr, res, as: A[r.key] || [], m: d && r.dept == d ? 0 : d && !r.dept ? 1 : 2 });
   });
   L.sort((x, y) => x.m - y.m || y.fr - x.fr || x.r.b.localeCompare(y.r.b, 0, { numeric: true }) || x.r.n - y.r.n);
@@ -3571,7 +3623,7 @@ function runSearch() {
     (nsN ? `<div class="mu" style="margin:-6px 0 10px">Не показаны комнаты на уборке или ремонте: ${nsN}.</div>` : '') +
     tw(['Комната', 'Мест', 'Департамент', 'Сейчас живут'],
       L.slice(0, 150).map((x) => `<tr class="k" onclick="openRoom('${x.r.key}')"><td><b>${x.r.b}-${x.r.n}</b></td>
-        <td><span class="c ${x.fr == 2 ? 'g' : 'y'}">${x.fr == 2 ? '2 места' : '1 место'}</span></td>
+        <td><span class="c ${x.fr == 2 ? 'g' : 'y'}">${uiSingle(x.r) ? 'одноместная' : x.fr == 2 ? '2 места' : '1 место'}</span></td>
         <td>${x.m == 0 ? `<span class="c g">${esc(x.r.dept)}</span>` : esc(x.r.dept) || '<span class="mu">—</span>'}</td>
         <td>${x.res.map((p) => esc(nm(p)) + (p.out ? ` <span class="mu">до ${fd(p.out)}</span>` : '')).join('<br>') || '<span class="mu">—</span>'}</td></tr>`).join('') || noRows(4, 'Свободных мест нет'),
       L.length > 150 ? `Показаны первые 150 из ${L.length}` : '');
@@ -4731,15 +4783,25 @@ function overFull() {
 let overSeen = new Set(overFull().map(([k]) => k));
 window.onSbData = () => {
   DBV++;
+  nsWarm();
   fixDepts();
   fixAsg();
   // после изменений с другого компьютера: новая переполненная комната — сразу предупредить
   const o = overFull().map(([k]) => k), nw = o.filter((k) => !overSeen.has(k));
   overSeen = new Set(o);
   if (nw.length) toast('⚠ Переполнена комната ' + nw.map((k) => k.replace('|', '-')).join(', ') + ': с другого компьютера заселили одновременно. Проверьте.');
+  sbRedraw();
+};
+// перерисовка после изменений с других компьютеров. Пока человек печатает в поиске шапки — ждём паузы:
+// иначе каждое событие синхронизации заново рисовало страницу между нажатиями клавиш, и ввод «вис»
+let SB_RT = 0;
+function sbRedraw() {
+  clearTimeout(SB_RT);
+  const a = document.activeElement;
+  if (a && a.id === 'q' && Date.now() - (window.qAt || 0) < 1500) { SB_RT = setTimeout(sbRedraw, 700); return; }
   go(S.page);
   if (S.open && DB.rooms[S.open]) openRoom(S.open);
-};
+}
 fixDepts();
 fixAsg();
 // высота шапки для прилипающей строки блоков (на узком экране шапка не прилипает — тогда 0)
@@ -4752,6 +4814,7 @@ fixAsg();
   window.addEventListener('resize', set);
 })();
 go(location.hash.slice(1) || 'dashboard');
+nsWarm();
 // адрес сменили вручную или кнопками «Назад» / «Вперёд» (записи истории от pushState приходят как popstate)
 const onAddr = () => { const h = location.hash.slice(1); if (h && h !== S.page) go(h); };
 window.addEventListener('hashchange', onAddr); window.addEventListener('popstate', onAddr);

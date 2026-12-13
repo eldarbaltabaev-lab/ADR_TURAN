@@ -370,34 +370,52 @@ function uiNrm0(s) {
   return t.replace(/(.)\1+/g, '$1');
 }
 const UI_NRM = new Map();
-const uiNrm = (s) => { s = String(s || ''); let t = UI_NRM.get(s); if (t === undefined) { t = uiNrm0(s); if (UI_NRM.size > 80000) UI_NRM.clear(); UI_NRM.set(s, t); } return t; };
+const uiNrm = (s) => { s = String(s || ''); let t = UI_NRM.get(s); if (t === undefined) { t = uiNrm0(s); if (UI_NRM.size > 400000) UI_NRM.clear(); UI_NRM.set(s, t); } return t; };
 // расстояние Левенштейна с ранним выходом (нужно только «≤ lim»)
-function uiLev(a, b, lim) {
-  if (Math.abs(a.length - b.length) > lim) return lim + 1;
-  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+const UI_LEV = [new Int32Array(64), new Int32Array(64)];
+function uiLev(a, b, lim, bn) {
+  const n = bn == null ? b.length : Math.min(bn, b.length);       // bn — сравнить с началом b (без b.slice)
+  if (Math.abs(a.length - n) > lim) return lim + 1;
+  if (n + 1 > UI_LEV[0].length) { UI_LEV[0] = new Int32Array(n + 64); UI_LEV[1] = new Int32Array(n + 64); }
+  let prev = UI_LEV[0], cur = UI_LEV[1];
+  for (let j = 0; j <= n; j++) prev[j] = j;
   for (let i = 1; i <= a.length; i++) {
-    const cur = [i]; let mn = i;
-    for (let j = 1; j <= b.length; j++) { cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); if (cur[j] < mn) mn = cur[j]; }
+    cur[0] = i; let mn = i;
+    const c = a.charCodeAt(i - 1);
+    for (let j = 1; j <= n; j++) {
+      const d = prev[j - 1] + (c === b.charCodeAt(j - 1) ? 0 : 1), x = prev[j] + 1, y = cur[j - 1] + 1;
+      const v = d < x ? (d < y ? d : y) : (x < y ? x : y);
+      cur[j] = v; if (v < mn) mn = v;
+    }
     if (mn > lim) return lim + 1;
-    prev = cur;
+    const t = prev; prev = cur; cur = t;
   }
-  return prev[b.length];
+  return prev[n];
 }
 // насколько текст подходит под запрос: 0 — нет; больше — лучше. Каждое слово запроса должно найтись.
 // Слова с цифрами (таб. №, комната «A1-5») ищутся как есть.
 // текст, подготовленный для поиска заранее (для длинных списков — чтобы не разбирать его на каждую букву)
+// одноместная комната (Туран: блоки B и C). Мест в системе 2 (может пригодиться), но в фильтрах «свободные»
+// такая комната показывается, только когда в ней никого нет
+const uiSingle = (r) => !!(r && window.CAMP && CAMP.single && CAMP.single.test(String(r.b || '')));
 function uiPrep(text) {
   const raw = String(text || '').toLowerCase();
   return { raw, W: raw.split(/[\s,.;:()«»"'\/|-]+/).filter(Boolean).map(uiNrm).filter(Boolean) };
 }
+// разобранный запрос — один раз на запрос, а не на каждую из десятков тысяч записей
+let UI_FQ = null;
+function uiFindQ(q) {
+  if (UI_FQ && UI_FQ.q === q) return UI_FQ.Q;
+  const Q = String(q || '').toLowerCase().split(/\s+/).filter(Boolean).map((w) => ({ w, s: /\d/.test(w) || w.length < 2 ? '' : uiNrm(w) }));
+  UI_FQ = { q, Q };
+  return Q;
+}
 function uiFind(q, text) {
-  const Q = String(q || '').toLowerCase().split(/\s+/).filter(Boolean);
+  const Q = uiFindQ(q);
   if (!Q.length) return 1;
   const { raw, W } = text && typeof text === 'object' ? text : uiPrep(text);
   let score = 0;
-  for (const w of Q) {
-    if (/\d/.test(w) || w.length < 2) { if (!raw.includes(w)) return 0; score += 3; continue; }
-    const s = uiNrm(w);
+  for (const { w, s } of Q) {
     if (!s) { if (!raw.includes(w)) return 0; score += 3; continue; }
     let best = 0;
     for (const t of W) {
@@ -405,7 +423,7 @@ function uiFind(q, text) {
       if (t.startsWith(s)) best = Math.max(best, 2);
       else if (s.length >= 4 && best < 1) {                    // опечатка: во всём слове или в его начале (человек ещё печатает)
         const lim = s.length >= 8 ? 2 : 1;
-        if (uiLev(s, t, lim) <= lim || (s.length >= 5 && uiLev(s, t.slice(0, s.length), lim) <= lim)) best = 1;
+        if (uiLev(s, t, lim) <= lim || (s.length >= 5 && uiLev(s, t, lim, s.length) <= lim)) best = 1;
       }
     }
     if (!best && raw.includes(w)) best = 2;
