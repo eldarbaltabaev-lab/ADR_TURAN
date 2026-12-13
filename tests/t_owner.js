@@ -6,7 +6,16 @@ const OWN = 'chief@test.kz';
   const now = srv.now();
   srv.tbl('owner').set(OWN, { id: OWN, data: { name: 'Владелец' }, updated_at: now });
   srv.tbl('admins').set('boss@test.kz', { id: 'boss@test.kz', data: { name: 'Админ' }, updated_at: now });
-  srv.pw = {}; srv.rpcs = { admin_set_password: () => 'ok', owner_stats: () => ({ db_size: 120 * 1048576, pg: 'PostgreSQL 15.8', conn: 12, conn_max: 60, tables: [{ t: 'people', size: 40 * 1048576, rows: 900 }, { t: 'hist', size: 30 * 1048576, rows: 5000 }], users: [{ e: OWN, last: now }, { e: 'boss@test.kz', last: now }, { e: 'ed@test.kz', last: null }], at: now }) };
+  srv.pw = {}; srv.kick = []; srv.ban = {};
+  const SV = () => ({ db: { size: 130 * 1048576, ver: 'PostgreSQL 15.8', start: new Date(Date.now() - 3 * 864e5).toISOString(), tz: 'UTC', xid_age: 5000 },
+    dbstat: { blks_hit: 990, blks_read: 10, xact_commit: 12345, xact_rollback: 3, deadlocks: 0, tup_fetched: 1, tup_inserted: 2, tup_updated: 3, tup_deleted: 4, temp_files: 0, temp_bytes: 0 },
+    tables: [{ t: 'people', total: 40 * 1048576, table: 30 * 1048576, idx: 10 * 1048576, live: 900, dead: 5, seq: 10, iscan: 100, ins: 1, upd: 2, del: 3, rls: true, pol: 4, rt: true }, { t: 'secret_tbl', total: 8192, table: 8192, idx: 0, live: 1, dead: 0, rls: false, pol: 0, rt: false }, { t: 'kerege_book', total: 8192, table: 8192, idx: 0, live: 0, dead: 0, rls: true, pol: 2, rt: false }],
+    indexes: [{ i: 'people_pkey', t: 'people', size: 65536, scans: 50 }], activity: [{ state: 'active', since: new Date(Date.now() - 120000).toISOString(), user: 'authenticator', app: 'PostgREST', q: 'select pg_sleep(999)' }, { state: 'idle', since: new Date().toISOString(), user: 'postgres' }],
+    locks_wait: 0, conn_max: 60, settings: [{ n: 'work_mem', v: '4096', u: 'kB' }], ext: [{ n: 'pgcrypto', v: '1.3' }], funcs: [{ n: 'is_owner' }], triggers: [{ n: 'errlog_trim', t: 'errlog' }], storage: [],
+    slow: [{ q: 'select * from people', calls: 500, ms: 1234.5, mean: 2.47, rows: 9000 }],
+    sessions: [{ e: 'chief@test.kz', created: now, upd: now, ua: 'Chrome', ip: '10.0.0.1' }, { e: 'ed@test.kz', created: now, upd: now, ua: 'Firefox', ip: '10.0.0.2' }].filter((x) => !srv.kick.includes(x.e)),
+    banned: Object.entries(srv.ban).filter(([, d]) => d > 0).map(([e]) => ({ e, until: new Date(Date.now() + 864e5).toISOString() })) });
+  srv.rpcs = { admin_set_password: () => 'ok', owner_server: SV, owner_kick: (pg, a) => (srv.kick.push(a.p_email), 1), owner_ban: (pg, a) => ((srv.ban[a.p_email] = a.p_days), a.p_days ? 'banned' : 'unbanned'), owner_stats: () => ({ db_size: 120 * 1048576, pg: 'PostgreSQL 15.8', conn: 12, conn_max: 60, tables: [{ t: 'people', size: 40 * 1048576, rows: 900 }, { t: 'hist', size: 30 * 1048576, rows: 5000 }], users: [{ e: OWN, last: now }, { e: 'boss@test.kz', last: now }, { e: 'ed@test.kz', last: null }], at: now }) };
   // owner видит только свою строку (как RLS): чужая почта получает пусто — проверяем, что сайт спрашивает .eq('id', почта)
   H.section('Владелец на сайте', 'turan');
   const C = await H.computer(b, srv, 'A');
@@ -81,7 +90,7 @@ const OWN = 'chief@test.kz';
   H.check('«Действия»: кто что делает и вся история', /Кто что делает/.test(t) && /chief@test\.kz/.test(t) && /Массовое изменение|Заселение|Импорт/.test(t), t.slice(0, 200));
   await o.evaluate(() => ownTab('srv'));
   t = await o.evaluate(() => document.querySelector('#main').textContent);
-  H.check('«Сервер»: таблицы по городкам с числом строк, база, копии', /Таблицы по городкам/.test(t) && /\d+ строк/.test(t) && /База: 120\.0 МБ/.test(t) && /Резервные копии/.test(t));
+  H.check('«Сервер»: таблицы по городкам с числом строк, база, копии', /Таблицы по городкам/.test(t) && /\d+ строк/.test(t) && /120\.0 МБ/.test(t) && /Резервные копии/.test(t));
   await o.evaluate(() => ownTab('users'));
   H.check('пользователи: владелец, администратор, последний вход', await o.evaluate(() => { const x = document.querySelector('.own-users').textContent; return /владелец/.test(x) && /boss@test\.kz/.test(x) && /администратор/.test(x) && /ed@test\.kz/.test(x); }));
   await o.evaluate(() => ownTab('errs'));
@@ -123,6 +132,39 @@ const OWN = 'chief@test.kz';
   await o.evaluate(() => ownTab('errs'));
   await o.evaluate(() => ownErrClear()); await o.waitForTimeout(300);
   H.check('журнал ошибок очищен', srv.tbl('errlog').size === 0 && (await o.evaluate(() => /Ошибок не было/.test(document.querySelector('.own-errs').textContent))));
+  H.section('Кабинет: сервер изнутри и управление', 'turan');
+  await o.evaluate(() => ownTab('srv'));
+  t = await o.evaluate(() => document.querySelector('#main').textContent.replace(/\s+/g, ' '));
+  H.check('сервер: база, кэш, подключения, аптайм', /База данных ?130\.0 МБ/.test(t) && /Кэш \(из памяти\) ?99%/.test(t) && /Подключения ?2/.test(t) && /Работает ?3 дн\./.test(t), t.slice(0, 600));
+  H.check('таблицы базы: размер, строки, RLS, realtime', /Таблицы базы: 3/.test(t) && /secret_tbl/.test(t) && /НЕТ/.test(t));
+  H.check('активные запросы, тяжёлые запросы, индексы, настройки, функции', /pg_sleep/.test(t) && /select \* from people/.test(t) && /people_pkey/.test(t) && /work_mem/.test(t) && /is_owner/.test(t) && /errlog → errlog_trim/.test(t));
+  H.check('проверки: таблица без RLS — красным, без realtime, долгий запрос', /Таблицы без защиты \(RLS выключен\): 1/.test(t) && /Не подключены к обновлениям в реальном времени: 1/.test(t) && /Долгие запросы \(больше минуты\): 1/.test(t));
+  H.check('сеансы входа: кто, устройство, IP', /Сеансы входа: 2/.test(t) && /Firefox/.test(t) && /10\.0\.0\.2/.test(t));
+  await o.evaluate(() => [...document.querySelectorAll('.own-ses tr')].find((x) => /ed@test\.kz/.test(x.textContent)).querySelector('button').click()); await o.waitForTimeout(400);
+  H.check('«Завершить» входы пользователя', srv.kick.includes('ed@test.kz') && !(await o.evaluate(() => /Firefox/.test(document.querySelector('.own-ses').textContent))));
+  srv.kick = [];
+  await o.evaluate(() => ownTab('users'));
+  o.__ans = ['7'];
+  await o.evaluate(() => [...document.querySelectorAll('.own-users tr')].find((x) => /ed@test\.kz/.test(x.textContent)).querySelectorAll('button').forEach((b) => b.textContent === 'Заблокировать' && b.click())); await o.waitForTimeout(400);
+  t = await o.evaluate(() => [...document.querySelectorAll('.own-users tr')].find((x) => /ed@test\.kz/.test(x.textContent)).textContent);
+  H.check('«Заблокировать» на 7 дней — отмечен в списке, кнопка «Разблокировать»', srv.ban['ed@test.kz'] === 7 && /заблокирован до/.test(t) && /Разблокировать/.test(t), t);
+  await o.evaluate(() => ownTab('ctl'));
+  await o.evaluate(() => [...document.querySelectorAll('.own-ctl button')].find((b) => b.textContent === 'Разблокировать').click()); await o.waitForTimeout(400);
+  H.check('«Управление»: разблокировать', srv.ban['ed@test.kz'] === 0);
+  await o.evaluate(() => { document.querySelector('#own-nt').value = 'Сегодня в 18:00 обновление'; document.querySelector('#own-nl').value = 'warn'; [...document.querySelectorAll('.own-ctl button')].find((b) => b.textContent === 'Показать всем').click(); }); await o.waitForTimeout(400);
+  t = srv.tbl('sys').get('notice');
+  H.check('объявление записано (текст, уровень, кто)', t && t.data.on && t.data.text === 'Сегодня в 18:00 обновление' && t.data.lv === 'warn' && t.data.by === OWN, JSON.stringify(t && t.data));
+  await q.evaluate(() => sbNotice()); await q.waitForTimeout(300);
+  t = await q.evaluate(() => { const n = document.querySelector('#sys-notice'); return n ? n.className + '|' + n.textContent : ''; });
+  H.check('у пользователя на сайте — жёлтая полоса с объявлением', /^warn\|Сегодня в 18:00 обновление/.test(t), t);
+  await q.evaluate(() => document.querySelector('#sys-notice button').click());
+  await q.evaluate(() => sbNotice()); await q.waitForTimeout(300);
+  H.check('«×» скрывает объявление (до нового текста)', await q.evaluate(() => !document.querySelector('#sys-notice')));
+  await o.evaluate(() => [...document.querySelectorAll('.own-ctl button')].find((b) => b.textContent === 'Убрать').click()); await o.waitForTimeout(300);
+  await p.evaluate(() => sbNotice()); await p.waitForTimeout(300);
+  H.check('«Убрать» — объявления нет ни у кого', !srv.tbl('sys').get('notice').data.on && (await p.evaluate(() => !document.querySelector('#sys-notice'))));
+  await o.evaluate(() => ownKickAll()); await o.waitForTimeout(400);
+  H.check('«Завершить входы всех, кроме меня»', srv.kick.includes('ed@test.kz') && !srv.kick.includes(OWN), JSON.stringify(srv.kick));
   // нет таблицы городка / сервер недоступен
   H.section('Кабинет: сбои сервера', 'turan');
   srv.missing.add('kerege_people'); srv.missing.add('errlog');

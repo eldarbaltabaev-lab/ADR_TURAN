@@ -889,6 +889,8 @@ function doArrive(id, k, third) {
   const e = DB.enc.find((x) => x.id == id);
   if (!e) return;
   if (!DB.rooms[k]) return doArriveNow(id, k, third);       // комнаты нет в проживании — просто отмечаем
+  const lv = uiLives(DB, e);                                 // уже проживает — второй раз не заселяем
+  if (lv) return encMoveAsk(id, lv, k);
   // брони этой комнаты на даты проживания (кроме брони самого приехавшего)
   const f = e.date || S.date, t = e.out || f;
   const L = uiBooks(DB, k, f, t, (b) => same(b, e));
@@ -904,30 +906,55 @@ function doArrive(id, k, third) {
     ${stayField('ar-st', ep, DB, { id: 'ar-out', from: f })}
     <div class="grid2" style="margin-top:12px"><label class="fld"><span>Дата выезда${rot0 ? ` <span class="mu">· по ротации ${esc(rot0)}</span>` : ''}</span><input type="date" id="ar-out" value="${e.out || (rot0 ? uiAddDays(f, uiRotDays(rot0)) : '')}"></label></div>
     ${rtField('ar-rt', rtGet(DB, e))}
+    <label class="fld" style="margin-top:12px"><span>Комментарий</span><input id="ar-cmt" placeholder="Например: не взял ключи" maxlength="200"></label>
     <div class="mf"><button class="b" onclick="closePicker()">Отмена</button><button class="b ${bad || ns ? 'd' : 'p'}" onclick="arriveGo(${id},'${k}',${!!third})">${ico('check', 'sm')}${bad || ns ? 'Всё равно заселить' : 'Заселить'}</button></div></div>`);
 }
-function arriveGo(id, k, third) {
-  const v = rtRead('ar-rt'), st = stayRead('ar-st'), out = ($('#ar-out') || {}).value || '';
+// приехавший уже живёт в другой комнате: переселяем ту же запись (или ничего не делаем)
+async function encMoveAsk(id, lv, k) {
   closePicker();
-  doArriveNow(id, k, third, v, st, out);
+  if (lv.key === k) return toast(full(lv) + ' уже живёт в комнате ' + kd(k));
+  const n = DB.people.filter((p) => p.key === k).length;
+  const ok = await uiDialog({ title: 'Уже проживает', danger: n >= 2, ok: n >= 2 ? 'Переселить третьим' : 'Переселить', cancel: 'Отмена',
+    body: `<p><b>${esc(full(lv))}</b>${lv.emp ? ' · таб. № ' + esc(lv.emp) : ''} уже живёт в комнате <b>${kd(lv.key)}</b>${lv.out ? ', выезд ' + lv.out.split('-').reverse().join('.') : ''}.</p><p>Второй раз заселить нельзя. Переселить в комнату <b>${kd(k)}</b>?</p>${lv.emp ? '' : '<p class="mu">Если это другой человек с тем же ФИО — укажите таб. № в записи Enclosement.</p>'}` });
+  if (!ok) return;
+  if (n >= 3) return toast('В комнате ' + kd(k) + ' уже трое');
+  mut(() => {
+    const e = DB.enc.find((x) => x.id == id), p = DB.people.find((x) => x.id === lv.id), r = DB.rooms[k];
+    if (!e || !p || !r) return;
+    const from = p.key;
+    uiRoomLeft(DB, p, from, 'mv', k);
+    p.key = k; p.mvFrom = from; p.mvAt = new Date().toISOString();
+    if (n >= 2) p.third = true; else delete p.third;
+    uiThirdFix(DB, from);
+    e.pid = p.id; e.block = r.b; e.room = String(r.n); e.done = true;
+    log('Переселение (Enclosement)', `${full(p)}: ${kd(from)} → ${kd(k)}${p.third ? ' (третьим)' : ''}`);
+    toast('Переселён в ' + kd(k));
+  });
 }
-function doArriveNow(id, k, third, v, st, out) {
+function arriveGo(id, k, third) {
+  const v = rtRead('ar-rt'), st = stayRead('ar-st'), out = ($('#ar-out') || {}).value || '', cmt = (($('#ar-cmt') || {}).value || '').trim();
+  closePicker();
+  doArriveNow(id, k, third, v, st, out, cmt);
+}
+function doArriveNow(id, k, third, v, st, out, cmt) {
   let np = null;
   mut(() => {
     const e = DB.enc.find((x) => x.id == id), r = DB.rooms[k];
     if (!r) { e.done = true; return toast('Отмечен (комнаты нет в проживании: ' + (e.block || '—') + ')'); }
+    if (uiLives(DB, e)) return toast(full(e) + ' уже проживает — второй раз не заселяем');
     const n = DB.people.filter((p) => p.key === k).length, ar = assignedFor(e);
     if (n >= 2 && !third) return toast('Комната ' + kd(k) + ' занята — выберите другую');
     if (n >= 2 && !(ar && ar.key === k)) return toast('Третьим можно заселять только в закреплённую комнату');
     const p = { id: newId(), key: k, name: e.name, sur: e.sur, emp: e.emp, comp: e.comp, dept: r.dept || '', shift: ar ? ar.shift : '', in: e.date, out: out || e.out || '', third: n >= 2 };
     staySet(DB, p, st);
+    if (cmt) p.cmt = cmt;                                  // комментарий при заселении («не взял ключи») — как в «Проживании»
     p.at = new Date().toISOString();
     if (out) e.out = out;
     DB.people.push(p); np = p; e.pid = p.id; e.block = r.b; e.room = String(r.n); e.done = true;
     if (ar && ar.a && e.emp && !ar.a.emp) ar.a.emp = e.emp;                         // запоминаем табельный № в закреплении
     DB.book = DB.book.filter((b) => !(b.key === k && same(b, e)));
     if (rtSet(DB, p, v)) log('Рейтинг', `${full(p)}: ${v.s}/5 (при заселении)`);
-    log('Заселение (Enclosement)', `${full(e)} → ${k}${p.third ? ' (третьим)' : ''}${p.rot ? ', ротация ' + p.rot : ''}`);
+    log('Заселение (Enclosement)', `${full(e)} → ${k}${p.third ? ' (третьим)' : ''}${p.rot ? ', ротация ' + p.rot : ''}${p.cmt ? ', комментарий: ' + p.cmt : ''}`);
     toast('Заселён в ' + kd(k) + (p.third ? ' третьим' : ''));
   });
   if (np) uiXMove(np);

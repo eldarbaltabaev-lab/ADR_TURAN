@@ -16,7 +16,7 @@
   const DB_LIM = 500 * 1024 * 1024;              // бесплатный тариф Supabase — 500 МБ базы
   const LS_LIM = 5 * 1024 * 1024;                // localStorage браузера — около 5 МБ на сайт
   let sb = null, me = '';
-  const O = (window.OWN = { busy: false, at: '', err: '', srv: null, camps: {}, errs: null, bk: null, stats: null, mem: null, auto: true, open: {}, tab: 'ov',
+  const O = (window.OWN = { busy: false, at: '', err: '', srv: null, camps: {}, errs: null, bk: null, stats: null, mem: null, auto: true, open: {}, tab: 'ov', pings: [], sv: null, notice: null,
     dv: { camp: 'turan', t: 'people', q: '', n: 200 }, av: { camp: '', u: '', q: '', n: 200 } });
 
   // ───── мелочи ─────
@@ -203,11 +203,21 @@
   }
 
   // ───── загрузка всего ─────
+  // сервер изнутри (supabase/owner.sql → owner_server): база, таблицы, индексы, запросы, подключения, сеансы входа
+  async function loadSv() {
+    try { const { data, error } = await sb.rpc('owner_server'); if (error) throw error; return data || {}; }
+    catch (e) { return { err: missingF(e) ? 'NOFN' : e.message || 'ошибка' }; }
+  }
+  async function loadNotice() {
+    try { const { data, error } = await sb.from('sys').select('id,data,updated_at').eq('id', 'notice'); if (error) throw error; return { v: (data && data[0] && data[0].data) || null }; }
+    catch (e) { return { err: missingT(e) ? 'NOTABLE' : e.message }; }
+  }
   async function run() {
     if (O.busy) return; O.busy = true; O.err = ''; draw();
     try {
-      const [srv, errs, bk, adm, mem, ...cs] = await Promise.all([loadSrv(), loadErrs(), loadBk(), loadAdm(), loadMem(), ...CAMPS.map(loadCamp)]);
-      Object.assign(O, { srv, errs, bk, adm, mem }); CAMPS.forEach((c, i) => (O.camps[c.id] = cs[i]));
+      const [srv, errs, bk, adm, mem, sv, notice, ...cs] = await Promise.all([loadSrv(), loadErrs(), loadBk(), loadAdm(), loadMem(), loadSv(), loadNotice(), ...CAMPS.map(loadCamp)]);
+      Object.assign(O, { srv, errs, bk, adm, mem, sv, notice });
+      if (srv.ping != null) { O.pings.push({ at: new Date().toISOString(), ms: srv.ping }); O.pings = O.pings.slice(-40); } CAMPS.forEach((c, i) => (O.camps[c.id] = cs[i]));
       O.at = new Date().toISOString();
     } catch (e) { O.err = e.message || String(e); }
     O.busy = false; draw();
@@ -240,8 +250,34 @@
       if (!d) add('warn', `${c.name}: резервных копий нет`, 'Копия сохраняется при «Закрыть отчёт» на дашборде');
       else { const n = days(d, iso(new Date())); add(n > 3 ? 'warn' : 'ok', `${c.name}: последняя копия ${d}`, n > 3 ? 'Отчёт не закрывали ' + n + ' дн. — свежей копии нет' : 'Копий: ' + L.length + ', всего ' + fB(L.reduce((s, x) => s + (x.size || 0), 0))); }
     });
+    const V = O.sv;
+    if (!V || V.err) add('warn', 'Сервер изнутри недоступен', V && V.err === 'NOFN' ? 'Выполните заново supabase/owner.sql (функция owner_server) — появятся таблицы, индексы, запросы, подключения, сеансы входа' : esc(V && V.err));
+    else {
+      const TT = V.tables || [];
+      const noRls = TT.filter((t) => !t.rls);
+      if (noRls.length) add('bad', 'Таблицы без защиты (RLS выключен): ' + noRls.length, 'Любой, у кого есть ключ сайта, может читать и менять их. Включите RLS в Supabase → Table Editor.', noRls.map((t) => ({ html: `<b>${esc(t.t)}</b>` })));
+      else add('ok', 'Защита строк (RLS) включена на всех таблицах: ' + TT.length);
+      const need = /^(permanent_|kerege_)?(rooms|people|assign|book|enc|kv|comments|hist)$|^(msgs|rates)$/;
+      const noRt = TT.filter((t) => need.test(t.t) && !t.rt);
+      if (noRt.length) add('warn', 'Не подключены к обновлениям в реальном времени: ' + noRt.length, 'Изменения этих таблиц другие компьютеры увидят только после перезагрузки', noRt.map((t) => ({ html: `<b>${esc(t.t)}</b>` })));
+      const dead = TT.filter((t) => t.dead > 1000 && t.dead > (t.live || 0) * 0.2);
+      if (dead.length) add('warn', 'Много «мёртвых» строк: ' + dead.length, 'Таблицы разрастаются — Supabase чистит их сам (autovacuum), если долго не чистит — выполните VACUUM', dead.map((t) => ({ html: `<b>${esc(t.t)}</b> · живых ${t.live}, мёртвых ${t.dead}` })));
+      const ds = V.dbstat || {}, hit = ds.blks_hit + ds.blks_read ? Math.round((ds.blks_hit / (ds.blks_hit + ds.blks_read)) * 1000) / 10 : null;
+      if (hit != null) add(hit < 95 ? 'warn' : 'ok', `Данные из памяти сервера (кэш): ${hit}%`, hit < 95 ? 'Сервер часто читает с диска — базе не хватает памяти' : 'Почти всё читается из оперативной памяти');
+      if (ds.deadlocks) add('warn', 'Взаимные блокировки (deadlock): ' + ds.deadlocks, 'С момента сброса статистики');
+      const A = (V.activity || []).filter((a) => a.state && a.state !== 'idle' && a.since);
+      const long = A.filter((a) => Date.now() - Date.parse(a.since) > 60000 && /active|idle in transaction/.test(a.state));
+      if (long.length) add('warn', 'Долгие запросы (больше минуты): ' + long.length, '', long.map((a) => ({ html: `${esc(a.state)} · ${ago(a.since)} · <span class="mu">${esc(a.q)}</span>` })));
+      if (V.locks_wait) add('warn', 'Запросы ждут блокировку: ' + V.locks_wait);
+      const db = V.db || {};
+      if (db.xid_age > 1.2e9) add('bad', 'Возраст транзакций близко к пределу: ' + db.xid_age, 'Нужен VACUUM FREEZE — обратитесь в поддержку Supabase');
+      if (db.start) add('ok', 'Сервер базы работает ' + upt(db.start), 'Запущен ' + fdt(db.start));
+      const stg = (V.storage || []).reduce((s, b) => s + (+b.size || 0), 0);
+      if ((V.storage || []).length) add(stg > 0.9 * 1073741824 ? 'bad' : stg > 0.7 * 1073741824 ? 'warn' : 'ok', `Хранилище файлов: ${fB(stg)} из 1 ГБ`);
+    }
     return out;
   }
+  const upt = (s) => { const m = Math.round((Date.now() - Date.parse(s)) / 6e4); return m < 60 ? m + ' мин' : m < 1440 ? Math.floor(m / 60) + ' ч ' + (m % 60) + ' мин' : Math.floor(m / 1440) + ' дн. ' + Math.floor((m % 1440) / 60) + ' ч'; };
   function memChecks() {
     const M = O.mem, out = [], add = (lv, t, d, L) => out.push({ lv, t, d, L: L || [], fix: [] });
     if (!M) return out;
@@ -329,7 +365,7 @@
   }
   const card = (g, title, L, extra = '') => `<div class="card ctl-g own-${g}"><h4><span class="ctl-i ${worst(L)}">${I[worst(L)]}</span>${title}</h4>${rows(g, L)}${extra}</div>`;
   // ───── вкладки ─────
-  const TABS = [['ov', 'Обзор'], ['camps', 'Городки'], ['data', 'Данные'], ['act', 'Действия'], ['users', 'Пользователи'], ['errs', 'Ошибки'], ['srv', 'Сервер']];
+  const TABS = [['ov', 'Обзор'], ['camps', 'Городки'], ['data', 'Данные'], ['act', 'Действия'], ['users', 'Пользователи'], ['errs', 'Ошибки'], ['srv', 'Сервер'], ['ctl', 'Управление']];
   window.ownTab = (t) => { O.tab = t; draw(); window.scrollTo(0, 0); };
   const CN = (id) => (CAMPS.find((c) => c.id === id) || {}).name || id;
   const ownCamp = (c, e) => !e.del && !(e.vg && e.vg !== c.id);
@@ -455,10 +491,11 @@
   function vUsers() {
     const st = O.stats && !O.stats.err ? O.stats : null, A = (O.adm && O.adm.L) || [], R = roleMap(), RN = { editor: 'полный', viewer: 'просмотр' };
     const H = actAll(), lastAct = {}; H.forEach((h) => { if (h.u && (!lastAct[h.u] || h.at > lastAct[h.u])) lastAct[h.u] = h.at; });
+    const ban = {}; ((O.sv && O.sv.banned) || []).forEach((b) => (ban[b.e] = b.until)); const ses = {}; ((O.sv && O.sv.sessions) || []).forEach((x) => (ses[x.e] = (ses[x.e] || 0) + 1));
     const users = st ? st.users : [...new Set([...Object.keys(R), ...A.map((a) => a.id)])].map((e) => ({ e }));
     return `<div class="card own-users"><h4>Пользователи и доступ</h4>
         <div class="mu" style="margin-bottom:8px">Вы — <b>владелец</b> (${esc(me)}): выше администратора, всё видите и меняете, пароли меняете только вы. Кто владелец, другие не видят.</div>
-        ${tbl(['Почта', 'Имя', 'Роль', ...CAMPS.map((c) => c.name), 'Последний вход', 'Последнее действие', 'Создан', ''], users.map((u) => { const r = (R[u.e] || {}).c || {}, adm = A.some((a) => a.id === u.e); return `<tr><td>${esc(u.e)}</td><td>${esc((R[u.e] || {}).name || '')}</td><td>${u.e === me ? '<b>владелец</b>' : adm ? 'администратор' : Object.keys(r).length ? 'пользователь' : '<span class="mu">нет в списках</span>'}</td>${CAMPS.map((c) => `<td>${adm || u.e === me ? '<span class="mu">всё</span>' : esc(RN[r[c.id]] || r[c.id] || '—')}</td>`).join('')}<td>${u.last ? fdt(u.last) + ' <span class="mu">(' + ago(u.last) + ')</span>' : '—'}</td><td>${lastAct[u.e] ? fdt(lastAct[u.e]) + ' <span class="mu">(' + ago(lastAct[u.e]) + ')</span>' : '—'}</td><td>${u.created ? fdt(u.created).slice(0, 10) : '—'}</td><td>${st ? `<button class="b s g" onclick="ownPw('${qa(u.e)}')">Сменить пароль</button>` : ''}</td></tr>`; }).join(''))}
+        ${tbl(['Почта', 'Имя', 'Роль', ...CAMPS.map((c) => c.name), 'Последний вход', 'Последнее действие', 'Входов сейчас', 'Создан', ''], users.map((u) => { const r = (R[u.e] || {}).c || {}, adm = A.some((a) => a.id === u.e); return `<tr${ban[u.e] ? ' class="own-ban"' : ''}><td>${esc(u.e)}${ban[u.e] ? `<div class="mu" style="color:var(--rd)">заблокирован до ${fdt(ban[u.e])}</div>` : ''}</td><td>${esc((R[u.e] || {}).name || '')}</td><td>${u.e === me ? '<b>владелец</b>' : adm ? 'администратор' : Object.keys(r).length ? 'пользователь' : '<span class="mu">нет в списках</span>'}</td>${CAMPS.map((c) => `<td>${adm || u.e === me ? '<span class="mu">всё</span>' : esc(RN[r[c.id]] || r[c.id] || '—')}</td>`).join('')}<td>${u.last ? fdt(u.last) + ' <span class="mu">(' + ago(u.last) + ')</span>' : '—'}</td><td>${lastAct[u.e] ? fdt(lastAct[u.e]) + ' <span class="mu">(' + ago(lastAct[u.e]) + ')</span>' : '—'}</td><td>${ses[u.e] || (O.sv && !O.sv.err ? 0 : '—')}</td><td>${u.created ? fdt(u.created).slice(0, 10) : '—'}</td><td class="own-acts">${st ? `<button class="b s g" onclick="ownPw('${qa(u.e)}')">Сменить пароль</button>` : ''}${u.e !== me && O.sv && !O.sv.err ? `<button class="b s g" onclick="ownKick('${qa(u.e)}')">Завершить входы</button>${ban[u.e] ? `<button class="b s" onclick="ownBan('${qa(u.e)}',0)">Разблокировать</button>` : `<button class="b s g" onclick="ownBan('${qa(u.e)}')">Заблокировать</button>`}` : ''}</td></tr>`; }).join(''))}
         ${st ? '' : '<div class="mu" style="margin-top:6px">Все аккаунты и время входа появятся после supabase/owner.sql (функция owner_stats).</div>'}
         <h4 style="margin-top:16px">Администраторы</h4>
         ${O.adm && O.adm.err ? `<div class="mu">${O.adm.err === 'NOTABLE' ? 'Таблицы admins нет — выполните supabase/admin_role.sql' : esc(O.adm.err)}</div>` : `<div class="lst">${A.map((a) => `<div class="it"><div style="flex:1"><b>${esc((a.data && a.data.name) || a.id)}</b><div class="mu">${esc(a.id)}</div></div><button class="b s g" onclick="ownAdmDel('${qa(a.id)}')">Снять</button></div>`).join('') || '<div class="mu">Администраторов нет</div>'}</div>
@@ -479,15 +516,82 @@
     if (error || !data || !data.data) return toast('Не удалось скачать: ' + ((error && error.message) || 'копия пуста'));
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(data.data.db || data.data)], { type: 'application/json' })); a.download = id + '.json'; a.click();
   };
+  // ── «Сервер»: база изнутри ──
+  const spark = (L) => { if (!L.length) return ''; const mx = Math.max(...L.map((x) => x.ms), 1); return `<div class="own-spark" title="Время ответа сервера за этот сеанс">${L.map((x) => `<i style="height:${Math.max(3, Math.round((x.ms / mx) * 40))}px" title="${fdt(x.at)} — ${x.ms} мс"></i>`).join('')}</div>`; };
+  const n0 = (v) => (v == null ? '—' : Number(v).toLocaleString('ru-RU'));
   function vSrv(S, M) {
-    const T = O.srv ? O.srv.tables : {}, st = O.stats && !O.stats.err ? O.stats : null, B = (O.bk && O.bk.L) || [];
+    const T = O.srv ? O.srv.tables : {}, st = O.stats && !O.stats.err ? O.stats : null, B = (O.bk && O.bk.L) || [], V = O.sv && !O.sv.err ? O.sv : null;
     const TB = ['rooms', 'people', 'assign', 'book', 'enc', 'kv', 'comments', 'hist'];
-    return `<div class="adm-g"><div class="own-col">${card('srv', 'Сервер и база', S)}</div><div class="own-col">${card('mem', 'Память этого компьютера', M)}
-        <div class="card"><h4>Этот компьютер</h4><div class="own-h">Браузер: ${esc(navigator.userAgent)}<br>Экран: ${screen.width}×${screen.height} · ${navigator.onLine ? 'в сети' : 'нет сети'} · язык ${esc(navigator.language)}<br>Проверено: ${fdt(O.at)}</div></div></div></div>
+    const db = (V && V.db) || {}, ds = (V && V.dbstat) || {}, act = (V && V.activity) || [];
+    const hit = ds.blks_hit + ds.blks_read ? Math.round((ds.blks_hit / (ds.blks_hit + ds.blks_read)) * 1000) / 10 : null;
+    const byState = top(act, (a) => a.state || a.backend || '—', 20), stg = ((V && V.storage) || []).reduce((s, b) => s + (+b.size || 0), 0);
+    const P = O.pings, avg = P.length ? Math.round(P.reduce((s, x) => s + x.ms, 0) / P.length) : null;
+    const ttl = V ? `<div class="own-kpi">${[['База данных', fB(db.size), pct(db.size, DB_LIM) + '% от 500 МБ'], ['Хранилище файлов', fB(stg), pct(stg, 1073741824) + '% от 1 ГБ'], ['Подключения', act.length, 'из ' + (V.conn_max || '—') + ' · ' + byState.map(([k, n]) => k + ' ' + n).join(', ')], ['Кэш (из памяти)', hit != null ? hit + '%' : '—', 'чтений с диска ' + n0(ds.blks_read)], ['Транзакции', n0(ds.xact_commit), 'откатов ' + n0(ds.xact_rollback) + (ds.deadlocks ? ' · deadlock ' + ds.deadlocks : '')], ['Строки', n0(ds.tup_fetched), 'прочитано · добавлено ' + n0(ds.tup_inserted) + ' · изменено ' + n0(ds.tup_updated) + ' · удалено ' + n0(ds.tup_deleted)], ['Временные файлы', n0(ds.temp_files), fB(ds.temp_bytes)], ['Работает', db.start ? upt(db.start) : '—', db.start ? 'с ' + fdt(db.start) : ''], ['Ответ сервера', O.srv && O.srv.ping != null ? O.srv.ping + ' мс' : '—', avg != null ? 'в среднем ' + avg + ' мс за сеанс' : '']].map(([t, v, s]) => `<div><span>${t}</span><b>${v}</b><small>${esc(s)}</small></div>`).join('')}</div>` : '';
+    const TT = (V && V.tables) || [], IX = (V && V.indexes) || [];
+    return `${ttl}<div class="adm-g"><div class="own-col">${card('srv', 'Сервер и база', S)}</div><div class="own-col">${card('mem', 'Память этого компьютера', M)}
+        <div class="card"><h4>Ответ сервера за сеанс</h4>${spark(P) || '<div class="mu">Появится после нескольких проверок</div>'}</div>
+        <div class="card"><h4>Этот компьютер</h4><div class="own-h">Браузер: ${esc(navigator.userAgent)}<br>Экран: ${screen.width}×${screen.height} · ${navigator.onLine ? 'в сети' : 'нет сети'} · язык ${esc(navigator.language)} · ядер ${navigator.hardwareConcurrency || '—'}${navigator.deviceMemory ? ' · ОЗУ ~' + navigator.deviceMemory + ' ГБ' : ''}<br>Проверено: ${fdt(O.at)}</div></div></div></div>
+      ${V ? '' : `<div class="card"><h4>Сервер изнутри</h4><div class="mu">${O.sv && O.sv.err === 'NOFN' ? 'Выполните заново <b>supabase/owner.sql</b> в Supabase → SQL Editor — здесь появятся таблицы базы, индексы, активные запросы, подключения, медленные запросы, настройки, сеансы входа.' : esc((O.sv && O.sv.err) || '')}</div></div>`}
+      ${V ? `<div class="card own-tbls"><h4>Таблицы базы: ${TT.length}</h4><div class="mu">Размер с индексами, строки (живые / мёртвые), чтения (полным проходом / по индексу), изменения с момента сброса статистики, последняя чистка, защита и realtime.</div>
+        ${tbl(['Таблица', 'Размер', 'Данные', 'Индексы', 'Строк', 'Мёртвых', 'Чтений', 'По индексу', 'Добавлено', 'Изменено', 'Удалено', 'Чистка', 'Анализ', 'RLS', 'Правил', 'Realtime'], TT.map((t) => `<tr><td><b>${esc(t.t)}</b></td><td>${fB(t.total)}</td><td>${fB(t.table)}</td><td>${fB(t.idx)}</td><td>${n0(t.live)}</td><td${t.dead > 1000 && t.dead > (t.live || 0) * 0.2 ? ' class="bad"' : ''}>${n0(t.dead)}</td><td>${n0(t.seq)}</td><td>${n0(t.iscan)}</td><td>${n0(t.ins)}</td><td>${n0(t.upd)}</td><td>${n0(t.del)}</td><td>${t.vac ? ago(t.vac) : '—'}</td><td>${t.an ? ago(t.an) : '—'}</td><td${t.rls ? '' : ' class="bad"'}>${t.rls ? 'да' : 'НЕТ'}</td><td>${t.pol}</td><td>${t.rt ? 'да' : '<span class="mu">нет</span>'}</td></tr>`).join(''), 'own-big')}</div>
+      <div class="card"><h4>Подключения и запросы сейчас: ${act.length}${V.locks_wait ? ` · ждут блокировку: ${V.locks_wait}` : ''}</h4>${tbl(['Состояние', 'С', 'Кто', 'Программа', 'Ожидание', 'Запрос'], act.map((a) => `<tr><td>${esc(a.state || a.backend || '')}</td><td style="white-space:nowrap">${a.since ? ago(a.since) : '—'}</td><td>${esc(a.user || '')}</td><td>${esc(a.app || '')}</td><td>${esc(a.wait || '')}</td><td class="mu" style="font-size:12px">${esc(a.q || '')}</td></tr>`).join(''), 'own-big')}</div>
+      <div class="card"><h4>Самые тяжёлые запросы</h4>${(V.slow || []).length ? tbl(['Запрос', 'Вызовов', 'Всего, мс', 'В среднем, мс', 'Строк'], V.slow.map((q) => `<tr><td class="mu" style="font-size:12px">${esc(q.q)}</td><td>${n0(q.calls)}</td><td>${n0(q.ms)}</td><td>${q.mean}</td><td>${n0(q.rows)}</td></tr>`).join('')) : '<div class="mu">Статистика запросов не включена (расширение pg_stat_statements). Включается в Supabase → Database → Extensions.</div>'}</div>
+      <div class="own-3"><div class="card"><h4>Индексы: ${IX.length}</h4>${tbl(['Индекс', 'Таблица', 'Размер', 'Использован'], IX.map((i) => `<tr><td>${esc(i.i)}</td><td>${esc(i.t)}</td><td>${fB(i.size)}</td><td${!i.scans && i.size > 1048576 ? ' class="bad"' : ''}>${n0(i.scans)}</td></tr>`).join(''))}</div>
+        <div class="card"><h4>Настройки сервера</h4>${tbl(['Параметр', 'Значение'], (V.settings || []).map((x) => `<tr><td>${esc(x.n)}</td><td>${esc(x.v)}${x.u ? ' ' + esc(x.u) : ''}</td></tr>`).join(''))}<div class="mu" style="margin-top:6px;font-size:12px">${esc(db.ver || '')} · часовой пояс ${esc(db.tz || '')} · возраст транзакций ${n0(db.xid_age)}</div></div>
+        <div class="card"><h4>Расширения, функции, триггеры</h4><div class="own-st">Расширения: ${(V.ext || []).length}</div><div class="own-h">${(V.ext || []).map((x) => esc(x.n) + ' ' + esc(x.v)).join(', ')}</div>
+          <div class="own-st">Функции: ${(V.funcs || []).length}</div><div class="own-h">${(V.funcs || []).map((x) => esc(x.n)).join(', ')}</div>
+          <div class="own-st">Триггеры: ${(V.triggers || []).length}</div><div class="own-h">${(V.triggers || []).map((x) => esc(x.t) + ' → ' + esc(x.n)).join(', ')}</div>
+          ${(V.storage || []).length ? `<div class="own-st">Хранилище файлов</div><div class="own-h">${V.storage.map((b) => `${esc(b.b)}: ${b.n} файлов, ${fB(+b.size)}`).join('<br>')}</div>` : ''}</div></div>
+      <div class="card own-ses"><h4>Сеансы входа: ${(V.sessions || []).length}</h4><div class="mu">Все открытые входы на сайт: кто, с какого устройства, когда последний раз обновлялся.</div>${tbl(['Кто', 'Вошёл', 'Активен', 'Устройство', 'IP', ''], (V.sessions || []).map((x) => `<tr><td><b>${esc(x.e)}</b></td><td>${fdt(x.created)}</td><td>${x.upd ? ago(x.upd) : '—'}</td><td class="mu" style="font-size:12px">${esc(String(x.ua || '').slice(0, 120))}</td><td>${esc(x.ip || '')}</td><td>${x.e !== me ? `<button class="b s g" onclick="ownKick('${qa(x.e)}')">Завершить</button>` : '<span class="mu">вы</span>'}</td></tr>`).join(''), 'own-big')}</div>` : ''}
       <div class="card"><h4>Таблицы по городкам</h4>${tbl(['Таблица', ...CAMPS.map((c) => c.name)], TB.map((t) => `<tr><td><b>${t}</b></td>${CAMPS.map((c) => { const x = T[c.prefix + t]; return `<td>${!x ? '—' : x.ok ? `${x.rows != null ? x.rows + ' строк' : ''}<div class="mu">${x.last ? 'изм. ' + ago(x.last) : 'пусто'}</div>` : `<span style="color:var(--rd)">${esc(x.err)}</span>`}</td>`; }).join('')}</tr>`).join(''))}</div>
-      ${st ? `<div class="card"><h4>База: ${fB(st.db_size)} · ${esc(st.pg || '')} · подключений ${st.conn} из ${st.conn_max}</h4>${tbl(['Таблица', 'Размер', 'Строк (≈)'], (st.tables || []).map((t) => `<tr><td>${esc(t.t)}</td><td>${fB(t.size)}</td><td>${t.rows}</td></tr>`).join(''))}</div>` : ''}
+      ${st && !V ? `<div class="card"><h4>База: ${fB(st.db_size)} · ${esc(st.pg || '')} · подключений ${st.conn} из ${st.conn_max}</h4>${tbl(['Таблица', 'Размер', 'Строк (≈)'], (st.tables || []).map((t) => `<tr><td>${esc(t.t)}</td><td>${fB(t.size)}</td><td>${t.rows}</td></tr>`).join(''))}</div>` : ''}
       <div class="card"><h4>Резервные копии: ${B.length}</h4>${O.bk && O.bk.err ? `<div class="mu">${O.bk.err === 'NOTABLE' ? 'Выполните supabase/backups.sql' : esc(O.bk.err)}</div>` : tbl(['Городок', 'Отчёт за', 'Сохранена', 'Кто', 'Размер', ''], B.map((b) => `<tr><td>${CN(b.camp)}</td><td>${fdy(b.day)}</td><td>${fdt(b.updated_at)}</td><td>${esc(b.created_by || '')}</td><td>${b.size ? fB(b.size) : '<span class="mu">сводка</span>'}</td><td>${b.size ? `<button class="b s g" onclick="ownBkGet('${qa(b.id)}')">Скачать</button>` : ''}</td></tr>`).join(''))}</div>`;
   }
+
+  // ── «Управление»: объявление для всех, завершить все входы ──
+  function vCtl() {
+    const N = (O.notice && O.notice.v) || {}, V = O.sv && !O.sv.err ? O.sv : null, others = [...new Set(((V && V.sessions) || []).map((x) => x.e).filter((e) => e !== me))];
+    return `<div class="cards2 own-ctl">
+      <div class="card"><h4>Объявление для всех пользователей</h4><div class="mu">Полоса вверху сайта у всех во всех трёх городках («Проживание» и Enclosement). Например: «Сегодня в 18:00 обновление — сохраните работу».</div>
+        ${O.notice && O.notice.err ? `<div class="mu" style="color:var(--rd)">${O.notice.err === 'NOTABLE' ? 'Выполните заново supabase/owner.sql (таблица sys).' : esc(O.notice.err)}</div>` : `
+        <textarea id="own-nt" rows="3" style="width:100%;margin:10px 0;font:inherit;padding:8px;border:1px solid var(--bd);border-radius:var(--r);background:var(--sf);color:var(--tx)" placeholder="Текст объявления">${esc(N.text || '')}</textarea>
+        <div class="own-bar"><select id="own-nl"><option value="info" ${N.lv !== 'warn' && N.lv !== 'bad' ? 'selected' : ''}>Обычное (синее)</option><option value="warn" ${N.lv === 'warn' ? 'selected' : ''}>Важное (жёлтое)</option><option value="bad" ${N.lv === 'bad' ? 'selected' : ''}>Срочное (красное)</option></select>
+        <button class="b p" onclick="ownNotice(true)">Показать всем</button>${N.on ? `<button class="b" onclick="ownNotice(false)">Убрать</button>` : ''}</div>
+        <div class="mu">${N.on ? `Сейчас показывается${N.at ? ' с ' + fdt(N.at) : ''}.` : 'Сейчас объявления нет.'}</div>`}</div>
+      <div class="card"><h4>Входы на сайт</h4><div class="mu">Сейчас вошли: ${V ? ((V.sessions || []).length + ' сеансов, пользователей ' + new Set((V.sessions || []).map((x) => x.e)).size) : '—'}.</div>
+        ${V ? `<button class="b" style="margin-top:10px" ${others.length ? '' : 'disabled'} onclick="ownKickAll()">Завершить входы всех, кроме меня (${others.length})</button>
+        <div class="mu" style="margin-top:6px">Каждому придётся войти заново. Несохранённое на их компьютерах не теряется — отправится после входа.</div>` : '<div class="mu">Нужен supabase/owner.sql (функции owner_server, owner_kick).</div>'}
+        <div class="own-st">Заблокированы: ${((V && V.banned) || []).length}</div>${((V && V.banned) || []).map((b) => `<div class="own-li"><span><b>${esc(b.e)}</b> до ${fdt(b.until)}</span><button class="b s" onclick="ownBan('${qa(b.e)}',0)">Разблокировать</button></div>`).join('') || '<div class="mu">Никого</div>'}</div>
+    </div>`;
+  }
+  window.ownNotice = async (on) => {
+    const t = (($('#own-nt') || {}).value || '').trim(), lv = ($('#own-nl') || {}).value || 'info';
+    if (on && !t) return toast('Напишите текст объявления');
+    const v = { on: !!on, text: on ? t : ((O.notice && O.notice.v) || {}).text || '', lv, at: new Date().toISOString(), by: me };
+    const { error } = await sb.from('sys').upsert([{ id: 'notice', data: v }]);
+    if (error) return toast('Не удалось: ' + error.message);
+    O.notice = { v }; await hist(CAMPS[0], 'Объявление', on ? t : 'убрано'); toast(on ? 'Объявление показано всем' : 'Объявление убрано'); draw();
+  };
+  window.ownKick = async (e) => {
+    e = decodeURIComponent(e); if (!confirm('Завершить все входы ' + e + '? Ему придётся войти заново.')) return;
+    const { data, error } = await sb.rpc('owner_kick', { p_email: e });
+    if (error) return toast('Не удалось: ' + (missingF(error) ? 'выполните supabase/owner.sql' : error.message));
+    await hist(CAMPS[0], 'Входы завершены', e); toast('Завершено входов: ' + (data || 0)); O.sv = await loadSv(); draw();
+  };
+  window.ownKickAll = async () => {
+    const L = [...new Set(((O.sv && O.sv.sessions) || []).map((x) => x.e).filter((e) => e !== me))];
+    if (!L.length || !confirm(`Завершить входы всех пользователей, кроме вас (${L.length})?`)) return;
+    let n = 0; for (const e of L) { const { data, error } = await sb.rpc('owner_kick', { p_email: e }); if (!error) n += data || 0; }
+    await hist(CAMPS[0], 'Входы завершены', 'все, кроме владельца: ' + L.length); toast('Завершено входов: ' + n); O.sv = await loadSv(); draw();
+  };
+  window.ownBan = async (e, d) => {
+    e = decodeURIComponent(e);
+    if (d === undefined) { const x = prompt('Заблокировать ' + e + ' на сколько дней? (входы сразу завершатся)', '30'); if (x == null) return; d = parseInt(x, 10); if (!(d > 0)) return toast('Число дней больше 0'); }
+    const { error } = await sb.rpc('owner_ban', { p_email: e, p_days: d });
+    if (error) return toast('Не удалось: ' + (missingF(error) ? 'выполните supabase/owner.sql' : error.message));
+    await hist(CAMPS[0], d ? 'Аккаунт заблокирован' : 'Аккаунт разблокирован', e + (d ? ' на ' + d + ' дн.' : ''));
+    toast(d ? 'Заблокирован: ' + e : 'Разблокирован: ' + e); O.sv = await loadSv(); draw();
+  };
 
   function draw() {
     const m = $('#main'); if (!m) return;
@@ -499,7 +603,7 @@
     const EL = { n: d1.length, L: [d1.length ? { lv: d1.length > 20 ? 'bad' : 'warn', t: 'Ошибок за сутки: ' + d1.length, d: 'Со всех компьютеров (' + new Set(d1.map((x) => x.email)).size + ' польз.) — вкладка «Ошибки»', L: [], fix: [] } : { lv: 'ok', t: 'Ошибок за сутки не было', d: E.length ? 'Всего в журнале: ' + E.length : '', L: [], fix: [] }] };
     const all = S.concat(M, EL.L, ...C.map((x) => x.L)), bad = all.filter((x) => x.lv === 'bad').length, warn = all.filter((x) => x.lv === 'warn').length, w = worst(all);
     document.title = (bad ? `(${bad}) ` : '') + 'Кабинет владельца — ADR';
-    const view = { ov: () => vOv(S, M, EL, C, all), camps: vCamps, data: vData, act: vAct, users: vUsers, errs: vErrs, srv: () => vSrv(S, M) }[O.tab] || (() => '');
+    const view = { ov: () => vOv(S, M, EL, C, all), camps: vCamps, data: vData, act: vAct, users: vUsers, errs: vErrs, srv: () => vSrv(S, M), ctl: vCtl }[O.tab] || (() => '');
     m.innerHTML = `
       <div class="card ctl-sum ${w}"><span class="ctl-i ${w}">${I[w]}</span><div style="flex:1"><div class="big"><b>${w === 'ok' ? 'Всё в порядке' : w === 'warn' ? 'Работает, есть на что посмотреть: ' + warn : 'Есть проблемы: ' + bad}</b></div>
         <div class="mu">Проверено ${fdt(O.at)} · ${bad} проблем, ${warn} предупреждений · ${O.auto ? 'обновляется каждые 2 минуты' : 'автообновление выключено'}</div></div>

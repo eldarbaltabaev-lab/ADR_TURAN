@@ -330,6 +330,15 @@ function uiDayRange(D) {
 }
 // история комнаты: последние 3 жильца, выехавшие из неё (выселение, переселение, исчезли из файла ADR) — хранится
 // в самой комнате (rooms.last), поэтому синхронизируется и не пропадает через 10 дней, как архив DB.left
+// тот же человек уже проживает (в любой комнате): по таб. №; если номера нет у одного из двоих — по ФИО (порядок слов, ё/е не важны)
+const uiEmpN = (e) => String(e ?? '').trim().replace(/\s+/g, '').replace(/^0+(?=\d)/, '').toLowerCase();
+const uiNmK = (x) => [x.name, x.sur].join(' ').toLowerCase().replace(/ё/g, 'е').split(/[\s-]+/).filter(Boolean).sort().join(' ');
+function uiSamePerson(a, b) {
+  const ea = uiEmpN(a.emp), eb = uiEmpN(b.emp);
+  if (ea && eb) return ea === eb;
+  const k = uiNmK(a); return !!k && k === uiNmK(b);
+}
+function uiLives(db, x) { return (db.people || []).find((p) => p !== x && p.id !== x.id && !p.gone && uiSamePerson(p, x)) || null; }
 function uiRoomLeft(db, p, key, how, to) {
   const r = db.rooms && db.rooms[key];
   if (!r || !p) return;

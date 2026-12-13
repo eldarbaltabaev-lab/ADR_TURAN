@@ -83,7 +83,7 @@ async function until(p, fn, arg, ms = 6000) { const t = Date.now(); for (;;) { i
   const sh = await until(kk, () => (DB.rating || {})['e:777777']?.s === 5);
   check('Рейтинг общий для всех городков (оценка в Перманенте видна в Кереге)', sh >= 0, sh >= 0 ? sh + ' мс' : 'не дошло');
   const tables = Object.keys(srv.t).sort();
-  check('Таблицы в облаке разделены по городкам (префиксы permanent_/kerege_, общие rates и msgs)', tables.every((t) => t === "admins" || t === "owner" || /^(permanent_|kerege_)?(rooms|people|assign|book|enc|kv|comments|msgs|rates|hist)$/.test(t)) && !tables.includes('kerege_rates'), tables.join(', '));
+  check('Таблицы в облаке разделены по городкам (префиксы permanent_/kerege_, общие rates и msgs)', tables.every((t) => t === "admins" || t === "owner" || t === "sys" || /^(permanent_|kerege_)?(rooms|people|assign|book|enc|kv|comments|msgs|rates|hist)$/.test(t)) && !tables.includes('kerege_rates'), tables.join(', '));
 
   section('Синхронизация: режим «только просмотр» ничего не отправляет', 'permanent');
   await a.evaluate(() => { DB.roles = { 'admin@test.kz': { role: 'editor', name: 'Админ' }, 'viewer@test.kz': { role: 'viewer', name: 'Смотритель' } }; save(); }); await S2(a);
