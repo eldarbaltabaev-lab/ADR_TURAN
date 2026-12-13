@@ -2464,9 +2464,11 @@ function staffTable(L, limit = EMP_LIM) {
       const live = p ? `<b>${kd(p.key)}</b>${s?.k && s.k !== p.key ? ' <span class="c y" title="живёт не в закреплённой комнате">не своя</span>' : ''}` : '<span class="mu">не проживает</span>';
       const btn = !ed ? '' : s ? `<button class="b g s" title="Изменить в справочнике" onclick="event.stopPropagation();staffEdit(${r.si})">✎</button>`
         : p ? `<button class="b g s" title="Добавить в справочник" onclick="event.stopPropagation();staffEdit(-1,${p.id})">+ в справочник</button>`
-        : r.act ? `<button class="b g s" title="Исправить (компанию, ФИО, таб. №) и внести в справочник" onclick="event.stopPropagation();actEdit('${qa(actKey(r.act))}','${r.a ? qa(r.a.key) : ''}')">✎</button><button class="b g s" title="Убрать из списка (например, старая компания)" onclick="event.stopPropagation();actHide('${qa(actKey(r.act))}')">✕</button>` : '';
+        : r.act ? `<button class="b g s" title="Исправить (компанию, ФИО, таб. №) и внести в справочник" onclick="event.stopPropagation();actEdit('${qa(actKey(r.act))}','${r.a ? qa(r.a.key) : ''}')">✎</button>` : '';
+      // «убрать из списка» — в конце строки, подальше от ✎
+      const hide = ed && !s && !p && r.act ? `<button class="b g s" style="float:right" title="Убрать из списка (например, старая компания)" onclick="event.stopPropagation();actHide('${qa(actKey(r.act))}')">✕</button>` : '';
       return `<tr class="${to ? 'k' : ''}"${to ? ` onclick="openRoom('${to}')"` : ''}><td><b>${esc((r.name + ' ' + r.sur).trim())}</b>${p ? dupIcon(p) : ''} ${btn}<div class="sub">${p ? stayTags(p) : ''}${s?.x ? `<span class="c y">${esc(s.x)}</span>` : ''}${s?.m ? '<span class="c" title="добавлен или изменён вручную">вручную</span>' : ''}${s?.f || r.act?.f ? `<span class="mu">${esc(s?.f || r.act.f)}</span>` : ''}</div></td>
-        <td>${esc(r.emp) || '<span class="mu">—</span>'}</td><td>${esc(r.comp)}</td><td>${asg}</td><td>${live}</td><td>${p ? esc(p.dept || '') : r.act?.dept ? `<span class="mu">${esc(r.act.dept)}</span>` : ''}</td><td>${p ? shB(p.shift) : ''}</td><td>${starsLite(rt?.s, rk(x))}</td><td>${p ? chip(p) : ''}</td></tr>`;
+        <td>${esc(r.emp) || '<span class="mu">—</span>'}</td><td>${esc(r.comp)}</td><td>${asg}</td><td>${live}</td><td>${p ? esc(p.dept || '') : r.act?.dept ? `<span class="mu">${esc(r.act.dept)}</span>` : ''}</td><td>${p ? shB(p.shift) : ''}</td><td>${starsLite(rt?.s, rk(x))}</td><td>${p ? chip(p) : ''}${hide}</td></tr>`;
     }).join('') || noRows(9),
     L.length > limit ? `Показаны ${limit} из ${L.length} · <button class="b s" onclick="S.emp.lim+=500;listEmp()">Показать ещё ${Math.min(500, L.length - limit)}</button> — или уточните поиск` : ''
   );
