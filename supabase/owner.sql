@@ -35,7 +35,7 @@ create policy admins_owner_ins on public.admins for insert to authenticated with
 create policy admins_owner_upd on public.admins for update to authenticated using (public.is_owner()) with check (public.is_owner());
 create policy admins_owner_del on public.admins for delete to authenticated using (public.is_owner());
 
--- 4. Пароль владельца с сайта не меняет никто, кроме него самого (администратор — тоже нет)
+-- 4. Пароли с сайта меняет только владелец (администратор — нет). Пароль другого владельца — только он сам.
 create or replace function public.admin_set_password(p_email text, p_password text) returns text
 language plpgsql security definer set search_path = public, extensions, auth as $$
 declare
@@ -43,17 +43,14 @@ declare
   me text := lower(coalesce(auth.jwt()->>'email', ''));
   uid uuid;
 begin
-  if not public.is_admin() then
-    raise exception 'Менять пароли может только администратор';
+  if not public.is_owner() then
+    raise exception 'Пароли меняет только владелец';
   end if;
   if length(coalesce(p_password, '')) < 8 then
     raise exception 'Пароль — не короче 8 символов';
   end if;
   if e <> me and exists (select 1 from public.owner where id = e) then
     raise exception 'Пароль владельца меняется только им самим';
-  end if;
-  if e <> me and not public.is_owner() and exists (select 1 from public.admins where id = e) then
-    raise exception 'Пароль другого администратора меняется только в Supabase';
   end if;
   select id into uid from auth.users where lower(email) = e limit 1;
   if uid is null then

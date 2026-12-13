@@ -6,7 +6,7 @@ const OWN = 'chief@test.kz';
   const now = srv.now();
   srv.tbl('owner').set(OWN, { id: OWN, data: { name: 'Владелец' }, updated_at: now });
   srv.tbl('admins').set('boss@test.kz', { id: 'boss@test.kz', data: { name: 'Админ' }, updated_at: now });
-  srv.rpcs = { owner_stats: () => ({ db_size: 120 * 1048576, pg: 'PostgreSQL 15.8', conn: 12, conn_max: 60, tables: [{ t: 'people', size: 40 * 1048576, rows: 900 }, { t: 'hist', size: 30 * 1048576, rows: 5000 }], users: [{ e: OWN, last: now }, { e: 'boss@test.kz', last: now }, { e: 'ed@test.kz', last: null }], at: now }) };
+  srv.pw = {}; srv.rpcs = { admin_set_password: () => 'ok', owner_stats: () => ({ db_size: 120 * 1048576, pg: 'PostgreSQL 15.8', conn: 12, conn_max: 60, tables: [{ t: 'people', size: 40 * 1048576, rows: 900 }, { t: 'hist', size: 30 * 1048576, rows: 5000 }], users: [{ e: OWN, last: now }, { e: 'boss@test.kz', last: now }, { e: 'ed@test.kz', last: null }], at: now }) };
   // owner видит только свою строку (как RLS): чужая почта получает пусто — проверяем, что сайт спрашивает .eq('id', почта)
   H.section('Владелец на сайте', 'turan');
   const C = await H.computer(b, srv, 'A');
@@ -88,6 +88,11 @@ const OWN = 'chief@test.kz';
   H.check('владелец назначает администратора', srv.tbl('admins').has('new.admin@test.kz') && (await o.evaluate(() => /new\.admin@test\.kz/.test(document.querySelector('.own-users').textContent))));
   await o.evaluate(() => ownAdmDel(encodeURIComponent('new.admin@test.kz'))); await o.waitForTimeout(400);
   H.check('и снимает', !srv.tbl('admins').has('new.admin@test.kz'));
+  o.__ans = ['NewPass2026'];
+  await o.evaluate(() => { window.__pwc = []; const r = mockSb.rpc; mockSb.rpc = (fn, a) => { __pwc.push([fn, a]); return r(fn, a); }; });
+  await o.evaluate(() => { [...document.querySelectorAll('.own-users tr')].find((x) => /ed@test\.kz/.test(x.textContent)).querySelector('button').click(); }); await o.waitForTimeout(400);
+  t = await o.evaluate(() => JSON.stringify(__pwc.find((c) => c[0] === 'admin_set_password')));
+  H.check('владелец меняет пароль из кабинета', /"p_email":"ed@test\.kz","p_password":"NewPass2026"/.test(t) && [...srv.tbl('hist').values()].some((r) => /ed@test\.kz: пароль изменён владельцем/.test(r.data.d) && !/NewPass/.test(JSON.stringify(r))), t);
   await o.evaluate(() => ownErrClear()); await o.waitForTimeout(300);
   H.check('журнал ошибок очищен', srv.tbl('errlog').size === 0 && (await o.evaluate(() => /Ошибок не было/.test(document.querySelector('.own-errs').textContent))));
   // нет таблицы городка / сервер недоступен

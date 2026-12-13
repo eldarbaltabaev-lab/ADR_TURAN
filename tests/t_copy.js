@@ -45,6 +45,23 @@ const H = require('./harness');
   H.check('в подсказке видно, кто скопировал', /скопировал\(а\)/.test(await q.evaluate(() => document.querySelector('b.cpd').title)));
   await q.keyboard.press('Control+z'); await H.settle(q, 300);
   H.check('Ctrl+Z на другом компьютере чужую отметку не снимает', await q.evaluate(() => !!DB.enc.find((e) => e.id === 9001).cp));
+  // нажатие на зелёную галочку — отмена копирования (у всех)
+  const row = () => p.evaluate(() => { const r = [...document.querySelectorAll('table.enc tbody tr')].find((x) => /Иванов/.test(x.textContent)); const b = r.querySelector('button.cp'); return { c: !!r.querySelector('b.cpd'), on: b.classList.contains('on'), t: b.title }; });
+  H.check('у галочки подсказка «Отменить копирование»', /Отменить копирование/.test((await row()).t), (await row()).t);
+  await p.evaluate(() => { [...document.querySelectorAll('table.enc tbody tr')].find((x) => /Иванов/.test(x.textContent)).querySelector('button.cp').click(); }); await H.settle(p, 400);
+  let r1 = await row();
+  H.check('нажатие на галочку снимает отметку: имя обычным цветом, снова значок копирования', !r1.c && !r1.on, r1);
+  H.check('сообщение «Копирование отменено»', /Копирование отменено: Пётр Иванов/.test(await p.textContent('#toast')), await p.textContent('#toast'));
+  H.check('отмена ушла на сервер и на другой компьютер', !srv.dump('enc').map((x) => x.data || x).find((e) => e.id === 9001).cp && (await q.evaluate(() => !DB.enc.find((e) => e.id === 9001).cp)));
+  await p.evaluate(() => { [...document.querySelectorAll('table.enc tbody tr')].find((x) => /Иванов/.test(x.textContent)).querySelector('button.cp').click(); }); await H.settle(p, 300);
+  H.check('повторное нажатие — снова копирует и отмечает', (await row()).c === true);
+  // чужую отметку тоже можно снять галочкой (Ctrl+Z — только свои). Пауза: в первые 5 с после своей правки
+  // встречная правка с другого компьютера сливается с ней (sync.js, MERGE_MS)
+  await p.waitForTimeout(5500);
+  await q.evaluate(() => { [...document.querySelectorAll('table.enc tbody tr')].find((x) => /Иванов/.test(x.textContent)).querySelector('button.cp').click(); }); await H.settle(q, 400);
+  await p.waitForFunction(() => !DB.enc.find((e) => e.id === 9001).cp, null, { timeout: 5000 }).catch(() => {});
+  H.check('на другом компьютере галочкой можно снять чужую отметку', await p.evaluate(() => !DB.enc.find((e) => e.id === 9001).cp) && !srv.dump('enc').map((x) => x.data || x).find((e) => e.id === 9001).cp);
+  await p.waitForTimeout(300); await p.evaluate(() => encCopy(9001)); await H.settle(p, 400);   // снова отмечен — для проверки после обновления
   await p.reload(); await H.settle(p, 500);
   H.check('отметка сохраняется после обновления страницы', await p.evaluate(() => { const r = [...document.querySelectorAll('table.enc tbody tr')].find((x) => /Иванов/.test(x.textContent)); return !!(r && r.querySelector('b.cpd')); }));
   await p.setViewportSize({ width: 1280, height: 600 }); await p.screenshot({ path: __dirname + '/out/Enclosement_копирование.png', clip: { x: 0, y: 0, width: 1280, height: 600 } });

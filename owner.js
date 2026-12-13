@@ -270,6 +270,18 @@
     if (error) return toast('Не удалось: ' + error.message + ' — выполните supabase/owner.sql');
     toast('Администратор добавлен'); O.adm = await loadAdm(); draw();
   };
+  // пароли меняет только владелец (supabase/owner.sql → admin_set_password)
+  window.ownPw = async (e) => {
+    e = decodeURIComponent(e);
+    const A = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789', g = [...crypto.getRandomValues(new Uint32Array(10))].map((x) => A[x % A.length]).join('');
+    const pw = prompt(`Новый пароль для ${e} (не короче 8 символов). Перепишите его — потом посмотреть будет нельзя:`, g);
+    if (pw == null) return;
+    if (pw.trim().length < 8) return toast('Пароль — не короче 8 символов');
+    const { error } = await sb.rpc('admin_set_password', { p_email: e, p_password: pw.trim() });
+    if (error) return toast('Пароль не изменён: ' + (missingF(error) ? 'выполните supabase/admin_password.sql и owner.sql' : error.message));
+    await hist(CAMPS[0], 'Пароль', `${e}: пароль изменён владельцем`);
+    toast('Пароль изменён: ' + e);
+  };
   window.ownAdmDel = async (e) => {
     e = decodeURIComponent(e); if (!confirm('Снять администратора ' + e + '?')) return;
     const { error } = await sb.from('admins').delete().eq('id', e);
@@ -318,8 +330,8 @@
       </div>
       <div class="card own-users"><h4>Пользователи и доступ</h4>
         <div class="mu" style="margin-bottom:8px">Вы — <b>владелец</b> (${esc(me)}): выше администратора, всё видите и меняете. Кто владелец, другие не видят.</div>
-        <table class="own-t"><thead><tr><th>Почта</th><th>Роль</th>${CAMPS.map((c) => `<th>${c.name}</th>`).join('')}<th>Последний вход</th><th>Создан</th></tr></thead><tbody>
-        ${users.map((u) => { const r = roles[u.e] || {}, adm = A.some((a) => a.id === u.e); return `<tr><td>${esc(u.e)}</td><td>${u.e === me ? '<b>владелец</b>' : adm ? 'администратор' : Object.keys(r).length ? 'пользователь' : '<span class="mu">нет в списках</span>'}</td>${CAMPS.map((c) => `<td>${adm || u.e === me ? '<span class="mu">всё</span>' : esc(RN[r[c.id]] || r[c.id] || '—')}</td>`).join('')}<td>${u.last ? fdt(u.last) + ' <span class="mu">(' + ago(u.last) + ')</span>' : '—'}</td><td>${u.created ? fdt(u.created).slice(0, 10) : '—'}</td></tr>`; }).join('')}
+        <table class="own-t"><thead><tr><th>Почта</th><th>Роль</th>${CAMPS.map((c) => `<th>${c.name}</th>`).join('')}<th>Последний вход</th><th>Создан</th><th></th></tr></thead><tbody>
+        ${users.map((u) => { const r = roles[u.e] || {}, adm = A.some((a) => a.id === u.e); return `<tr><td>${esc(u.e)}</td><td>${u.e === me ? '<b>владелец</b>' : adm ? 'администратор' : Object.keys(r).length ? 'пользователь' : '<span class="mu">нет в списках</span>'}</td>${CAMPS.map((c) => `<td>${adm || u.e === me ? '<span class="mu">всё</span>' : esc(RN[r[c.id]] || r[c.id] || '—')}</td>`).join('')}<td>${u.last ? fdt(u.last) + ' <span class="mu">(' + ago(u.last) + ')</span>' : '—'}</td><td>${u.created ? fdt(u.created).slice(0, 10) : '—'}</td><td>${st ? `<button class="b s g" onclick="ownPw('${qa(u.e)}')">Сменить пароль</button>` : ''}</td></tr>`; }).join('')}
         </tbody></table>
         ${st ? '' : '<div class="mu" style="margin-top:6px">Аккаунты и время входа появятся после supabase/owner.sql (функция owner_stats).</div>'}
         <h4 style="margin-top:16px">Администраторы</h4>

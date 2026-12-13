@@ -4281,7 +4281,7 @@ const pwGen = () => { const A = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwx
 async function admPw(e0) {
   const e = decodeURIComponent(e0);
   if (!window.sbIsAdmin) return;
-  if (isAdm(e) && e !== me()) return toast('Пароль другого администратора меняется только в Supabase');
+  if (!window.sbIsOwner) return toast('Пароли меняет только владелец');
   ADM.pw = pwGen();
   const ok = await uiDialog({ title: 'Новый пароль', ok: 'Сменить пароль',
     body: `<p>Аккаунт <b>${esc(e)}</b>${userName(e) !== e ? ' · ' + esc(userName(e)) : ''}.</p>
@@ -4293,7 +4293,7 @@ async function admPw(e0) {
   if (pw.length < 8) return toast('Пароль — не короче 8 символов');
   try { await sbRpc('admin_set_password', { p_email: e, p_password: pw }); }
   catch (x) { return alert(x.message === 'NOFN' ? 'На сервере нет функции смены пароля. Выполните supabase/admin_password.sql в Supabase → SQL Editor.' : 'Пароль не изменён: ' + x.message); }
-  log('Пароль', `${e}: пароль изменён администратором`);           // сам пароль в историю не пишется
+  log('Пароль', `${e}: пароль изменён владельцем`);           // сам пароль в историю не пишется
   save();
   toast('Пароль изменён: ' + e);
 }
@@ -4329,10 +4329,10 @@ function admAccCard() {
   const body = ADM.accErr === 'NOFN' ? '<div class="mu">Чтобы менять пароли с сайта, выполните один раз <b>supabase/admin_password.sql</b> в Supabase → SQL Editor.</div>'
     : ADM.accErr ? `<div class="mu" style="color:var(--rd,#d33)">Ошибка: ${esc(ADM.accErr)}</div>`
     : !L ? '<div class="mu">Загрузка…</div>'
-    : `<table class="adm-t"><tr><th>Почта (логин)</th><th>Имя</th><th>Последний вход</th><th></th></tr>${L.map((u) => { const e = String(u.email || '').toLowerCase(), a = isAdm(e), lock = a && e !== me();
+    : `<table class="adm-t"><tr><th>Почта (логин)</th><th>Имя</th><th>Последний вход</th><th></th></tr>${L.map((u) => { const e = String(u.email || '').toLowerCase(), a = isAdm(e), lock = !window.sbIsOwner;
         return `<tr><td>${esc(e)}${a ? ` <span class="adm-lock">${ico('shield', 'sm')}администратор</span>` : ''}</td><td>${esc(userName(e) !== e ? userName(e) : '')}</td><td>${dt(u.last_sign_in_at)}</td>
-        <td>${lock ? '<span class="mu">только в Supabase</span>' : `<button class="b s ro-ok" onclick="admPw('${encodeURIComponent(e)}')">${ico('shield', 'sm')}Сменить пароль</button>`}</td></tr>`; }).join('')}</table>`;
-  return `<div class="card"><h4>${ico('shield', 'sm')}Аккаунты и пароли ${uiTip('Все аккаунты входа (Supabase → Authentication → Users). «Сменить пароль» — новый пароль без писем на почту: почта-логин может быть и несуществующей. Пароль другого администратора меняется только в Supabase. Посмотреть старый пароль нельзя никому — его можно только заменить.')}</h4>${body}</div>`;
+        <td>${lock ? '<span class="mu">меняет владелец</span>' : `<button class="b s ro-ok" onclick="admPw('${encodeURIComponent(e)}')">${ico('shield', 'sm')}Сменить пароль</button>`}</td></tr>`; }).join('')}</table>`;
+  return `<div class="card"><h4>${ico('shield', 'sm')}Аккаунты и пароли ${uiTip('Все аккаунты входа (Supabase → Authentication → Users). «Сменить пароль» — новый пароль без писем на почту: почта-логин может быть и несуществующей. Менять пароли может только владелец системы. Посмотреть старый пароль нельзя никому — его можно только заменить.')}</h4>${body}</div>`;
 }
 // ───────── АДМИНИСТРАТОР: «Сводка» и «Койко-дни» ─────────
 // Источник — краткие сводки дней (backups.stat), которые сохраняются при каждом «Закрыть отчёт».

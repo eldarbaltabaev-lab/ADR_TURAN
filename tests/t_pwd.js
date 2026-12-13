@@ -1,9 +1,10 @@
-// Смена пароля администратором (supabase/admin_password.sql) — вызов функций базы через sb.rpc
+// Смена пароля — только владелец (supabase/admin_password.sql + owner.sql) — вызов функций базы через sb.rpc
 const H = require('./harness');
 (async () => { H.makePages();
   const b = await H.launch(); const srv = new H.Server(); const errs = [];
   const now = srv.now();
   srv.tbl('admins').set('boss@test.kz', { id: 'boss@test.kz', data: { name: 'Главный' }, updated_at: now });
+  srv.tbl('owner').set('boss@test.kz', { id: 'boss@test.kz', data: {}, updated_at: now });      // boss — владелец
   srv.tbl('admins').set('boss2@test.kz', { id: 'boss2@test.kz', data: { name: 'Второй' }, updated_at: now });
   srv.tbl('kv').set('roles', { id: 'roles', data: { v: { 'ed@test.kz': { role: 'editor', name: 'Иванов Пётр' } } }, updated_at: now });
   H.section('Аккаунты и пароли', 'turan');
@@ -24,7 +25,7 @@ const H = require('./harness');
   let t = await p.evaluate(() => { const rows = [...document.querySelectorAll('#main .card')].find((c) => /Аккаунты и пароли/.test(c.textContent)); const tr = [...rows.querySelectorAll('tr')].slice(1).map((r) => ({ t: r.textContent, b: !!r.querySelector('button') })); return tr; });
   const by = (e) => t.find((r) => r.t.includes(e));
   H.check('список аккаунтов: 4 строки, имя из ролей', t.length === 4 && /Иванов Пётр/.test(by('ed@test.kz').t), JSON.stringify(t));
-  H.check('кнопка у пользователей и у себя; у другого администратора — «только в Supabase»', by('ed@test.kz').b && by('x@test.kz').b && by('boss@test.kz').b && !by('boss2@test.kz').b && /только в Supabase/.test(by('boss2@test.kz').t), '');
+  H.check('владелец: кнопка «Сменить пароль» у всех, и у администратора', ['ed@test.kz', 'x@test.kz', 'boss@test.kz', 'boss2@test.kz'].every((e) => by(e).b), JSON.stringify(t));
   // смена пароля
   const h0 = await p.evaluate(() => DB.hist.length);
   await p.evaluate(() => { admPw(encodeURIComponent('ed@test.kz')); });
@@ -46,16 +47,24 @@ const H = require('./harness');
   await p.evaluate(() => { admPw(encodeURIComponent('x@test.kz')); }); await p.waitForSelector('#adm-pw'); await H.dlg(p, false); await H.settle(p, 200);
   t = await p.evaluate(() => __calls.filter((c) => c[0] === 'admin_set_password').length);
   H.check('отмена — ничего не меняется', t === n0, '');
-  // другой администратор
-  await p.evaluate(() => admPw(encodeURIComponent('boss2@test.kz'))); await H.settle(p, 200);
-  t = await p.evaluate(() => ({ d: !!$('#adm-pw'), n: __calls.filter((c) => c[0] === 'admin_set_password').length }));
-  H.check('пароль другого администратора с сайта не меняется', !t.d && t.n === n0, JSON.stringify(t));
+  // пароль администратора владелец меняет
+  await p.evaluate(() => { admPw(encodeURIComponent('boss2@test.kz')); }); await p.waitForSelector('#adm-pw'); await p.fill('#adm-pw', 'AdminPass26'); await H.dlg(p, true); await H.settle(p, 200);
+  H.check('владелец меняет пароль администратора', (await p.evaluate(() => __pw['boss2@test.kz'])) === 'AdminPass26');
+  const n1 = await p.evaluate(() => __calls.filter((c) => c[0] === 'admin_set_password').length);
   // ошибка сервера
   await p.evaluate(() => { const r = mockSb.rpc; mockSb.rpc = async (fn, a) => fn === 'admin_set_password' ? { data: null, error: { message: 'Нет такого аккаунта: zz@test.kz' } } : r(fn, a); window.__al = []; window.alert = (m) => __al.push(m); });
   await p.evaluate(() => { admPw(encodeURIComponent('x@test.kz')); }); await p.waitForSelector('#adm-pw'); await H.dlg(p, true); await H.settle(p, 200);
   t = await p.evaluate(() => ({ al: __al, h: DB.hist.slice(-1)[0] }));
   H.check('ошибка базы — сообщение, в историю не пишется', /Пароль не изменён: Нет такого аккаунта/.test(t.al[0] || '') && !/x@test\.kz: пароль/.test(JSON.stringify(t.h)), JSON.stringify(t));
 
+  H.section('Администратор (не владелец)', 'turan');
+  const C3 = await H.computer(b, srv, 'C');
+  const a2 = await H.open(C3, 'turan', 'index', 'dashboard', 'boss2@test.kz'); a2.on('pageerror', (e) => errs.push(e.message));
+  await a2.evaluate(() => { window.__c = 0; mockSb.rpc = async (fn) => { if (fn === 'admin_users') return { data: [{ email: 'ed@test.kz' }, { email: 'boss2@test.kz' }], error: null }; __c++; return { data: 'ok', error: null }; }; ADM.tab = 'ov'; go('admin'); });
+  await a2.waitForFunction(() => ADM.acc && !ADM.busy, null, { timeout: 20000 });
+  t = await a2.evaluate(async () => { const c = [...document.querySelectorAll('#main .card')].find((x) => /Аккаунты и пароли/.test(x.textContent)); const btn = [...c.querySelectorAll('button')].some((b) => /Сменить пароль/.test(b.textContent)); await admPw(encodeURIComponent('ed@test.kz')); return { btn, txt: /меняет владелец/.test(c.textContent), d: !!$('#adm-pw'), c: __c, toast: $('#toast').textContent }; });
+  H.check('администратор: кнопок «Сменить пароль» нет — «меняет владелец»', !t.btn && t.txt, JSON.stringify(t));
+  H.check('администратор не может вызвать смену пароля', !t.d && t.c === 0 && /только владелец/.test(t.toast), JSON.stringify(t));
   H.section('Не администратор', 'turan');
   const C2 = await H.computer(b, srv, 'B');
   const q = await H.open(C2, 'turan', 'index', 'dashboard', 'ed@test.kz'); q.on('pageerror', (e) => errs.push(e.message));
