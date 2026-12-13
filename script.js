@@ -1941,7 +1941,7 @@ async function doIn(key) {
 // ix — справочник «имя → проживающие» (для длинных списков, чтобы не перебирать всех на каждой строке)
 const nameIdx = () => { const m = new Map(); DB.people.forEach((p) => { const n = nm(p).toLowerCase(); if (!m.has(n)) m.set(n, []); m.get(n).push(p); }); return m; };
 function asgEmp(a, ix) {
-  if (a.emp) return a.emp;
+  if (a.emp && /\d/.test(a.emp)) return a.emp;          // в колонке таб. № иногда ФИО по-русски — это не номер
   const n = nm(a).toLowerCase();
   const L = n && (ix ? ix.get(n) || [] : peopleIx().byL.get(n) || []);
   const p = n && (L.find((p) => p.key == a.key) || L[0]);
@@ -2208,6 +2208,7 @@ function staffRows() {
     const e = normEmp(r.emp), want = r.s?.k || r.p?.key, LE = e ? aE.get(e) || [] : [];
     let a = LE.find((x) => x.key === want) || LE[0] || null;
     if (!a) { const L = (aN.get(nmK(r.name + ' ' + r.sur)) || []).filter((x) => !e || !x.emp || normEmp(x.emp) === e); a = L.find((x) => x.key === want) || (L.length === 1 ? L[0] : null); }
+    if (!a && want) { const lk = nmLoose(r.name + ' ' + r.sur), L = (DB.assign || []).filter((x) => x.key === want && !/\d/.test(x.emp || '') && nmLoose(nm(x)) === lk); if (L.length === 1) a = L[0]; }   // Yelik ↔ Elik в той же комнате
     r.a = a || null;
     r.diff = !!(a && r.s?.k && (!r.s.w || r.s.w === CAMP.id) && a.key !== r.s.k);   // в ADR и в файле — разные комнаты
     r.st = staffStatus(r);
@@ -2229,11 +2230,35 @@ function staffByEmp(emp) {
   return s ? { name: s.n, sur: s.s, emp: s.e, comp: s.c, staffKey: s.k } : null;
 }
 // сотрудник справочника для закрепления / жильца без таб. № (по имени и комнате)
+// латиница по-разному: Yelik / Elik, Zhanna / Janna, Aidarbek / Aydarbek — грубый ключ, только для сверки внутри одной комнаты
+const nmLoose = (x) => nmK(x).replace(/ye/g, 'e').replace(/yu/g, 'u').replace(/ya/g, 'a').replace(/kh/g, 'h').replace(/zh|dzh|j/g, 'j').replace(/iy|y/g, 'i').replace(/(.)\1+/g, '$1').split(' ').sort().join(' ');
 function staffFor(a) {
   const k = nmK(nm(a));
   if (!k) return null;
   const L = staffIx().byN.get(k) || [];
-  return L.find((s) => s.k === a.key) || (L.length === 1 ? L[0] : null);
+  const s = L.find((s) => s.k === a.key) || (L.length === 1 ? L[0] : null);
+  if (s || !a.key) return s;
+  const lk = nmLoose(nm(a)), R = (DB.staff || []).filter((x) => x.k === a.key && nmLoose(x.n + ' ' + x.s) === lk);
+  return R.length === 1 ? R[0] : null;
+}
+
+// убрать строку списка активных (старая компания и т. п.) — список сам не меняется, строка скрывается во всех местах
+async function actHide(k) {
+  k = decodeURIComponent(k);
+  const x = actIx().O.find((y) => actKey(y) === k);
+  if (!x) return;
+  if (!(await uiDialog({ title: 'Убрать из списка?', ok: 'Убрать', danger: true,
+    body: `<p><b>${esc(x.name + ' ' + x.sur)}</b>${x.emp ? ' · таб. № ' + esc(x.emp) : ''}${x.comp ? ' · ' + esc(x.comp) : ''}</p><p class="mu">Строка из списка активных сотрудников больше не будет показываться и подставлять компанию в закрепления. Справочник и жильцы не меняются.</p>` }))) return;
+  DB.actHide = (DB.actHide || []).concat(k);
+  log('Список активных', `убрана строка: ${x.name} ${x.sur}${x.comp ? ' (' + x.comp + ')' : ''}`);
+  EMP_C = {}; save(); toast('Убрано из списка'); if (S.page === 'employees') listEmp();
+}
+function actEdit(k, key) {
+  k = decodeURIComponent(k); key = decodeURIComponent(key || '');
+  const x = actIx().O.find((y) => actKey(y) === k);
+  if (!x) return;
+  S.actRow = { ...x, k: key || '' }; S.actFix = k;
+  staffEdit(-1, null, 1);
 }
 
 // ───────── СПИСОК АКТИВНЫХ СОТРУДНИКОВ ─────────
@@ -2258,16 +2283,20 @@ function actIdb(val) {
     } catch (e) { res(null); }
   });
 }
+// строка списка активных: ключ — таб. № или ФИО + компания (по нему строку можно убрать из списка)
+const actKey = (x) => (x.emp ? 'e:' + normEmp(x.emp) : 'n:' + nmK(x.name + ' ' + x.sur)) + '|' + String(x.comp || '').toLowerCase();
 function actIx() {
-  if (ACT_IX && ACT_IX.L === ACT.L) return ACT_IX;
+  const hid = DB.actHide || [];
+  if (ACT_IX && ACT_IX.L === ACT.L && ACT_IX.h === hid.length) return ACT_IX;
+  const H = new Set(hid);
   const byE = new Map(), O = ACT.L.map((r) => {
     const x = { emp: r[0] || '', name: r[1] || '', sur: r[2] || '', comp: r[3] || '', dept: r[4] || '', f: r[5] || '' };
     x.p = { name: x.name, sur: x.sur, emp: x.emp, comp: x.comp };              // для поиска и подстановки (департамент городка — свой)
     return x;
-  });
+  }).filter((x) => !H.size || !H.has(actKey(x)));
   const byN = new Map();
   O.forEach((x) => { const e = normEmp(x.emp); if (e && !byE.has(e)) byE.set(e, x); const k = nmK(x.name + ' ' + x.sur); if (!byN.has(k)) byN.set(k, []); byN.get(k).push(x); });
-  return (ACT_IX = { L: ACT.L, O, byE, byN });
+  return (ACT_IX = { L: ACT.L, h: hid.length, O, byE, byN });
 }
 const actByEmp = (emp) => { const e = normEmp(emp), x = e && ACT.L.length ? actIx().byE.get(e) : null; return x ? x.p : null; };
 async function actSet(o, store) {
@@ -2431,7 +2460,8 @@ function staffTable(L, limit = EMP_LIM) {
       const asg = (!s ? `<span class="mu">${r.act ? 'нет закрепления' : 'нет в справочнике'}</span>` : s.k ? kd(s.k) : s.w && s.w !== CAMP.id ? `<span class="c a">${esc(campT(s.w))}</span>` : '<span class="mu">—</span>') + (r.a && (r.diff || !s?.k) ? '<div>' + adr + '</div>' : '');
       const live = p ? `<b>${kd(p.key)}</b>${s?.k && s.k !== p.key ? ' <span class="c y" title="живёт не в закреплённой комнате">не своя</span>' : ''}` : '<span class="mu">не проживает</span>';
       const btn = !ed ? '' : s ? `<button class="b g s" title="Изменить в справочнике" onclick="event.stopPropagation();staffEdit(${r.si})">✎</button>`
-        : p ? `<button class="b g s" title="Добавить в справочник" onclick="event.stopPropagation();staffEdit(-1,${p.id})">+ в справочник</button>` : '';
+        : p ? `<button class="b g s" title="Добавить в справочник" onclick="event.stopPropagation();staffEdit(-1,${p.id})">+ в справочник</button>`
+        : r.act ? `<button class="b g s" title="Исправить (компанию, ФИО, таб. №) и внести в справочник" onclick="event.stopPropagation();actEdit('${qa(actKey(r.act))}','${r.a ? qa(r.a.key) : ''}')">✎</button><button class="b g s" title="Убрать из списка (например, старая компания)" onclick="event.stopPropagation();actHide('${qa(actKey(r.act))}')">✕</button>` : '';
       return `<tr class="${to ? 'k' : ''}"${to ? ` onclick="openRoom('${to}')"` : ''}><td><b>${esc((r.name + ' ' + r.sur).trim())}</b>${p ? dupIcon(p) : ''} ${btn}<div class="sub">${p ? stayTags(p) : ''}${s?.x ? `<span class="c y">${esc(s.x)}</span>` : ''}${s?.m ? '<span class="c" title="добавлен или изменён вручную">вручную</span>' : ''}${s?.f || r.act?.f ? `<span class="mu">${esc(s?.f || r.act.f)}</span>` : ''}</div></td>
         <td>${esc(r.emp) || '<span class="mu">—</span>'}</td><td>${esc(r.comp)}</td><td>${asg}</td><td>${live}</td><td>${p ? esc(p.dept || '') : r.act?.dept ? `<span class="mu">${esc(r.act.dept)}</span>` : ''}</td><td>${p ? shB(p.shift) : ''}</td><td>${starsLite(rt?.s, rk(x))}</td><td>${p ? chip(p) : ''}</td></tr>`;
     }).join('') || noRows(9),
@@ -2441,10 +2471,13 @@ function staffTable(L, limit = EMP_LIM) {
 
 // ───────── добавление / изменение сотрудника в справочнике ─────────
 // i — номер записи в DB.staff (-1 — новая); pid — проживающий, из которого взять данные («+ в справочник»)
-function staffEdit(i, pid) {
+function staffEdit(i, pid, ai) {
   const s = i >= 0 ? (DB.staff || [])[i] : null, p = pid != null ? DB.people.find((x) => x.id == pid) : null;
+  const ac = ai != null ? S.actRow : null;              // строка из списка активных: исправить и внести в справочник
+  if (!ac) S.actFix = null;
   S.stEd = s;
-  const o = s || { e: p?.emp || '', n: p?.name || '', s: p?.sur || '', c: p?.comp || '', k: p?.key || '', w: p ? CAMP.id : '', x: '' };
+  const o = s || (ac ? { e: ac.emp || '', n: ac.name || '', s: ac.sur || '', c: ac.comp || '', k: ac.k || '', w: ac.k ? CAMP.id : '', x: '', f: ac.f || '' }
+    : { e: p?.emp || '', n: p?.name || '', s: p?.sur || '', c: p?.comp || '', k: p?.key || '', w: p ? CAMP.id : '', x: '' });
   const where = o.w && o.w !== CAMP.id ? o.w : o.k || !s ? 'room' : '';   // новому — сразу поле комнаты
   const comps = [...new Set((DB.staff || []).map((x) => x.c).concat(DB.people.map((x) => x.comp)).filter(Boolean))].sort(EMP_COLL.compare);
   $('#md').innerHTML = `<div class="mh"><div><h2>${s ? 'Изменить сотрудника' : 'Новый сотрудник'}</h2><div class="mu">Справочник «Закрепления» · ${esc(CAMP.title)}</div></div>
@@ -2494,6 +2527,7 @@ function staffSave() {
   if (dup) return toast(`Таб. № ${o.e} уже есть в справочнике: ${(dup.n + ' ' + dup.s).trim()}`);
   if (!o.e && A.some((x, j) => j !== i && !x.e && nmK(x.n + ' ' + x.s) === nmK(o.n + ' ' + o.s) && x.c === o.c)) return toast('Такой сотрудник этой компании уже есть в справочнике');
   DB.staff = i >= 0 ? A.map((x, j) => (j === i ? o : x)) : [...A, o];   // всегда новый массив: так сбрасываются индексы
+  if (i < 0 && S.actFix) { DB.actHide = (DB.actHide || []).concat(S.actFix); S.actFix = null; EMP_C = {}; }   // исправленная строка списка активных больше не нужна
   const nmS = (o.n + ' ' + o.s).trim();
   log(i >= 0 ? 'Справочник: изменён' : 'Справочник: добавлен', `${nmS}${o.e ? ' · таб. № ' + o.e : ''}${o.c ? ' · ' + o.c : ''}${o.k ? ' · ' + kd(o.k) : o.w ? ' · ' + campT(o.w) : ''}`);
   save();

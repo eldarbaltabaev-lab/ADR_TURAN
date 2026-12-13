@@ -90,6 +90,30 @@ const H = require('./harness');
   H.check('галочка оставляет только комнаты без закреплений', r.all === r.total && r.only === r.free && r.free < r.total, JSON.stringify(r));
   await p.evaluate(() => { S.noAsg = false; });
 
+  H.section('Сотрудники: строка из списка активных (старая компания) — исправить или убрать', 'turan');
+  const K5 = await p.evaluate(() => {
+    const k = Object.keys(DB.rooms).find((k) => !DB.people.some((x) => x.key === k) && !DB.assign.some((a) => a.key === k));
+    DB.staff = (DB.staff || []).concat({ e: '', n: 'Yelik', s: 'Testovich', c: 'NEW COMPANY LLP', k, w: CAMP.id, x: '' });
+    DB.assign.push({ id: newId(), key: k, name: 'Elik', sur: 'Testovich', emp: 'Тестович Елик', shift: 'B' });
+    ACT = { v: '1', at: '', by: '', file: 't', n: 2, L: [['', 'Elik', 'Testovich', 'OLD COMPANY LLC', 'CATERING', 'Тестович Елик'], ['', 'Vtoroy', 'Testovich', 'OLD COMPANY LLC', '', '']] }; ACT_IX = null; EMP_C = null;
+    save(); return k;
+  });
+  r = await p.evaluate(() => { const a = DB.assign.find((x) => x.sur === 'Testovich'); return { c: asgComp(a), e: asgEmp(a) }; });
+  H.check('закрепление «Elik» берёт компанию из справочника («Yelik» в той же комнате), а не старую', r.c === 'NEW COMPANY LLP' && r.e === '', JSON.stringify(r));
+  await p.evaluate(() => { closeM(); go('employees'); S.emp.q = 'Testovich'; go('employees'); }); await H.settle(p, 300);
+  const rows = () => p.evaluate(() => [...document.querySelectorAll('#res tbody tr')].map((x) => ({ t: x.textContent.replace(/\s+/g, ' '), b: [...x.querySelectorAll('button')].map((b) => b.textContent.trim()) })));
+  let R = await rows();
+  const old = R.find((x) => /Elik Testovich/.test(x.t));
+  H.check('строка из списка активных — с кнопками ✎ и ✕', old && old.b.includes('✎') && old.b.includes('✕'), JSON.stringify(R).slice(0, 300));
+  await p.evaluate(() => [...document.querySelectorAll('#res tbody tr')].find((x) => /Vtoroy/.test(x.textContent)).querySelector('button[title^="Убрать"]').click());
+  await H.dlg(p, true); await H.settle(p, 300); R = await rows();
+  H.check('✕ — строка убрана из списка', !R.some((x) => /Vtoroy/.test(x.t)) && await p.evaluate(() => (DB.actHide || []).length === 1));
+  await p.evaluate(() => [...document.querySelectorAll('#res tbody tr')].find((x) => /Elik Testovich/.test(x.textContent)).querySelector('button[title^="Исправить"]').click()); await H.settle(p, 200);
+  r = await p.evaluate(() => ({ c: $('#se_c').value, k: $('#se_k').value }));
+  H.check('✎ — форма с данными строки и комнатой из ADR', r.c === 'OLD COMPANY LLC' && r.k === kd(K5), JSON.stringify(r));
+  await p.evaluate(() => { $('#se_c').value = 'NEW COMPANY LLP'; staffSave(); }); await H.settle(p, 300); R = await rows();
+  H.check('после сохранения — в справочнике с новой компанией, старая строка исчезла', !R.some((x) => /OLD COMPANY/.test(x.t)) && R.some((x) => /Elik Testovich/.test(x.t) && /NEW COMPANY/.test(x.t)), JSON.stringify(R.map((x) => x.t)).slice(0, 400));
+
   H.section('Enclosement: комментарий в окне заселения', 'turan');
   const e = await H.open(C, 'turan', 'enclosement', '', 'ed@test.kz'); e.on('pageerror', (x) => errs.push(x.message));
   const k3 = await e.evaluate(() => { const k = Object.keys(DB.rooms).find((k) => !DB.people.some((x) => x.key === k) && !DB.book.some((x) => x.key === k) && !DB.assign.some((a) => a.key === k));
