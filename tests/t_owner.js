@@ -32,6 +32,10 @@ const OWN = 'chief@test.kz';
     const a = DB.people[5], free = K.filter((k) => !DB.people.some((x) => x.key === k)); DB.people.push({ ...a, id: newId(), key: free[3] });
     DB.people[7].out = '2020-01-01';
     DB.people.push({ id: newId(), key: 'Z9|999', name: 'Bez', sur: 'Komnaty', emp: '', comp: 'KAL', in: today(), out: addDays(today(), 3) });
+    // выселенные (архив) в той же таблице: тот же человек дважды выселен из полной комнаты — это не жильцы
+    const full = K.find((k) => DB.people.filter((x) => x.key === k).length === 2), z = DB.people.find((x) => x.key === full);
+    DB.left = DB.left || []; for (let i = 0; i < 2; i++) DB.left.push({ ...z, id: newId(), gone: new Date().toISOString() });
+    window.__full = full;
     save();
   });
   await H.settle(p, 400);
@@ -52,15 +56,37 @@ const OWN = 'chief@test.kz';
 
   H.section('Кабинет: сервер и данные', 'turan');
   t = await o.evaluate(() => ({ txt: document.querySelector('#main').textContent.replace(/\s+/g, ' '), g: [...document.querySelectorAll('.ctl-g h4')].map((h) => h.textContent.trim()), bad: [...document.querySelectorAll('.own-c-turan .ctl-r.bad b')].map((x) => x.textContent), sum: document.querySelector('.ctl-sum').textContent.replace(/\s+/g, ' ') }));
-  H.check('разделы: сервер, три городка, память', t.g.length === 5 && /Сервер/.test(t.g[0]) && /Память/.test(t.g[1]) && /Turan/.test(t.g[2]) && /Permanent/.test(t.g[3]) && /Kerege/.test(t.g[4]), t.g.join(' | '));
+  H.check('разделы: сервер, память, ошибки, три городка', t.g.length === 6 && /Сервер/.test(t.g[0]) && /Память/.test(t.g[1]) && /Ошибки/.test(t.g[2]) && /Turan/.test(t.g[3]) && /Permanent/.test(t.g[4]) && /Kerege/.test(t.g[5]), t.g.join(' | '));
   H.check('сервер: время ответа, realtime, размер базы, подключения', /Время ответа сервера: \d+ мс/.test(t.txt) && /реальном времени работают/.test(t.txt) && /Размер базы: 120\.0 МБ \(24% от 500 МБ/.test(t.txt) && /Подключений к базе: 12 из 60/.test(t.txt), t.txt.slice(0, 500));
   H.check('Turan: переполненная комната, двойное проживание, комната не существует — красным', t.bad.some((x) => /Переполненные комнаты: 1/.test(x)) && t.bad.some((x) => /в двух местах: 1/.test(x)) && t.bad.some((x) => /несуществующих комнатах: 1/.test(x)), t.bad.join(' | '));
   H.check('Turan: неверные даты — предупреждение', /Неверные даты у жильцов: 1/.test(t.txt));
   H.check('Permanent/Kerege: «Комнат нет»', (t.txt.match(/Комнат нет/g) || []).length === 2);
   H.check('сводка: «Есть проблемы», в заголовке вкладки число', /Есть проблемы: [3-9]/.test(t.sum) && /^\(\d+\) Кабинет владельца/.test(await o.title()), t.sum);
+  t = await o.evaluate(() => { const full = OWN.camps.turan.rooms; return [OWN.camps.turan.left.length, OWN.camps.turan.people.length]; });
+  const full = await p.evaluate(() => window.__full), live = await p.evaluate(() => DB.people.length);
+  H.check('выселенные (gone) не считаются жильцами: отдельно, комната с ними не «переполнена»', t[0] === 2 && t[1] === live && !(await o.evaluate((k) => document.querySelector('.own-c-turan').textContent.includes(k.replace('|', '-')), full)), JSON.stringify(t));
+  // вкладки
+  await o.evaluate(() => ownTab('camps'));
+  t = await o.evaluate(() => document.querySelector('.own-camp-turan').textContent.replace(/\s+/g, ' '));
+  H.check('«Городки»: по блокам, компании, департаменты, выезды, Enclosement', /По блокам/.test(t) && /A1/.test(t) && /Компании/.test(t) && /KAL/.test(t) && /Департаменты/.test(t) && /Выезд в ближайшие 3 дня/.test(t) && /Enclosement сегодня/.test(t), t.slice(0, 300));
+  await o.evaluate(() => ownTab('data'));
+  t = await o.evaluate(() => document.querySelector('#own-dt').textContent);
+  H.check('«Данные»: все проживающие Турана', new RegExp('Найдено: ' + live).test(t), t.slice(0, 80));
+  await o.fill('#own-q', 'Lishniy'); await o.waitForTimeout(200);
+  H.check('поиск в «Данных»', /Найдено: 3/.test(await o.evaluate(() => document.querySelector('#own-dt').textContent)));
+  await o.evaluate(() => { OWN.dv.q = ''; OWN.dv.t = 'left'; ownTab('data'); });
+  H.check('«Данные» → «Выселены»: 2', /Найдено: 2/.test(await o.evaluate(() => document.querySelector('#own-dt').textContent)));
+  await o.evaluate(() => ownTab('act'));
+  t = await o.evaluate(() => document.querySelector('#main').textContent);
+  H.check('«Действия»: кто что делает и вся история', /Кто что делает/.test(t) && /chief@test\.kz/.test(t) && /Массовое изменение|Заселение|Импорт/.test(t), t.slice(0, 200));
+  await o.evaluate(() => ownTab('srv'));
+  t = await o.evaluate(() => document.querySelector('#main').textContent);
+  H.check('«Сервер»: таблицы по городкам с числом строк, база, копии', /Таблицы по городкам/.test(t) && /\d+ строк/.test(t) && /База: 120\.0 МБ/.test(t) && /Резервные копии/.test(t));
+  await o.evaluate(() => ownTab('users'));
   H.check('пользователи: владелец, администратор, последний вход', await o.evaluate(() => { const x = document.querySelector('.own-users').textContent; return /владелец/.test(x) && /boss@test\.kz/.test(x) && /администратор/.test(x) && /ed@test\.kz/.test(x); }));
+  await o.evaluate(() => ownTab('errs'));
   H.check('ошибки со всех компьютеров: видна ошибка пользователя', await o.evaluate(() => /Сбой у пользователя XYZ/.test(document.querySelector('.own-errs').textContent) && /boss@test\.kz/.test(document.querySelector('.own-errs').textContent)));
-  H.check('последние действия городка', await o.evaluate(() => /Последние действия/.test(document.querySelector('.own-c-turan').textContent)));
+  await o.evaluate(() => ownTab('ov'));
 
   H.section('Кабинет: исправления', 'turan');
   // исправить даты
@@ -84,6 +110,7 @@ const OWN = 'chief@test.kz';
   H.check('после проверки снова: даты и комнаты в порядке', /Даты жильцов в порядке/.test(t) && !/несуществующих комнатах/.test(t));
   // администраторы
   o.__ans = ['new.admin@test.kz', 'Новый'];
+  await o.evaluate(() => ownTab('users'));
   await o.evaluate(() => ownAdmAdd()); await o.waitForTimeout(400);
   H.check('владелец назначает администратора', srv.tbl('admins').has('new.admin@test.kz') && (await o.evaluate(() => /new\.admin@test\.kz/.test(document.querySelector('.own-users').textContent))));
   await o.evaluate(() => ownAdmDel(encodeURIComponent('new.admin@test.kz'))); await o.waitForTimeout(400);
@@ -93,12 +120,13 @@ const OWN = 'chief@test.kz';
   await o.evaluate(() => { [...document.querySelectorAll('.own-users tr')].find((x) => /ed@test\.kz/.test(x.textContent)).querySelector('button').click(); }); await o.waitForTimeout(400);
   t = await o.evaluate(() => JSON.stringify(__pwc.find((c) => c[0] === 'admin_set_password')));
   H.check('владелец меняет пароль из кабинета', /"p_email":"ed@test\.kz","p_password":"NewPass2026"/.test(t) && [...srv.tbl('hist').values()].some((r) => /ed@test\.kz: пароль изменён владельцем/.test(r.data.d) && !/NewPass/.test(JSON.stringify(r))), t);
+  await o.evaluate(() => ownTab('errs'));
   await o.evaluate(() => ownErrClear()); await o.waitForTimeout(300);
   H.check('журнал ошибок очищен', srv.tbl('errlog').size === 0 && (await o.evaluate(() => /Ошибок не было/.test(document.querySelector('.own-errs').textContent))));
   // нет таблицы городка / сервер недоступен
   H.section('Кабинет: сбои сервера', 'turan');
   srv.missing.add('kerege_people'); srv.missing.add('errlog');
-  await o.evaluate(() => ownRun()); await o.waitForFunction(() => OWN.at && !OWN.busy);
+  await o.evaluate(() => { OWN.tab = 'ov'; ownRun(); }); await o.waitForFunction(() => OWN.at && !OWN.busy);
   t = await o.evaluate(() => document.querySelector('#main').textContent.replace(/\s+/g, ' '));
   H.check('нет таблицы — видно в «Сервере» и у городка', /Таблицы недоступны: 1/.test(t) && /Данные городка не загрузились/.test(t) && /таблицы городка не созданы/.test(t));
   H.check('журнала нет — подсказка выполнить owner.sql', /Журнал ошибок не создан/.test(t));
