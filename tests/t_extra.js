@@ -23,11 +23,31 @@ const H = require('./harness');
     H.check(`${tp === 'in' ? 'акт' : 'Жөнелту'}: пустые строки той же высоты и с рамками, как строки списка`, new Set(rows.map((m) => m[1])).size === 1 && (main.join('').match(/border:1px solid #000/g) || []).length >= 11 * 4, rows.map((m) => m[1]).join(','));
     H.check(`${tp === 'in' ? 'акт' : 'Жөнелту'}: лист EUSS без пустых строк`, eu.length === 1 && nums(eu[0]).join(',') === '1', eu.map(nums).join('|'));
   }
+  // «Целый лист» — отдельный лист со своей шапкой, пустые строки до конца страницы
+  await e.evaluate(() => { openPrint(); const s = $('#pr-b'); s.value = 'page'; s.dispatchEvent(new Event('change')); });
+  t = await e.evaluate(() => [$('#pr-b').value, $('#pk').textContent.replace(/\s+/g, ' ')].join('|'));
+  H.check('окно печати: «Целый лист», на кнопках «+ лист»', /^page\|/.test(t) && /Прибытие \(7 \+ лист\)/.test(t), t.slice(-90));
+  await e.evaluate(() => closePicker());
+  const pdfPages = async (h) => { const q = await C.newPage(); await q.setContent(h); const pdf = await q.pdf({ preferCSSPageSize: true, printBackground: true }); await q.close(); return (pdf.toString('latin1').match(/\/Type\s*\/Page[^s]/g) || []).length; };
+  for (const tp of ['in', 'out']) {
+    const h = await e.evaluate((tp) => encPrintHtml(tp), tp), S2 = sec(h).filter((x) => !/EURASIA/.test(x));
+    const a = nums(S2[0]), bl = S2[1] ? nums(S2[1]) : [];
+    H.check(`${tp === 'in' ? 'акт' : 'Жөнелту'}: список (1–6) и отдельный лист пустых строк с шапкой, номера с 7`, S2.length === 2 && a.join(',') === '1,2,3,4,5,6' && bl[0] === 7 && bl.length >= 12 && (tp === 'in' ? /АКТ ПРИЕМА/.test(S2[1]) : /ЖӨНЕЛТУ/.test(S2[1])), `${a.join(',')} / ${bl[0]}…${bl[bl.length - 1]} (${bl.length})`);
+    const pg = await pdfPages(h);
+    H.check(`${tp === 'in' ? 'акт' : 'Жөнелту'}: лист пустых строк — ровно одна страница`, pg === 3, pg + ' стр. (список + пустой лист + EUSS)');
+  }
+  await e.evaluate(() => prSetRows(15)); await e.evaluate(() => closePicker());
+  t = await e.evaluate(() => encPrintHtml('in'));
+  H.check('«Строк на листе» 15 — на пустом листе 15 строк', nums(sec(t).filter((x) => !/EURASIA/.test(x)).pop()).length === 15);
+  await e.evaluate(() => { prSetRows(''); prSetBlank(5); closePicker(); });
   // пустой день — печатается только бланк
   await e.evaluate(() => { DB.enc = DB.enc.filter((x) => x.date !== S.date); save(); render(); });
   t = await e.evaluate(() => [!!document.querySelector('button[onclick="openPrint()"]'), encPrintHtml('in')]);
   t = t[0] + '|' + nums(t[1]).join(',');
   H.check('день без записей: кнопка «Печать» есть, печатается бланк из 5 пустых строк', t === 'true|1,2,3,4,5', t);
+  await e.evaluate(() => { prSetBlank('page'); closePicker(); });
+  t = await e.evaluate(() => encPrintHtml('in'));
+  H.check('день без записей, «Целый лист» — один лист пустых строк с № 1', sec(t).length === 1 && nums(t)[0] === 1 && nums(t).length >= 12, nums(t).length);
   await e.evaluate(() => prSetBlank(0)); await e.evaluate(() => closePicker());
   t = await e.evaluate(() => encPrintHtml('in'));
   H.check('«Нет» — без пустых строк (пустой день — печатать нечего)', t === '', t.slice(0, 40));
