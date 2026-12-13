@@ -20,6 +20,7 @@ const save = () => {
   }
   if (window.sbPush) sbPush(); // отправка в облако (sync.js)
   try { nsWarm(); } catch (e) {}
+  try { navBadge(); } catch (e) {}
 };
 const S = {
   page: 'dashboard',
@@ -654,6 +655,7 @@ function go(p) {
       .join('');
   } else $('#tabs').innerHTML = '';
   document.querySelectorAll('#side nav button').forEach((b) => b.classList.toggle('on', b.dataset.p == p));
+  navBadge();
   // переход на другую страницу — запись в истории браузера («Назад» вернёт на прошлую страницу сайта);
   // первое открытие и неверный адрес — без новой записи
   if (h !== p) history[prev && prev !== p && isPage(h) ? 'pushState' : 'replaceState'](null, '', '#' + p);
@@ -3150,8 +3152,8 @@ function asgLiveIx() {
     return p || null;
   };
 }
-function listA() {
-  if (!$('#res')) return;
+// закрепления по текущим фильтрам страницы (список на экране и выгрузка в Excel)
+function asgRows() {
   const q = S.aq.trim().toLowerCase(), e = normEmp(S.ae), F = S.af, cnt = {}, cap = {};
   DB.assign.forEach((a) => {
     const c = a.shift + nm(a).toLowerCase();
@@ -3167,6 +3169,11 @@ function listA() {
       (!F.s || a.shift == F.s) && (!F.b || a.key.split('|')[0] == F.b) && (!F.d || DB.rooms[a.key]?.dept == F.d) &&
       (!F.st || (F.st == 'noemp' ? !emp : F.st == 'dup' ? dup : F.st == 'over' ? over : s == F.st)) &&
       (!q || (nm(a) + ' ' + a.key + ' ' + kd(a.key) + ' ' + a.shift + ' ' + emp).toLowerCase().includes(q)));
+  return { L, cnt, e };
+}
+function listA() {
+  if (!$('#res')) return;
+  const { L, cnt, e } = asgRows();
   // карточка найденного по табельному: где живёт сейчас и что за ним закреплено
   let hit = '';
   if (e) {
@@ -3183,7 +3190,7 @@ function listA() {
   $('#emp-hit').innerHTML = hit;
   const ed = canEdit(), lim = S.alim || 300;
   $('#res').innerHTML =
-    `<h3>Закреплений <span class="cnt">${L.length}</span>${Object.values(cnt).some((c) => c > 1) ? ` <button class="c y" style="border:0;cursor:pointer" onclick="S.af.st='dup';pAssign()" title="Показать дубли">есть дубли</button>` : ''}</h3>` +
+    `<h3>Закреплений <span class="cnt">${L.length}</span>${L.length ? ` <button class="b s ro-ok" style="margin-left:8px" onclick="asgXlsx()" title="Список по текущим фильтрам: блок, комната, вахта, ФИО, таб. №, компания, департамент">${ico('down', 'sm')}Скачать Excel</button>` : ''}${Object.values(cnt).some((c) => c > 1) ? ` <button class="c y" style="border:0;cursor:pointer" onclick="S.af.st='dup';pAssign()" title="Показать дубли">есть дубли</button>` : ''}</h3>` +
     tw(['Вахта', 'ФИО', 'Таб. №', 'Компания', 'Комната', 'Департамент комнаты', 'Сейчас живёт', ''],
       L.slice(0, lim).map(({ a, emp, p, s, dup, over }) => `<tr class="k" onclick="openRoom('${a.key}','assign')"><td>${shB(a.shift)}</td><td><b>${esc(nm(a))}</b></td>
         <td>${emp ? esc(emp) + (a.emp ? '' : ' <span class="sub" title="Найден по имени у проживающего или в справочнике">(по имени)</span>') : '<span class="mu">—</span>'}</td>
@@ -3192,6 +3199,56 @@ function listA() {
         <td>${s == 'own' ? '<span class="c g">живёт</span>' : s == 'other' ? `<b>${kd(p.key)}</b> <span class="c y" title="Живёт не в закреплённой комнате">не своя</span>` : '<span class="mu">не проживает</span>'}${dup ? ' <span class="c y">дубль</span>' : ''}</td>
         <td class="act">${ed ? `<button class="b s g" title="Перенести в другую комнату или вахту" onclick="event.stopPropagation();asgMove(${a.id})">✎</button> <button class="b s d ic" title="Снять закрепление" onclick="event.stopPropagation();delA(${a.id})">${ico('x', 'sm')}</button>` : ''}</td></tr>`).join('') || noRows(8),
       L.length > lim ? `Показаны ${lim} из ${L.length} · <button class="b s" onclick="S.alim+=500;listA()">Показать ещё ${Math.min(500, L.length - lim)}</button> — или уточните фильтр` : '');
+}
+// ───────── ВЫГРУЗКА ЗАКРЕПЛЕНИЙ В EXCEL ─────────
+// По текущим фильтрам. Лист «Закрепления»: блок, комната, вахта, ФИО, таб. №, компания, департамент, где живёт;
+// лист «По блокам»: сколько закреплений и у скольких есть таб. №
+async function asgXlsx() {
+  try { await uiNeedExcelJS(); } catch (e) { return alert('Excel: ' + e.message); }
+  const { L } = asgRows(), ord = BL(), bi = (b) => { const i = ord.indexOf(b); return i < 0 ? 999 : i; };
+  const R = L.map((x) => { const [b, n] = x.a.key.split('|'); return { ...x, b, n, comp: asgComp(x.a), dept: DB.rooms[x.a.key]?.dept || '' }; })
+    .sort((x, y) => bi(x.b) - bi(y.b) || x.b.localeCompare(y.b) || (parseInt(x.n, 10) || 0) - (parseInt(y.n, 10) || 0) || x.n.localeCompare(y.n) || String(x.a.shift).localeCompare(String(y.a.shift)) || nm(x.a).localeCompare(nm(y.a), 'ru'));
+  const wb = new ExcelJS.Workbook(), F = 'Arial', NAVY = 'FF1F3A5F', SOFT = 'FFF3F6FA', LINE = 'FFD9DEE7', W = 'FFFFFFFF';
+  const box = (c = LINE) => ({ top: { style: 'thin', color: { argb: c } }, bottom: { style: 'thin', color: { argb: c } }, left: { style: 'thin', color: { argb: c } }, right: { style: 'thin', color: { argb: c } } });
+  const fill = (argb) => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } });
+  const head = (row) => row.eachCell((c) => { c.font = { name: F, bold: true, color: { argb: W } }; c.fill = fill(NAVY); c.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true }; c.border = box(NAVY); });
+  const now = new Date().toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const flt = [S.af.b && 'блок ' + S.af.b, S.af.s && 'вахта ' + S.af.s, S.af.d && 'департамент ' + S.af.d, S.af.st && (ASG_ST.find(([v]) => v == S.af.st) || [])[1], S.aq.trim() && '«' + S.aq.trim() + '»', S.ae.trim() && 'таб. № ' + S.ae.trim()].filter(Boolean);
+  const ws = wb.addWorksheet('Закрепления', { views: [{ state: 'frozen', ySplit: 4 }], pageSetup: { orientation: 'landscape', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0, margins: { left: 0.3, right: 0.3, top: 0.4, bottom: 0.4, header: 0.2, footer: 0.2 } }, headerFooter: { oddFooter: '&LЗакрепления · ' + (CAMP.title || '') + '&RСтр. &P из &N' } });
+  ws.columns = [6, 8, 10, 8, 34, 14, 30, 30, 22].map((width) => ({ width }));
+  ws.mergeCells('A1:I1'); Object.assign(ws.getCell('A1'), { value: 'Закрепления — ' + (CAMP.title || CAMP.name || ''), font: { name: F, size: 16, bold: true, color: { argb: NAVY } } });
+  ws.getRow(1).height = 26;
+  const withE = R.filter((x) => x.emp).length;
+  ws.mergeCells('A2:I2'); Object.assign(ws.getCell('A2'), { value: `Всего: ${R.length} · с таб. №: ${withE} · без таб. №: ${R.length - withE}${flt.length ? ' · фильтр: ' + flt.join(', ') : ''} · выгружено ${now}`, font: { name: F, size: 10, color: { argb: 'FF5B6B80' } } });
+  const hr = ws.getRow(4); hr.values = ['№', 'Блок', 'Комната', 'Вахта', 'ФИО', 'Таб. №', 'Компания', 'Департамент', 'Сейчас живёт']; hr.height = 24; head(hr);
+  let prevB = null;
+  R.forEach((x, i) => {
+    const live = x.s === 'own' ? 'живёт здесь' : x.s === 'other' ? 'живёт в ' + kd(x.p.key) : 'не проживает';
+    const r = ws.addRow([i + 1, x.b, x.n, x.a.shift || '', nm(x.a), x.emp || '—', x.comp || '—', x.dept || '—', live]);
+    r.height = 18;
+    const newB = prevB !== null && prevB !== x.b; prevB = x.b;
+    r.eachCell({ includeEmpty: true }, (c, k) => {
+      c.font = { name: F, size: 10, bold: k === 5 || (k === 6 && !!x.emp), color: { argb: (k === 6 && !x.emp) || ((k === 7 || k === 8) && c.value === '—') ? 'FFA0A8B5' : k === 9 && x.s === 'other' ? 'FFB26A00' : k === 9 && x.s === 'own' ? 'FF1E7B3C' : 'FF1B2430' } };
+      c.alignment = { vertical: 'middle', horizontal: k <= 4 || k === 6 ? 'center' : 'left', wrapText: k === 7 || k === 8 };
+      c.border = box(); if (newB) c.border.top = { style: 'medium', color: { argb: NAVY } };
+      if (i % 2) c.fill = fill(SOFT);
+    });
+    if (x.emp) ws.getCell(r.number, 6).numFmt = '@';
+  });
+  ws.autoFilter = { from: 'A4', to: { row: 4 + R.length, column: 9 } };
+  // по блокам
+  const s = wb.addWorksheet('По блокам', { views: [{ state: 'frozen', ySplit: 3 }] });
+  s.columns = [14, 14, 16, 14, 16].map((width) => ({ width }));
+  s.mergeCells('A1:E1'); Object.assign(s.getCell('A1'), { value: 'Закрепления по блокам', font: { name: F, size: 15, bold: true, color: { argb: NAVY } } });
+  const sh = s.getRow(3); sh.values = ['Блок', 'Закреплений', 'Комнат с закреплением', 'С таб. №', 'Без таб. №']; sh.height = 30; head(sh);
+  const G = new Map();
+  R.forEach((x) => { const g = G.get(x.b) || { n: 0, rooms: new Set(), e: 0 }; g.n++; g.rooms.add(x.n); if (x.emp) g.e++; G.set(x.b, g); });
+  const put = (vals, bold) => { const r = s.addRow(vals); r.eachCell({ includeEmpty: true }, (c, k) => { c.font = { name: F, size: 10, bold: bold || k === 1 }; c.border = box(); c.alignment = { horizontal: k === 1 ? 'left' : 'center' }; if (bold) c.fill = fill(SOFT); }); };
+  [...G].forEach(([b, g]) => put([b, g.n, g.rooms.size, g.e, g.n - g.e]));
+  put(['Итого', R.length, [...G.values()].reduce((m, g) => m + g.rooms.size, 0), withE, R.length - withE], true);
+  const name = `Закрепления_${CAMP.name || CAMP.id}_${today()}${S.af.b ? '_' + S.af.b : ''}.xlsx`;
+  uiSaveFile(await wb.xlsx.writeBuffer(), name);
+  toast('Скачано: ' + name);
 }
 // перенести закрепление: другая комната и/или вахта
 function asgMove(id) {
@@ -4024,6 +4081,18 @@ const mCamp = (m) => m.camp || 'turan';
 const campName = (id) => (CAMP_LIST.find((c) => c.id === id) || {}).title || id;
 const myMsgs = () => msgs().filter((m) => m.from === me() || m.to === me() || m.to === 'camp:*' || m.to === 'camp:' + CAMP.id || (m.to === 'all' && mCamp(m) === CAMP.id));
 const unread = () => myMsgs().filter((m) => m.from !== me() && !(m.read || []).includes(me())).length;
+// число броней прямо на пункте меню «Брони» (просроченные — красным)
+function navBadge() {
+  const btn = document.querySelector('#side nav button[data-p="book"]');
+  if (!btn) return;
+  const all = bk(), n = all.length, late = all.filter(bkLate).length;
+  let el = btn.querySelector('.nb');
+  if (!n) { if (el) el.remove(); btn.removeAttribute('title'); return; }
+  if (!el) { el = document.createElement('span'); btn.appendChild(el); }
+  el.className = 'nb' + (late ? ' late' : '');
+  el.textContent = n;
+  btn.title = `Броней сейчас: ${n}${late ? `, из них просрочено: ${late}` : ''}`;
+}
 function msgBadge() {
   const b = $('#msg-btn');
   if (!b) return;

@@ -150,7 +150,7 @@ function render() {
     ${isToday ? '' : `<button class="b g ro-ok" onclick="S.date=today();render()">Сегодня</button>`}
     <span class="sp"></span>
     ${eu ? impEu : `<label class="b p">${ico('up', 'sm')}Импорт файла за день<input type="file" class="hid" accept=".xlsx" onchange="importXlsx(this.files[0]);this.value=''"></label>`}
-    ${all.length ? `<button class="b ro-ok" onclick="openPrint()">${ico('file', 'sm')}Печать</button>` : ''}
+    <button class="b ro-ok" onclick="openPrint()">${ico('file', 'sm')}Печать</button>
     ${eu ? '' : `<button class="b" onclick="openTravel()">${ico('cal', 'sm')}Travel-календарь</button>`}
     <button class="b" onclick="openAdd()">${ico('plus', 'sm')}Добавить вручную</button>
   </div>
@@ -583,6 +583,11 @@ function prSheet(widths, head, body, fit) {
 }
 // «Строк на листе» (окно печати): пусто — авто (как раньше), число — каждый лист со своей шапкой, не больше N строк
 const prRows = () => { const v = parseInt(localStorage.getItem('encPrRows:' + CAMP.id), 10); return v >= 5 && v <= 80 ? v : 0; };
+// «Пустых строк» (окно печати): в конце основного листа — для тех, кто приехал вне списка (вписывают от руки).
+// Тот же вид, что у строк со списком; номера продолжают список
+const prBlank = () => { const v = parseInt(localStorage.getItem('encPrBlank:' + CAMP.id), 10); return v > 0 && v <= 60 ? v : 0; };
+function prSetBlank(v) { try { if (+v) localStorage.setItem('encPrBlank:' + CAMP.id, String(+v)); else localStorage.removeItem('encPrBlank:' + CAMP.id); } catch (e) {} openPrint(); }
+const prBlankNo = (L, k) => L.reduce((m, e) => Math.max(m, +e.n || 0), 0) + k + 1;
 const prHpx = (h) => [...h.matchAll(/height:([\d.]+)pt/g)].reduce((a, m) => a + +m[1] * 4 / 3 + 1, 0);
 function prPages(widths, title, cols, rows, thead) {
   let n = prRows();
@@ -601,8 +606,8 @@ function encPrintHtml(type) {
   const L = DB.enc.filter((e) => e.date === S.date && !e.del && e.type === type && !vgOf(e)).sort((a, b) => a.n - b.n).map((e) => ({ ...e, n: encNo(e) }));
   const fio = (e) => [e.sur, e.name, e.mid].filter(Boolean).join(' ') || full(e);
   const eu = L.filter((e) => PR_EUSS.test(e.comp || '')), main = L.filter((e) => !PR_EUSS.test(e.comp || ''));
-  const pages = [];
-  if (main.length && isIn) {                         // «АКТ ПРИЕМА-ПЕРЕДАЧИ КЛЮЧЕЙ»: строки 1–10 повторяются на каждой странице
+  const pages = [], nb = prBlank(), blank = (f) => Array.from({ length: nb }, (_, k) => f(prBlankNo(main, k)));
+  if ((main.length || nb) && isIn) {                         // «АКТ ПРИЕМА-ПЕРЕДАЧИ КЛЮЧЕЙ»: строки 1–10 повторяются на каждой странице
     const G = '92D050', T = 'Times New Roman', th = (t, sz = 18) => prC(t, { sz, b: 1, i: 1, al: 'center', fill: G, bd: 'thin' });
     const head = prR(21, [prC('АКТ ПРИЕМА-ПЕРЕДАЧИ КЛЮЧЕЙ', { cs: 5, rs: 2, sz: 36, b: 1, al: 'center', fill: G })]) + prR(21, []) +
       prR(21, [prC(''), prC('                (П.Актогай)     ', { sz: 16, b: 1, wrap: 1 }), prC(''), prC(''), prC('')]) +
@@ -612,14 +617,17 @@ function encPrintHtml(type) {
     const cols = prR(48, [th('№'), th('Ф.И.О Жильца '), th('ТАБ. Номер ', 19), th('Подпись'), th('Комната')]);
     const rows = main.map((e) => prR(39, [prC(e.n, { sz: 22, b: 1, al: 'center', bd: 'thin' }), prC(fio(e), { sz: 22, b: 1, i: 1, bd: 'thin' }), prTab(e, 19),
         prC('', { sz: 36, b: 1, al: 'center', bd: 'thin' }), prC('', { bd: 'thin' })]));
+    rows.push(...blank((no) => prR(39, [prC(no, { sz: 22, b: 1, al: 'center', bd: 'thin' }), prC('', { sz: 22, b: 1, i: 1, bd: 'thin' }), prC('', { sz: 19, b: 1, al: 'center', bd: 'thin' }),
+      prC('', { sz: 36, b: 1, al: 'center', bd: 'thin' }), prC('', { bd: 'thin' })])));
     pages.push(...prPages([8, 84.57, 60.71, 18.57, 16], head, cols, rows, true));
   }
-  if (main.length && !isIn) {                        // «ЖӨНЕЛТУ/ ОТПРАВЛЕНИЕ/ DEPARTURE»
+  if ((main.length || nb) && !isIn) {                        // «ЖӨНЕЛТУ/ ОТПРАВЛЕНИЕ/ DEPARTURE»
     const R = 'FF0000', h = (t) => prC(t, { sz: 22, b: 1, al: 'center', fill: R, bd: 'medium' });
     const title = prR(59.25, [prC('ЖӨНЕЛТУ/ ОТПРАВЛЕНИЕ/ DEPARTURE', { cs: 4, sz: 25, b: 1, al: 'center', fill: R, bd: 'medium' })]) +
       prR(28.5, [prC('', { sz: 20, b: 1, fill: R, bd: 'medium' }), prC('Дата выезда:', { sz: 20, b: 1, al: 'right', fill: R, bd: 'medium' }), prC(D, { sz: 20, b: 1, al: 'center', fill: R, bd: 'medium' }), prC('', { sz: 20, b: 1, fill: R, bd: 'medium' })]);
     const cols = prR(31.5, [h('№'), h('Ф.И.О Жильца '), h('ТАБ. Номер '), h('Подпись')]);
     const rows = main.map((e) => prR(46.5, [prC(e.n, { sz: 22, b: 1, al: 'center', bd: 'thin' }), prC(fio(e), { sz: 22, b: 1, i: 1, bd: 'thin' }), prTab(e, 22), prC('', { sz: 22, b: 1, bd: 'thin' })]));
+    rows.push(...blank((no) => prR(46.5, [prC(no, { sz: 22, b: 1, al: 'center', bd: 'thin' }), prC('', { sz: 22, b: 1, i: 1, bd: 'thin' }), prC('', { sz: 22, b: 1, al: 'center', bd: 'thin' }), prC('', { sz: 22, b: 1, bd: 'thin' })])));
     pages.push(...prPages([15.14, 81, 71.29, 28.57], title, cols, rows));
   }
   if (eu.length && isIn) {                           // «Заезд EUSS»
@@ -667,12 +675,13 @@ function prSetRows(v) { try { if (+v) localStorage.setItem('encPrRows:' + CAMP.i
 function openPrint() {
   let pk = document.getElementById('pk');
   if (!pk) { pk = document.createElement('div'); pk.id = 'pk'; pk.className = 'pk'; pk.onclick = (e) => { if (e.target === pk) closePicker(); }; document.body.appendChild(pk); }
-  const all = DB.enc.filter((e) => e.date === S.date && !e.del && !vgOf(e)), n = (t) => all.filter((e) => e.type === t).length;   // переведённые в другой ВГ не печатаются
+  const all = DB.enc.filter((e) => e.date === S.date && !e.del && !vgOf(e)), n = (t) => all.filter((e) => e.type === t).length, nb = prBlank();   // переведённые в другой ВГ не печатаются
   pk.innerHTML = `<div class="pkb" style="max-width:460px"><div class="row"><b class="big">Печать за ${fmtD(S.date)}</b><button class="b g ic ro-ok" style="margin-left:auto" title="Закрыть" onclick="closePicker()">${ico('x')}</button></div>
     <div class="mu" style="margin-bottom:12px">Листы для подписи: все, кроме EUSS, — на одном листе, EUSS — на отдельном, со своей нумерацией с 1. Номера — как в Enclosement.</div>
     <label class="fld" style="margin-bottom:12px"><span>Строк на листе</span><select id="pr-n" onchange="prSetRows(this.value)">${['', 15, 20, 25, 30, 35, 40, 50].map((v) => `<option value="${v}" ${String(prRows() || '') === String(v) ? 'selected' : ''}>${v || 'Авто — уместить на лист, если почти влезает'}</option>`).join('')}${prRows() && ![15, 20, 25, 30, 35, 40, 50].includes(prRows()) ? `<option selected>${prRows()}</option>` : ''}</select></label>
-    <div class="row" style="gap:8px"><button class="b p ro-ok" onclick="encPrint('in')" ${n('in') ? '' : 'disabled'}>${ico('bus', 'sm')}Прибытие (${n('in')})</button>
-    <button class="b p ro-ok" onclick="encPrint('out')" ${n('out') ? '' : 'disabled'}>${ico('out', 'sm')}Отправление (${n('out')})</button></div></div>`;
+    <label class="fld" style="margin-bottom:12px"><span>Пустых строк в конце — для приехавших вне списка</span><select id="pr-b" onchange="prSetBlank(this.value)">${[0, 3, 5, 10, 15, 20, 30].map((v) => `<option value="${v}" ${nb === v ? 'selected' : ''}>${v || 'Нет'}</option>`).join('')}</select></label>
+    <div class="row" style="gap:8px"><button class="b p ro-ok" onclick="encPrint('in')" ${n('in') || nb ? '' : 'disabled'}>${ico('bus', 'sm')}Прибытие (${n('in')}${nb ? ' + ' + nb : ''})</button>
+    <button class="b p ro-ok" onclick="encPrint('out')" ${n('out') || nb ? '' : 'disabled'}>${ico('out', 'sm')}Отправление (${n('out')}${nb ? ' + ' + nb : ''})</button></div></div>`;
   pk.style.display = 'block';
 }
 function reportPlain() {
