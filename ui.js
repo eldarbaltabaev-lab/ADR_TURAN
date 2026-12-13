@@ -333,7 +333,7 @@ function uiDayRange(D) {
 // тот же человек уже проживает (в любой комнате): по таб. №; если номера нет у одного из двоих — по ФИО (порядок слов, ё/е не важны)
 const uiEmpN = (e) => String(e ?? '').trim().replace(/\s+/g, '').replace(/^0+(?=\d)/, '').toLowerCase();
 const UI_GL = { а: 'a', е: 'e', ё: 'e', о: 'o', р: 'p', с: 'c', у: 'y', х: 'x', к: 'k', м: 'm', т: 't', в: 'b', н: 'h', і: 'i', ј: 'j' };
-const uiNmK = (x) => [x.name, x.sur].join(' ').toLowerCase().replace(/[аеёорсухкмтвніј]/g, (c) => UI_GL[c] || c).replace(/[^\p{L}\s-]/gu, '').split(/[\s-]+/).filter(Boolean).sort().join(' ');
+const uiNmK = (x) => [x.name, x.sur].join(' ').toLowerCase().replace(/[аеёорсухкмтвніј]/g, (c) => UI_GL[c] || c).split(/[\s-]+/).filter(Boolean).sort().join(' ');
 function uiSamePerson(a, b) {
   const ea = uiEmpN(a.emp), eb = uiEmpN(b.emp);
   if (ea && eb) return ea === eb;

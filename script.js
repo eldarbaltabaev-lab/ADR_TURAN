@@ -2021,7 +2021,7 @@ const LAT = (x) => String(x || '').replace(/[АаВЕеКкМНОоРрСсТХ�
 // ключ имени: слова в нижнем регистре по алфавиту («Ivan Petrov» = «Petrov Ivan»)
 // похожие кириллица/латиница (в ADR часто «Аidarbek» с русской А) — сводим к одному написанию, чтобы ФИО совпадали
 const NM_GL = { а: 'a', е: 'e', ё: 'e', о: 'o', р: 'p', с: 'c', у: 'y', х: 'x', к: 'k', м: 'm', т: 't', в: 'b', н: 'h', і: 'i', ј: 'j' };
-const nmK = (x) => String(x || '').toLowerCase().replace(/[аеёорсухкмтвніј]/g, (c) => NM_GL[c] || c).replace(/[^\p{L}\s-]/gu, '').split(/[\s-]+/).filter(Boolean).sort().join(' ');
+const nmK = (x) => String(x || '').toLowerCase().replace(/[аеёорсухкмтвніј]/g, (c) => NM_GL[c] || c).split(/[\s-]+/).filter(Boolean).sort().join(' ');
 const compName = (n) => String(n || '').trim().replace(/\s+/g, ' ').replace(/(^|\s)(\S)/g, (m, a, c) => a + c.toUpperCase());
 const campT = (id) => (CAMP_LIST.find((c) => c.id === id) || {}).title || id;
 // «ТAбAкбAеB»: в исходных файлах бывают русские слова с латинскими буквами-двойниками — возвращаем кириллицу,

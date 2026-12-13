@@ -66,7 +66,7 @@ const H = require('./harness'), fs = require('fs'), path = require('path');
   const n2 = await p.evaluate(() => DB.enc.filter((e) => e.date === '2026-12-12' && !e.del).length);
   H.check('повторный импорт — без дублей', n2 === E.length, `${E.length} → ${n2}`);
   // реальный файл (если есть): все строки с № и ФИО прочитаны
-  for (const fn of fs.readdirSync(path.join(__dirname, 'data')).filter((x) => /^EUSS_.*\.xlsx$/.test(x))) {
+  for (const fn of (fs.existsSync(path.join(__dirname, 'data')) ? fs.readdirSync(path.join(__dirname, 'data')) : []).filter((x) => /^EUSS_.*\.xlsx$/.test(x))) {
     fs.copyFileSync(path.join(__dirname, 'data', fn), path.join(H.REPO, '_t', 'eu_' + fn));
     const r = await p.evaluate(async (u) => { const wb = XLSX.read(await (await fetch(u)).arrayBuffer(), { type: 'array' }); let n = 0;
       wb.SheetNames.forEach((s) => XLSX.utils.sheet_to_json(wb.Sheets[s], { header: 1, defval: '' }).forEach((r) => { if (/^\d+$/.test(String(r[0]).trim()) && String(r[1]).trim()) n++; }));
