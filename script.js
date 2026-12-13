@@ -3335,6 +3335,9 @@ function pData() {
   <div class="card edit${dup.total ? ' acc' : ''}"><h4>${ico('users', 'sm')}Дубли ${uiTip('Одинаковые записи: проживающий — та же комната и ФИО; закрепление — комната, ФИО и вахта; бронь — комната, ФИО и даты; Enclosement — день, направление и таб. №. Из каждой группы остаётся одна запись, пустые поля дополняются из удаляемых.')}</h4>
     <div class="mu">${dup.total ? `Найдено повторов: <b>${dup.total}</b> — проживающие ${dup.people.length}, закрепления ${dup.assign.length}, брони ${dup.book.length}, Enclosement ${dup.enc.length}.` : 'Повторов не найдено.'}</div>
     ${dup.total ? `<button class="b p" onclick="dupClean()">Убрать дубли</button>` : ''}</div>
+  <div class="card edit"><h4>${ico('search', 'sm')}Сверка ФИО ${uiTip('ФИО проживающих, закреплений и броней сверяются со списком активных сотрудников (если он не загружен — со справочником): человек находится по таб. № или по ФИО с опечаткой в одном слове. Если в ADR написано иначе — можно исправить. Даты выезда из WFM тоже предлагают исправить ФИО по WFM.')}</h4>
+    <div class="mu">${ACT.L.length ? `Эталон: список активных сотрудников (${ACT.L.length}).` : (DB.staff || []).length ? 'Эталон: справочник сотрудников (список активных не загружен).' : 'Сначала загрузите список активных сотрудников или справочник.'}</div>
+    <button class="b" onclick="fioCheck()">${ico('search', 'sm')}Сверить ФИО</button></div>
   </div>`,
     users: `<div class="cards2">${usersCard()}</div>`,
     hist: histCard(),
@@ -3771,6 +3774,16 @@ function importWfmJson(file) {
       const miss = persons.filter((p) => !found.has(p.id) && !ask.some((a) => a.p === p));
       const amb = [...A.amb, ...B.amb].filter((a) => !found.has(a.p.id));
       const cnt = (h) => [...A.hit.values()].filter((v) => v.how === h).length;
+      // ФИО написано не как в WFM (человек найден по таб. № или по ФИО с опечаткой) — предложить исправить
+      const fixL = [];
+      const fixAdd = (p, x, how) => {
+        if (!fioBad(p, x.r.fio) || (how === 'emp' && !wfmNameScore(wfmWords(nm(p)), x.W).sc)) return;
+        const fx = fioFix(p, x.r.fio);
+        if (fx.name + ' ' + fx.sur !== p.name + ' ' + p.sur) fixL.push({ p, t: 'people', ref: x.r.fio, emp: x.e ? String(x.r.emp).trim() : '', how, fx });
+      };
+      A.hit.forEach(({ x, how }, id) => how !== 'fuzzy' && fixAdd(P(id), x, how));
+      B.hit.forEach(({ x, how }, id) => how === 'emp' && fixAdd(P(id), x, how));
+      const FIX = (window.WFM_FIX = new Set(fixL.map((_, i) => i))), more = ask.length || fixL.length;
       log('Импорт WFM', `${file.name}: найдено ${found.size} из ${persons.length}, даты изменены ${chg}`);
       save(); go(S.page);
       const who = (p) => `<b>${esc(nm(p))}</b> <span class="mu">${kd(p.key)}${p.emp ? ' · таб. № ' + esc(p.emp) : ''}${p.comp ? ' · ' + esc(p.comp) : ''}</span>`;
@@ -3778,26 +3791,108 @@ function importWfmJson(file) {
       const box = (t, L) => L.length ? `<div class="bkw"><div class="bkw-h">${t}</div><div class="bkw-i" style="max-height:220px;overflow:auto">${L.join('<br>')}</div></div>` : '';
       const SEL = (window.WFM_SEL = new Set());
       const ok = await uiDialog({
-        title: 'WFM: даты выезда', ok: ask.length ? 'Применить отмеченные' : 'Готово', cancel: ask.length ? 'Закрыть' : '',
+        title: 'WFM: даты выезда', ok: more ? 'Применить отмеченные' : 'Готово', cancel: more ? 'Закрыть' : '',
         body: `<p>Проживающих найдено: <b>${found.size}</b> из <b>${persons.length}</b> (по таб. № — ${cnt('emp')}, по ФИО — ${cnt('name') + cnt('typo')}${away.length ? `, в WFM другого городка — ${away.length}` : ''}).</p>
           <p>Дата выезда изменена: <b>${chg}</b> · уже была верной: ${same}${inSet ? ` · дата заезда заполнена: ${inSet}` : ''}${noDate ? ` · в WFM без даты: ${noDate}` : ''}</p>
           <p class="mu">${multi ? `Файл на все городки: строк ${esc(CAMP.title)} — ${own.length}, других городков — ${rest.length}.` : `Строк в WFM: ${rows.length}, из них не проживают здесь: ${rows.length - A.used.size}.`}${junk ? ` Записей без ФИО в ADR (заметки, компании) пропущено: ${junk}.` : ''}</p>
+          ${fioBox(fixL, 'WFM_FIX', 'WFM')}
           ${box(`Похожие ФИО — отметьте, кому поставить дату: ${ask.length}`, ask.map((f, i) => `<label style="display:flex;gap:8px;align-items:baseline;cursor:pointer"><input type="checkbox" onchange="WFM_SEL[this.checked?'add':'delete'](${i})"><span>${who(f.p)} ↔ ${wf(f.x)}</span></label>`))}
           ${box(`${ico('alert', 'sm')}Не найдены в WFM — ${miss.length}`, miss.sort((a, b) => a.key.localeCompare(b.key)).map(who))}
           ${box('Несколько подходящих строк с разными датами — дата не тронута, проверьте вручную', amb.map((a) => who(a.p) + '<br>&nbsp;&nbsp;↔ ' + a.L.map(wf).join(' / ')))}
           ${box('Опечатка в имени или фамилии — дата поставлена, проверьте', typo.map((f) => who(f.p) + ' ↔ ' + wf(f.x)))}
           ${box('В WFM числятся в другом городке (совпал таб. №) — дата поставлена', away.map((f) => who(f.p) + ' ↔ ' + wf(f.x)))}`,
       });
-      if (ok && SEL.size) {
+      if (ok && (SEL.size || FIX.size)) {
         chg = same = noDate = inSet = 0;
         ask.forEach((f, i) => SEL.has(i) && apply(f.p, f.x));
-        log('Импорт WFM', `подтверждено похожих: ${SEL.size}, даты изменены ${chg}`);
+        if (SEL.size) log('Импорт WFM', `подтверждено похожих: ${SEL.size}, даты изменены ${chg}`);
+        const d = fixL.filter((_, i) => FIX.has(i)).map(fioApply);
+        if (d.length) log('Сверка ФИО', `исправлено по WFM: ${d.length} — ${d.slice(0, 30).join('; ')}${d.length > 30 ? '…' : ''}`);
         save(); go(S.page);
-        toast(`Применено: ${SEL.size}`);
+        toast(`Применено: ${SEL.size + d.length}`);
       }
     } catch (err) { console.error(err); alert('Ошибка WFM: ' + err.message); }
   };
   reader.readAsText(file, 'UTF-8');
+}
+
+// ───────── СВЕРКА ФИО: ADR ↔ список активных сотрудников / WFM ─────────
+// В ADR имена пишут вручную — бывают опечатки («Ахметов» / «Ахмедов»). Человек находится в эталоне по таб. № или
+// по похожему ФИО (как в импорте WFM), и если написание другое — предлагаем исправить. Импорт ADR не меняется:
+// исправленное попадёт в отчёт ADR. Порядок слов, регистр, «ё» и знаки не важны; отчество, которого нет в ADR, — тоже.
+const fioW = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е').split(/[\s,.;:()"«»]+/).filter(Boolean);
+const fioCyr = (s) => /[а-яёәғқңөұүһі]/i.test(s);
+function fioBad(p, ref) {
+  const a = nm(p);
+  if (!ref || !a || fioCyr(a) !== fioCyr(ref)) return false;           // кириллица ↔ латиница — не опечатка
+  const A = fioW(a), B = fioW(ref), [S, L] = A.length <= B.length ? [A, B] : [B, A], pool = L.slice();
+  return !S.every((w) => { const i = pool.indexOf(w); if (i < 0) return false; pool.splice(i, 1); return true; });
+}
+// исправленное ФИО: каждое слово записи заменяется соответствующим словом эталона; порядок слов и разбивка
+// на имя / фамилию — как были в записи
+function fioFix(p, ref) {
+  const R = String(ref).replace(/[,;]+/g, ' ').trim().split(/\s+/), used = new Set();
+  const W = [...String(p.name || '').trim().split(/\s+/).filter(Boolean).map((w) => ({ w, f: 'name' })), ...String(p.sur || '').trim().split(/\s+/).filter(Boolean).map((w) => ({ w, f: 'sur' }))];
+  W.forEach((x) => { const j = R.findIndex((r, i) => !used.has(i) && fioW(r)[0] === fioW(x.w)[0]); if (j >= 0) { used.add(j); x.r = R[j]; } });
+  W.forEach((x) => {
+    if (x.r) return;
+    const a = uiNrm(fioW(x.w)[0] || '');
+    let best = 0, bj = -1;
+    R.forEach((r, i) => { if (!used.has(i)) { const e = wfmWordEq(a, uiNrm(fioW(r)[0] || '')); if (e > best) { best = e; bj = i; } } });
+    if (bj >= 0) { used.add(bj); x.r = R[bj]; }
+  });
+  const j = (f) => W.filter((x) => x.f === f).map((x) => x.r || x.w).join(' ');
+  return { name: j('name'), sur: j('sur') };
+}
+// найти расхождения: rows — эталон [{emp, fio, alt}] (alt — то же ФИО другой азбукой); recs — [{p, t}] записи базы
+function fioScan(rows, recs) {
+  const persons = recs.filter((r) => wfmIsPerson(r.p)), T = new Map(persons.map((r) => [r.p.id, r.t]));
+  const M = wfmMatch(rows, persons.map((r) => r.p)), out = [];
+  M.hit.forEach(({ x, how }, id) => {
+    if (how === 'fuzzy') return;                                             // только похоже — не трогаем
+    const p = persons.find((r) => r.p.id === id).p, cyr = fioCyr(nm(p));
+    const ref = [x.r.fio, x.r.alt].find((s) => s && fioCyr(s) === cyr);
+    if (!ref || !fioBad(p, ref)) return;
+    if (how === 'emp' && !wfmNameScore(wfmWords(nm(p)), wfmWords(ref)).sc) return;   // таб. № тот, а ФИО совсем другое — не угадываем
+    const fx = fioFix(p, ref);
+    if (fx.name + ' ' + fx.sur !== p.name + ' ' + p.sur) out.push({ p, t: T.get(id), ref, emp: x.e ? String(x.r.emp).trim() : '', how, fx });
+  });
+  return out.sort((a, b) => nm(a.p).localeCompare(nm(b.p), 'ru'));
+}
+const FIO_T = { people: 'проживающий', assign: 'закрепление', book: 'бронь' };
+const fioRecs = () => [...DB.people.map((p) => ({ p, t: 'people' })), ...(DB.assign || []).map((p) => ({ p, t: 'assign' })), ...(DB.book || []).filter((b) => b.name).map((p) => ({ p, t: 'book' }))];
+// применить исправление: рейтинг без таб. № хранится по ФИО — переносим на новое написание
+function fioApply(f) {
+  const p = f.p, k0 = rk(p), was = nm(p);
+  p.name = f.fx.name; p.sur = f.fx.sur;
+  if (f.t === 'people' && !p.emp && f.emp) p.emp = f.emp;
+  const k1 = rk(p), R = rts();
+  if (k0 !== k1 && R[k0] && !R[k1]) { R[k1] = R[k0]; delete R[k0]; }
+  return `${was} → ${nm(p)}`;
+}
+function fioBox(L, set, src) {
+  const row = (f, i) => `<label style="display:flex;gap:8px;align-items:baseline;cursor:pointer"><input type="checkbox" checked onchange="${set}[this.checked?'add':'delete'](${i})"><span><s class="mu">${esc(nm(f.p))}</s> → <b>${esc(f.fx.name + ' ' + f.fx.sur)}</b> <span class="mu">${FIO_T[f.t]}${f.p.key ? ' ' + kd(f.p.key) : ''} · ${f.how === 'emp' ? 'по таб. № ' + esc(f.emp) : 'по ФИО'}</span></span></label>`;
+  return L.length ? `<div class="bkw"><div class="bkw-h">${ico('alert', 'sm')}ФИО написано не как в ${src} — ${L.length}. Отмеченные будут исправлены</div><div class="bkw-i" style="max-height:260px;overflow:auto">${L.map(row).join('')}</div></div>` : '';
+}
+async function fioCheck() {
+  if (!canEdit()) return toast('Режим просмотра: изменять данные нельзя');
+  const act = ACT.L.length > 0;
+  if (!act && !(DB.staff || []).length) return toast('Загрузите список активных сотрудников или справочник — сверять не с чем');
+  const rows = act ? actIx().O.map((x) => ({ emp: x.emp, fio: (x.name + ' ' + x.sur).trim(), alt: x.f }))
+    : DB.staff.map((s) => ({ emp: s.e, fio: ((s.n || '') + ' ' + (s.s || '')).trim() }));
+  const src = act ? 'списке активных сотрудников' : 'справочнике сотрудников';
+  // проживающий и его закрепление — один человек: сверяем каждый вид записей отдельно (строка эталона достаётся одному)
+  const R = fioRecs(), L = ['people', 'assign', 'book'].flatMap((t) => fioScan(rows, R.filter((r) => r.t === t))), SEL = (window.FIO_SEL = new Set(L.map((_, i) => i)));
+  const ok = await uiDialog({
+    title: 'Сверка ФИО', ok: L.length ? 'Исправить отмеченные' : 'Готово', cancel: L.length ? 'Закрыть' : '',
+    body: L.length ? `<p>Сверено ${act ? 'со списком активных сотрудников' : 'со справочником сотрудников'}: проживающие, закрепления и брони. Совпадение — по таб. № или по ФИО с опечаткой в одном слове.</p>${fioBox(L, 'FIO_SEL', src)}<p class="mu">Исправленные ФИО попадут в отчёт ADR — выгрузите его, чтобы и в файле ADR было так же.</p>`
+      : `<p>${ico('check', 'sm')}Все найденные в ${src} ФИО написаны так же.</p>`,
+  });
+  if (!ok || !SEL.size) return;
+  const d = L.filter((_, i) => SEL.has(i)).map(fioApply);
+  log('Сверка ФИО', `исправлено по ${act ? 'списку активных' : 'справочнику'}: ${d.length} — ${d.slice(0, 30).join('; ')}${d.length > 30 ? '…' : ''}`);
+  save(); go(S.page);
+  toast(`Исправлено ФИО: ${d.length}`);
 }
 
 
