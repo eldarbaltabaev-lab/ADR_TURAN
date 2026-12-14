@@ -429,10 +429,28 @@ function uiLev(a, b, lim, bn) {
 // такая комната показывается, только когда в ней никого нет
 const uiSingle = (r) => !!(r && window.CAMP && CAMP.single && CAMP.single.test(String(r.b || '')));
 // заблокированные места комнаты (r.blk = {n, r: причина, at, u}): туда никого не заселяют, пока блокировку не снимут
-const uiBlk = (r) => (r && r.blk ? Math.max(1, Math.min(2, +r.blk.n || 1)) : 0);
-const uiBlkText = (r) => { const b = r && r.blk; if (!b) return ''; const n = uiBlk(r); return (n > 1 ? 'Заблокировано мест: ' + n : 'Место заблокировано') + (b.r ? ' — ' + b.r : ''); };
-// заселить нельзя: жильцов вместе с заблокированными местами уже 2 и больше (третьим тоже нельзя — место держим)
-const uiBlkFull = (db, key) => { const r = db.rooms && db.rooms[key], b = uiBlk(r); return b > 0 && db.people.filter((p) => p.key === key).length + b >= 2; };
+// r.blk — список блокировок: [{ r: причина, to: 'ГГГГ-ММ-ДД' (до какой даты, включительно), p: {name, sur, emp, comp} (для кого держим), at, u }]
+// старая запись {n, r, at, u} читается как n одинаковых блокировок. Просроченные (to < рабочего дня) не действуют.
+const uiBlkAll = (r) => { const b = r && r.blk; if (!b) return []; return Array.isArray(b) ? b.filter(Boolean) : Array.from({ length: Math.max(1, Math.min(2, +b.n || 1)) }, () => ({ r: b.r || '', at: b.at, u: b.u })); };
+const uiBlkL = (r) => { const t = uiOpDay(); return uiBlkAll(r).filter((x) => !x.to || x.to >= t); };
+const uiBlk = (r) => Math.min(2, uiBlkL(r).length);
+const uiBlkPN = (p) => [p.sur, p.name].filter(Boolean).join(' ') + (p.emp ? ' (таб. ' + p.emp + ')' : '');
+const uiBlkOne = (x) => [x.p ? 'для ' + uiBlkPN(x.p) : '', x.to ? 'до ' + x.to.split('-').reverse().join('.') : '', x.r ? '— ' + x.r : ''].filter(Boolean).join(' ');
+const uiBlkText = (r) => { const L = uiBlkL(r); if (!L.length) return ''; return L.length > 1 ? 'Заблокировано мест: ' + L.length + ' (' + L.map((x) => uiBlkOne(x) || 'без причины').join('; ') + ')' : ('Место заблокировано ' + uiBlkOne(L[0])).trim(); };
+// заселить нельзя: жильцов вместе с заблокированными местами уже 2 и больше (третьим тоже нельзя — место держим).
+// who — кто заселяется: место, которое держат именно для него, ему не мешает
+const uiBlkMine = (r, who) => (who ? uiBlkL(r).find((x) => x.p && uiSamePerson(x.p, who)) || null : null);
+const uiBlkFull = (db, key, who) => { const r = db.rooms && db.rooms[key], L = uiBlkL(r), m = uiBlkMine(r, who), b = Math.min(2, L.length - (m ? 1 : 0)); return b > 0 && db.people.filter((p) => p.key === key && p !== who).length + b >= 2; };
+// человек заселён в комнату, где для него держали место: блокировка снимается (и просроченные заодно)
+function uiBlkUse(db, key, who) {
+  const r = db.rooms && db.rooms[key];
+  if (!r || !r.blk) return null;
+  const m = uiBlkMine(r, who), L = uiBlkL(r).filter((x) => x !== m);
+  if (L.length) r.blk = L; else delete r.blk;
+  return m;
+}
+// комната, где держат место для этого человека
+const uiBlkFor = (db, who) => { const r = Object.values(db.rooms || {}).find((r) => r.blk && uiBlkMine(r, who)); return r ? r.key : ''; };
 function uiPrep(text) {
   const raw = String(text || '').toLowerCase();
   return { raw, W: raw.split(/[\s,.;:()«»"'\/|-]+/).filter(Boolean).map(uiNrm).filter(Boolean) };
