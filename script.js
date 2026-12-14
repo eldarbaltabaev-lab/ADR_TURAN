@@ -891,6 +891,7 @@ function pDashboard0() {
   const places = rooms.length * 2,
     occ = rooms.reduce((s, r) => s + Math.min(2, (I[r.key] || []).length), 0),
     blkd = rooms.reduce((s, r) => s + Math.max(0, Math.min(uiBlk(r), 2 - (I[r.key] || []).length)), 0),
+    blkR = rooms.filter((r) => uiBlk(r)).length, blkP = rooms.reduce((s, r) => s + uiBlkL(r).filter((x) => x.p).length, 0),
     freeRooms = rooms.filter((r) => !(I[r.key] || []).length).length,
     soon = scopePeople.filter((p) => p.out && diff(p.out) <= 2).length,
     load = places ? Math.round((occ / places) * 100) : 0,
@@ -925,6 +926,7 @@ function pDashboard0() {
     <div class="kpi a"><div class="l">Загрузка</div><div class="v">${load}%</div><div class="meter ${load >= 95 ? 'f' : load >= 80 ? 'h' : ''}"><i style="width:${load}%"></i></div></div>
     <div class="kpi"><div class="l">Занято мест</div><div class="v">${occ}</div><div class="s">из ${places}</div></div>
     <div class="kpi g"><div class="l">Свободно мест</div><div class="v">${Math.max(0, places - occ - blkd)}</div><div class="s">пустых комнат: ${freeRooms}${blkd ? ` · заблокировано мест: ${blkd}` : ''}</div></div>
+    <div class="kpi"${blkR ? ' onclick="blkList()" style="cursor:pointer" title="Список заблокированных мест"' : ''}><div class="l">${ico('lock', 'sm')} Заблокировано комнат</div><div class="v">${blkR}</div><div class="s">${blkR ? `мест: ${blkd}${blkP ? ` · для сотрудников: ${blkP}` : ''} · <a href="#" onclick="event.stopPropagation();blkList();return false" style="color:inherit">список →</a>` : 'нет блокировок'}</div></div>
     <div class="kpi"><div class="l">Комнат</div><div class="v">${rooms.length}</div><div class="s">${filtered ? 'по фильтру' : 'в ' + blocks.length + ' блоках'}</div></div>
     <div class="kpi ${soon ? 'r' : ''}"><div class="l">Выезд в ближайшие 2 дня</div><div class="v">${soon}</div><div class="s"><a href="#" onclick="go('out');return false" style="color:inherit">все выезды →</a></div></div>
   </div>`;
@@ -1329,6 +1331,7 @@ function board() {
     ${S.dept ? `<button class="b ro-ok" onclick="S.dept='';board()">${ico('x', 'sm')}Сбросить</button>` : ''}
     <label class="mu" style="display:inline-flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" ${S.free ? 'checked' : ''} onchange="S.free=this.checked;board()"> Только со свободными местами</label>
     <label class="mu" style="display:inline-flex;gap:8px;align-items:center;cursor:pointer" title="Комнаты, за которыми никто не закреплён"><input type="checkbox" id="b-noasg" ${S.noAsg ? 'checked' : ''} onchange="S.noAsg=this.checked;board()"> Только незакреплённые</label>
+    <label class="mu" style="display:inline-flex;gap:8px;align-items:center;cursor:pointer" title="Комнаты с заблокированными местами"><input type="checkbox" id="b-blk" ${S.onlyBlk ? 'checked' : ''} onchange="S.onlyBlk=this.checked;board()"> Только заблокированные</label>
     <span class="sp"></span>
     <span class="mu"><span class="c g">свободна</span> <span class="c y">1 место</span> <span class="c r">занята</span> · занято ${occ} из ${rs.length * 2}${nsN ? ` · не готовы к заселению: ${nsN}` : ''}</span>
   </div>`;
@@ -1342,7 +1345,8 @@ function board() {
       (r) =>
         (!dm || (r.dept ? dm(r.dept) : (I[r.key] || []).some((p) => dm(p.dept)))) &&
         (!S.free || ((I[r.key] || []).length + uiBlk(r) < (uiSingle(r) ? 1 : 2) && !uiRoomSt(r))) &&
-        (!S.noAsg || !(A[r.key] || []).length)
+        (!S.noAsg || !(A[r.key] || []).length) &&
+        (!S.onlyBlk || uiBlk(r) > 0)
     );
     h += `<div class="floor-column"><h3>${col.title} <span class="cnt">${L.length}</span></h3><div class="fl">`;
     h += L.map((r) => roomCard(r, I[r.key] || [], (A[r.key] || []).length)).join('');
@@ -1455,6 +1459,18 @@ function blkIn(key, i) {
   const lv = uiLives(DB, x.p);
   if (lv) return askMove(lv, key);
   fillIn(qa(x.p.name || ''), qa(x.p.sur || ''), '', qa(x.p.emp || ''), qa(x.p.comp || ''));
+}
+// список всех заблокированных мест городка (с дашборда)
+function blkList() {
+  const L = Object.values(DB.rooms).filter((r) => uiBlk(r)).sort((a, b) => a.b.localeCompare(b.b, 0, { numeric: true }) || a.n - b.n)
+    .flatMap((r) => uiBlkL(r).map((x) => ({ r, x })));
+  const rooms = new Set(L.map((y) => y.r.key)).size;
+  $('#md').innerHTML = `<div class="mh"><div><h2>${ico('lock')} Заблокированные места</h2><div class="mu">Комнат: ${rooms} · мест: ${L.length}</div></div>
+    <button class="b g ic x" onclick="closeM()" title="Закрыть (Esc)">${ico('x')}</button></div>
+    ${L.length ? tw(['Комната', 'Для кого', 'До', 'Причина', 'Кто заблокировал'], L.map(({ r, x }) => `<tr class="k" onclick="openRoom('${r.key}','res')"><td style="white-space:nowrap"><b>${kd(r.key)}</b>${r.dept ? `<div class="sub">${esc(r.dept)}</div>` : ''}</td>
+      <td>${x.p ? esc(uiBlkPN(x.p)) : '<span class="mu">—</span>'}</td><td>${x.to ? fd(x.to) : '<span class="mu">пока не снимут</span>'}</td><td>${esc(x.r) || '<span class="mu">—</span>'}</td>
+      <td class="mu">${esc([x.u, x.at ? fd(x.at.slice(0, 10)) : ''].filter(Boolean).join(' · '))}</td></tr>`).join('')) : '<div class="empty" style="padding:30px">Заблокированных мест нет</div>'}`;
+  $('#ov').classList.add('on');
 }
 // заселён тот, для кого держали место — блокировка снимается
 function blkUsed(key, p) {

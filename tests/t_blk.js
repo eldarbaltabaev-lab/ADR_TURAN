@@ -70,6 +70,16 @@ const H = require('./harness');
   await H.dlg(p, true); await H.settle(p, 300);
   r = await p.evaluate((k) => ({ n: uiBlk(DB.rooms[k]), f: freeAt(k, today(), today()) }), K2[2]);
   H.check('вся комната заблокирована', r.n === 2 && r.f === 0, JSON.stringify(r));
+  await p.evaluate(() => { closeM(); go('dashboard'); }); await H.settle(p, 300);
+  r = await p.evaluate(() => { const k = [...document.querySelectorAll('.kpi')].find((x) => /Заблокировано комнат/.test(x.textContent)); return { t: k && k.textContent.replace(/\s+/g, ' '), n: Object.values(DB.rooms).filter((r) => uiBlk(r)).length }; });
+  H.check('дашборд: плитка «Заблокировано комнат» с числом', r.t && r.t.includes('Заблокировано комнат' + r.n) && r.n >= 2, JSON.stringify(r));
+  await p.evaluate(() => blkList()); await H.settle(p, 200);
+  r = await p.evaluate((k) => ({ rows: document.querySelectorAll('#md tbody tr').length, has: $('#md').textContent.includes(k.replace('|', '-')) }), K2[2]);
+  H.check('список заблокированных мест открывается', r.rows >= 3 && r.has, JSON.stringify(r));
+  await p.evaluate(() => { closeM(); S.onlyBlk = true; go('board'); }); await H.settle(p, 300);
+  r = await p.evaluate(() => ({ n: document.querySelectorAll('.rc').length, all: [...document.querySelectorAll('.rc')].every((x) => /Заблокировано/.test(x.textContent)) }));
+  H.check('«Блоки»: фильтр «Только заблокированные»', r.n >= 1 && r.all, JSON.stringify(r));
+  await p.evaluate(() => { S.onlyBlk = false; });
   await p.evaluate((k) => { DB.rooms[k].blk = [{ r: '', p: { name: 'Энкл', sur: 'Держимов', emp: '772100', comp: '' } }]; save(); }, K2[1]);
 
   H.section('Пометка «декрет» в закреплениях', 'turan');
