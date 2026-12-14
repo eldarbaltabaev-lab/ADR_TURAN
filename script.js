@@ -6,18 +6,17 @@ const $ = (s) => document.querySelector(s),
     );
 let DB = { rooms: {}, people: [], assign: [], hist: [], nid: 1, book: [] };
 let DBV = 0; // версия данных: растёт при каждом сохранении и изменении из облака (по ней сбрасываются кэши)
-try {
-  Object.assign(DB, JSON.parse(localStorage.getItem(CAMP.ls) || '{}'));
-} catch (e) {}
+// база читается с диска этого компьютера (IndexedDB, camp.js → CAMP_STORE), когда он её отдаст — в конце файла
+function dbLoad() {
+  const raw = CAMP_STORE.get(CAMP.ls);
+  try { Object.assign(DB, JSON.parse(raw || '{}')); }
+  catch (e) { CAMP_STORE.note('err', '⚠ Копия базы на этом компьютере повреждена и не прочитана. Данные загрузятся из облака; без облака — восстановите из резервной копии (Данные → Резервная копия).'); console.warn('Хранилище: копия базы повреждена —', e.message); }
+}
 const save = () => {
   DBV++;
   try { NS_LV++; } catch (e) {}
   if (window.sbRole === 'viewer') return roRevert(); // режим просмотра
-  try {
-    localStorage.setItem(CAMP.ls, JSON.stringify(DB));
-  } catch (e) {
-    alert('⚠ Не удалось сохранить данные (память браузера переполнена). Скачайте резервную копию: Данные → Резервная копия.');
-  }
+  CAMP_STORE.set(CAMP.ls, JSON.stringify(DB)); // на диск этого компьютера; если не получится — красная плашка внизу
   if (window.sbPush) sbPush(); // отправка в облако (sync.js)
   try { nsWarm(); } catch (e) {}
   try { navBadge(); } catch (e) {}
@@ -2430,7 +2429,7 @@ function isoFill() {
   });
   if (n) { log('Изоляция', `компания и таб. № из списка активных сотрудников: ${n}`); save(); }
 }
-actIdb().then((o) => { if (o && Array.isArray(o.L) && !ACT.L.length) actSet(o); });
+CAMP_STORE.ready.then(actIdb).then((o) => { if (o && Array.isArray(o.L) && !ACT.L.length) actSet(o); });
 // запасной путь (обрыв realtime): проверка при возврате к окну, не чаще раза в 10 минут
 window.addEventListener('focus', () => { if (Date.now() - (actSync.at || 0) > 6e5) actSync(); });
 // облако: самый свежий список из трёх городков (вызывает sync.js после входа и когда список изменился)
@@ -3923,8 +3922,8 @@ document.addEventListener('keydown', (e) => {
 
 // Соседняя вкладка (Enclosement) присылает изменения по одной записи через sync.js — всю базу не перечитываем:
 // копия в памяти браузера может быть старее, и свежие правки пропали бы. Без sync.js — по-старому.
-window.addEventListener('storage', (e) => {
-  if (e.key === CAMP.ls && !window.sbLive && e.newValue) { Object.assign(DB, JSON.parse(e.newValue)); DBV++; go(S.page); }
+CAMP_STORE.on(CAMP.ls, (v) => {
+  if (!window.sbLive && v) { try { Object.assign(DB, JSON.parse(v)); DBV++; go(S.page); } catch (e) { console.warn('Хранилище: соседняя вкладка записала нечитаемую базу —', e.message); } }
 });
 
 // ───────── РЕДАКТИРОВАНИЕ СОТРУДНИКА ─────────
@@ -4233,7 +4232,7 @@ const fdt = (s) => { const d = new Date(s); return isNaN(d) ? '' : d.toLocaleStr
 function roRevert() {
   if (window.sbRevert) { if (sbRevert()) { toast('Режим просмотра: изменять данные нельзя'); setTimeout(() => go(S.page)); } return; }
   let old = {};
-  try { old = JSON.parse(localStorage.getItem(CAMP.ls) || '{}'); } catch (e) {}
+  try { old = JSON.parse(CAMP_STORE.get(CAMP.ls) || '{}'); } catch (e) {}
   const keep = { comments: DB.comments, msgs: DB.msgs };
   const changed = ['rooms', 'people', 'assign', 'book', 'enc', 'depts', 'companies', 'rating', 'roles', 'prof', 'staff'].some((k) => JSON.stringify(DB[k] ?? null) !== JSON.stringify(old[k] ?? null));
   Object.assign(DB, old, keep);
@@ -4241,7 +4240,7 @@ function roRevert() {
 }
 // сохранить комментарии и сообщения (разрешено всем)
 function saveSoc() {
-  try { localStorage.setItem(CAMP.ls, JSON.stringify(DB)); } catch (e) {}
+  CAMP_STORE.set(CAMP.ls, JSON.stringify(DB));
   if (window.sbPush) sbPush();
   if (window.sbEmail && window.sbSocial === false) toast('Внимание: в базе нет таблиц комментариев/сообщений — сохранено только на этом компьютере');
 }
@@ -5089,8 +5088,6 @@ function sbRedraw() {
   go(S.page);
   if (S.open && DB.rooms[S.open]) openRoom(S.open);
 }
-fixDepts();
-fixAsg();
 // высота шапки для прилипающей строки блоков (на узком экране шапка не прилипает — тогда 0)
 (() => {
   const h = document.querySelector('.top');
@@ -5100,8 +5097,14 @@ fixAsg();
   if (window.ResizeObserver) new ResizeObserver(set).observe(h);
   window.addEventListener('resize', set);
 })();
-go(location.hash.slice(1) || 'dashboard');
-nsWarm();
+// запуск страницы — когда база прочитана с диска этого компьютера (обычно за доли секунды)
+CAMP_STORE.ready.then(() => {
+  dbLoad();
+  fixDepts();
+  fixAsg();
+  go(location.hash.slice(1) || 'dashboard');
+  nsWarm();
+});
 // адрес сменили вручную или кнопками «Назад» / «Вперёд» (записи истории от pushState приходят как popstate)
 const onAddr = () => { const h = location.hash.slice(1); if (h && h !== S.page) go(h); };
 window.addEventListener('hashchange', onAddr); window.addEventListener('popstate', onAddr);

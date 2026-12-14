@@ -53,8 +53,8 @@ const RENDER = async (p, fnSrc, reps = 5) => p.evaluate(async ([fs, reps]) => { 
     const worst = PAGES.reduce((a, pg) => (x5[pg] > x5[a] ? pg : a), PAGES[0]);
     check('×5: все страницы открываются быстрее 1 секунды', x5[worst] <= 1000, `самая медленная — «${NAMES[worst]}» ${x5[worst]} мс`, { sev: 'низкая' });
     metric('×5: сохранение изменения (save)', await RENDER(p, '() => save()', 3), 'мс', 200);
-    const lsKb = await p.evaluate(() => Math.round(localStorage.getItem(CAMP.ls).length * 2 / 1024));
-    metric('×5: объём данных в памяти браузера (localStorage)', lsKb, 'КБ', 4000, { note: 'лимит браузера ~5 МБ на сайт (Chrome: 5 млн символов)' });
+    const lsKb = await p.evaluate(() => Math.round(CAMP_STORE.get(CAMP.ls).length * 2 / 1024));
+    metric('×5: объём копии базы на компьютере (IndexedDB)', lsKb, 'КБ', 4000, { note: 'IndexedDB: места сотни МБ; порог — для скорости сохранения' });
     const heap = await p.evaluate(() => (performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : -1));
     metric('×5: память страницы (JS heap)', heap, 'МБ', 300);
     const tExp = Date.now();
@@ -96,7 +96,7 @@ const RENDER = async (p, fnSrc, reps = 5) => p.evaluate(async ([fs, reps]) => { 
     const nEnc = await e.evaluate(() => { S.date = '2026-12-10'; render(); return DB.enc.length; });
     metric(`Импорт Travel-календаря (${nEnc} записей, с проверкой других городков)`, tTr, 'мс', 8000, { note: 'включая окно подтверждения' });
     metric('Enclosement: отрисовка дня', await RENDER(e, '() => render()'), 'мс', 200);
-    await e.evaluate(() => { const base = DB.enc.slice(); for (let m = 0; m < 9; m++) base.forEach((x) => DB.enc.push({ ...x, id: newId() })); localStorage.setItem(CAMP.ls, JSON.stringify(DB)); });
+    await e.evaluate(() => { const base = DB.enc.slice(); for (let m = 0; m < 9; m++) base.forEach((x) => DB.enc.push({ ...x, id: newId() })); CAMP_STORE.set(CAMP.ls, JSON.stringify(DB)); });
     metric(`Enclosement ×10 (${await e.evaluate(() => DB.enc.length)} записей): отрисовка дня`, await RENDER(e, '() => render()'), 'мс', 500);
     metric('Enclosement ×10: добавление записи (с чтением/записью всей базы)', await RENDER(e, "() => { openAdd(); $('#fn').value = 'Perf'; $('#fu').value = 'Test'; addEvM(); }", 3), 'мс', 300);
     const tRep = Date.now();

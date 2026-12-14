@@ -1,6 +1,6 @@
 // sync.js — общая база Supabase: вход, отправка изменений, приём чужих в реальном времени.
 // Подключается ПОСЛЕ script.js (в index.html) и ПОСЛЕ travel.js (в enclosement.html).
-// Локальный кэш (localStorage 'turan3') остаётся: без интернета сайт работает, данные уйдут при появлении связи.
+// Локальная копия (IndexedDB 'turan3', camp.js → CAMP_STORE) остаётся: без интернета сайт работает, данные уйдут при появлении связи.
 //
 // Вкладки одного браузера. «Проживание» и Enclosement работают рядом, у каждой вкладки своя копия базы в памяти.
 // Вкладки передают друг другу только изменённые записи (BroadcastChannel), а в облако каждая отправляет только
@@ -88,8 +88,19 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
   const K = (t, id) => t + '\u0001' + id;
   const MERGE_MS = 5000;                      // окно, в котором чужая версия считается встречной правкой, а не новой
   let subscribed = false, wasSubscribed = false, live = false, uiTimer = null, pendingUI = false, lastPushAt = '', lastPullAt = '';
-  const lsGet = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
-  const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+  // база, отметки времени и «база» сверки — большие: на диске этого компьютера в IndexedDB (CAMP_STORE);
+  // короткие флаги (_sync, _dirty) — в localStorage, их читают синхронно и при закрытии вкладки
+  const BIGK = new Set([LS, LS_TS, LS_BASE]);
+  let lsWarned = false;
+  const lsGet = (k) => { if (BIGK.has(k)) return CAMP_STORE.get(k); try { return localStorage.getItem(k); } catch (e) { return null; } };
+  const lsSet = (k, v) => {
+    if (BIGK.has(k)) return CAMP_STORE.set(k, v);
+    try { localStorage.setItem(k, v); }
+    catch (e) {
+      console.warn('sync: не удалось записать отметку ' + k + ' на этом компьютере —', e.message || e);
+      if (!lsWarned) { lsWarned = true; CAMP_STORE.note('err', '⚠ Память браузера переполнена: не записалась отметка синхронизации. Данные в облако уходят, но после перезагрузки сайт загрузит всё из облака заново. Очистите память браузера для этого сайта или обратитесь к администратору.'); }
+    }
+  };
   // «база» — какой этот компьютер последний раз видел облако (по каждой записи — короткий отпечаток).
   // Нужна, чтобы при входе с неотправленными изменениями отличить «я изменил» от «другие удалили»:
   // без неё старая копия возвращала в облако удалённые записи — отсюда дубли после повторного импорта ADR.
@@ -116,7 +127,19 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
   });
   // время последнего изменения в облаке по каждой таблице: при следующем входе скачиваем только то, что новее
   let TS = {};
-  try { TS = JSON.parse(lsGet(LS_TS) || '{}') || {}; } catch (e) { TS = {}; }
+  // база и отметки времени читаются с диска этого компьютера, когда CAMP_STORE их отдаст (до этого — пусто)
+  let stored = false;
+  const storeReady = async () => {
+    await CAMP_STORE.ready;
+    if (stored) return;
+    stored = true;
+    try { TS = JSON.parse(lsGet(LS_TS) || '{}') || {}; } catch (e) { TS = {}; console.warn('sync: отметки времени на этом компьютере повреждены — загрузим всё из облака'); }
+    TABLES.forEach((t) => (LOCAL[t] = rowsOf(t)));   // своя копия, как её прочитали с диска (script.js уже загрузил её в DB)
+    post({ k: 'hello' });
+    held.splice(0).forEach(onPeer);
+  };
+  const held = [];                                    // сообщения соседних вкладок, пришедшие до загрузки с диска
+  CAMP_STORE.ready.then(storeReady);
   const seen = (t, at) => { if (at && (!TS[t] || at > TS[t])) TS[t] = at; };
   // JSON с отсортированными ключами: Postgres хранит jsonb в своём порядке, сравнивать надо независимо от порядка
   const stab = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.keys(x).sort().reduce((o, kk) => ((o[kk] = x[kk]), o), {}) : x));
@@ -129,7 +152,10 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
       b.style.cssText = 'position:fixed;left:10px;bottom:10px;z-index:60;font-size:11px;background:var(--sf,#161b22);border:1px solid var(--bd,#2a3040);border-radius:2px;padding:4px 10px;color:var(--mu,#7d8590)';
       document.body.appendChild(b);
     }
-    const t = { ok: '☁ синхронизировано', pending: '☁ отправка…', load: '☁ загрузка…', off: '☁ ' + (msg || 'не подключено'), err: '⚠ нет связи — данные сохранены на этом компьютере' }[state];
+    // err: изменения не потеряны — они на этом компьютере (IndexedDB) и уйдут в облако сами, как только связь вернётся
+    const t = { ok: '☁ синхронизировано', pending: '☁ отправка…', load: '☁ загрузка…', off: '☁ ' + (msg || 'не подключено'),
+      err: /CHANNEL_ERROR|TIMED_OUT|CLOSED/.test(msg || '') ? '⚠ связь с облаком прервалась — переподключаюсь; изменения сохраняются на этом компьютере' : '⚠ нет связи с облаком — изменения сохраняются на этом компьютере и уйдут сами, когда связь вернётся' }[state];
+    b.title = state === 'err' && msg ? 'Причина: ' + msg : '';
     b.style.color = state === 'err' ? 'var(--rd,#f75f5f)' : state === 'ok' ? 'var(--gr,#3ecf8e)' : 'var(--mu,#7d8590)';
     b.innerHTML = t + (window.sbIsOwner ? ` · <a href="${SB_ASSETS}owner.html" target="_blank" style="color:inherit">кабинет владельца</a>` : '') + ' · <a href="#" style="color:inherit" onclick="sbLogout();return false">выйти</a>';
     if (msg && state === 'err') console.warn('sync:', msg);
@@ -319,6 +345,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
   }
   function onPeer(m) {
     if (!m || m.from === TAB) return;
+    if (!stored) { held.push(m); return; }    // база ещё не прочитана с диска — применим после
     if (m.k === 'hello') { const ch = ownPending(); if (ch.length) post({ k: 'chg', ch }); return; }
     if ((m.k === 'chg' || m.k === 'bye') && Array.isArray(m.ch)) applyPeer(m.ch, m.k === 'bye');
   }
@@ -342,8 +369,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
     if (take) schedulePush();
   }
   window.sbLive = true;                      // script.js / enclosement.js: свежесть данных обеспечивает sync.js
-  TABLES.forEach((t) => (LOCAL[t] = rowsOf(t)));
-  post({ k: 'hello' });
+  // своя копия (LOCAL) и «привет» соседним вкладкам — в storeReady, после загрузки базы с диска
 
   // ───────── приём чужих изменений ─────────
   // Слияние по полям: base — версия, от которой шли обе правки; mine — наша; theirs — пришедшая; sent — что облако
@@ -532,6 +558,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
   window.addEventListener('online', () => { if (bootAsked && retryTimer && !booting) { clearTimeout(retryTimer); retryTimer = null; boot(lastSilent); } });
   async function bootRun(silent) {
     badge('load');
+    await storeReady();
     await loadAdmins();
     loadNotice();
     const localHas0 = (DB.people && DB.people.length) || Object.keys(DB.rooms || {}).length;

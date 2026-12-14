@@ -834,21 +834,21 @@ async function uiRoomStOk(db, key, who) {
 // ───────── ОТМЕНА ДЕЙСТВИЯ ─────────
 // sync.js при каждой сверке знает, какие записи изменило действие (было → стало), и передаёт их сюда вместе
 // с событием истории. 10 минут у события в «Истории» есть кнопка «Отменить» — записи возвращаются к «было».
-// Хранится в localStorage (общий для вкладок «Проживание» и Enclosement), только в этом браузере — то есть свои действия.
+// Хранится на диске этого компьютера (IndexedDB, camp.js → CAMP_STORE; общий для вкладок «Проживание» и Enclosement) — то есть свои действия.
 // Если запись после действия уже изменили (другой человек или вы сами) — отмена не делается, сайт объясняет почему.
 const UNDO_MIN = 10, UNDO_MAX = 80;                              // минут; записей в одном действии
 const UNDO_NO = /^(Импорт|Архив истории|Восстановление|Отмена|Сообщение|Комментарий)/;
 const uiUndoKey = () => (window.CAMP ? CAMP.ls : 'adr') + '_undo';
 function uiUndoAll() {
   let M = {};
-  try { M = JSON.parse(localStorage.getItem(uiUndoKey()) || '{}') || {}; } catch (e) { M = {}; }
+  try { M = JSON.parse((window.CAMP_STORE ? CAMP_STORE.get(uiUndoKey()) : null) || '{}') || {}; } catch (e) { M = {}; }
   const t = Date.now() - UNDO_MIN * 60000;
   Object.keys(M).forEach((k) => { if (!M[k] || M[k].at < t) delete M[k]; });
   return M;
 }
 function uiUndoSave(M) {
-  try { localStorage.setItem(uiUndoKey(), JSON.stringify(M)); }
-  catch (e) { try { localStorage.removeItem(uiUndoKey()); } catch (x) { /* нет места — без отмены */ } }
+  // не записалось — CAMP_STORE сам показывает красную плашку; отмена тогда работает до закрытия вкладки
+  if (window.CAMP_STORE) CAMP_STORE.set(uiUndoKey(), JSON.stringify(M));
 }
 // ch: [[таблица, номер, было (JSON или undefined), стало (JSON или null)], ...]
 function uiUndoKeep(ch) {

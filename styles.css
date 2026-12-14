@@ -330,6 +330,12 @@ td.act .b + .b { margin-left: 4px }
 
 /* Тост */
 #toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: #1b2330; color: #fff; padding: 11px 20px; border-radius: var(--r); display: none; z-index: 99; font-weight: 500; box-shadow: var(--sh3); max-width: 90vw }
+/* плашка «что с сохранением на этом компьютере» (camp.js → CAMP_STORE.note): ошибка — красная, пока не исправится */
+#st-note { position: fixed; left: 50%; bottom: 64px; transform: translateX(-50%); z-index: 9998; max-width: min(760px, 94vw); display: flex; gap: 12px; align-items: flex-start; padding: 10px 14px; border-radius: var(--r, 6px); font-size: 13px; line-height: 1.4; box-shadow: var(--sh3, 0 4px 16px rgba(0,0,0,.2)); background: #fff; color: #1b2330; border: 1px solid #d0d7de }
+#st-note.st-err { background: #fdecec; border-color: #e5484d; color: #8a1c1f }
+#st-note.st-warn { background: #fff7e0; border-color: #d4a72c; color: #6b4e00 }
+#st-note.st-info { background: #e9f7ef; border-color: #3ecf8e; color: #155c37 }
+#st-note button { border: 0; background: transparent; color: inherit; font-size: 18px; line-height: 1; cursor: pointer; padding: 0 2px }
 
 /* Enclosement */
 .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: start }

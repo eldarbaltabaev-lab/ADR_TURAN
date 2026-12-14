@@ -152,7 +152,7 @@ async function until(p, fn, arg, ms = 6000) { const t = Date.now(); for (;;) { i
   const want = [r1.tag, r2.tag];
   const cloud2 = srv.dump('permanent_enc').filter((x) => want.includes(x.name)).length + srv.dump('permanent_enc').filter((x) => x.name === 'Fresh').length;
   const inTabs = [];
-  for (const x of [ci, ce, ce2]) inTabs.push(await x.evaluate((w) => { let d = {}; try { d = JSON.parse(localStorage.getItem(CAMP.ls)); } catch (e) {} return [(DB.enc || []).filter((e) => w.includes(e.name) || e.name === 'Fresh').length, (d.enc || []).filter((e) => w.includes(e.name) || e.name === 'Fresh').length]; }, want));
+  for (const x of [ci, ce, ce2]) inTabs.push(await x.evaluate((w) => { let d = {}; try { d = JSON.parse(CAMP_STORE.get(CAMP.ls)); } catch (e) {} return [(DB.enc || []).filter((e) => w.includes(e.name) || e.name === 'Fresh').length, (d.enc || []).filter((e) => w.includes(e.name) || e.name === 'Fresh').length]; }, want));
   const total = 60 + NF, cloud1 = r1.cloud + r2.cloud + (NF - lost);
   check('Через 16 с (после повторной отправки) в облаке все записи Enclosement — задержавшиеся дошли', cloud2 === total, `в облаке ${cloud2} из ${total} (было ${cloud1}); найдено во вкладках (память/браузер): ${inTabs.map((x) => x.join('/')).join(', ')}${cloud2 === total ? '' : ' — потерянные записи исчезли отовсюду'}`, { sev: 'высокая', exp: `все ${total} записей в облаке` });
 
