@@ -35,7 +35,7 @@ const pagesOk = (p) => p.evaluate(async (P) => { const bad = []; for (const x of
     const r = await p.evaluate(() => ({ people: DB.people.length, rooms: Object.keys(DB.rooms).length }));
     check('Испорченный JSON в памяти браузера — сайт открывается с пустой базой', r.people === 0 && !C.errors.length, { ...r, errors: C.errors.slice(0, 3) });
     check('…и работающий видит, что копия повреждена', await p.evaluate(() => /повреждена/.test((document.getElementById('st-note') || {}).textContent || '')));
-    await p.evaluate(() => { CAMP_STORE.set(CAMP.ls, JSON.stringify({ rooms: { 'A1|1': { key: 'A1|1', b: 'A1', n: 1, f: 1 } }, people: [{ id: 1, key: 'A1|1' }, { id: 2, key: 'A1|1', name: 'Only', sur: '' }, { id: 3, key: 'НЕТ|99', name: 'Ghost', sur: 'Room', out: 'не дата' }], assign: [{ id: 4, key: 'A1|1' }], book: [{ id: 5, key: 'A1|1' }] }))); return CAMP_STORE.flush(); });
+    await p.evaluate(() => { CAMP_STORE.set(CAMP.ls, JSON.stringify({ rooms: { 'A1|1': { key: 'A1|1', b: 'A1', n: 1, f: 1 } }, people: [{ id: 1, key: 'A1|1' }, { id: 2, key: 'A1|1', name: 'Only', sur: '' }, { id: 3, key: 'НЕТ|99', name: 'Ghost', sur: 'Room', out: 'не дата' }], assign: [{ id: 4, key: 'A1|1' }], book: [{ id: 5, key: 'A1|1' }] })); return CAMP_STORE.flush(); });
     const p2 = await H.open(C, 'permanent', 'index', 'dashboard'); C.errors.length = 0;
     const bad = await pagesOk(p2);
     const card = await p2.evaluate(() => { try { openRoom('A1|1'); openRoom('A1|1', 'book'); openRoom('A1|1', 'assign'); closeM(); return ''; } catch (e) { return e.message; } });
