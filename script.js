@@ -891,6 +891,7 @@ function pDashboard0() {
   const places = rooms.length * 2,
     occ = rooms.reduce((s, r) => s + Math.min(2, (I[r.key] || []).length), 0),
     blkd = rooms.reduce((s, r) => s + Math.max(0, Math.min(uiBlk(r), 2 - (I[r.key] || []).length)), 0),
+    blkR = rooms.filter((r) => uiBlk(r)).length, blkP = rooms.reduce((s, r) => s + uiBlkL(r).filter((x) => x.p).length, 0),
     freeRooms = rooms.filter((r) => !(I[r.key] || []).length).length,
     soon = scopePeople.filter((p) => p.out && diff(p.out) <= 2).length,
     load = places ? Math.round((occ / places) * 100) : 0,
@@ -925,6 +926,7 @@ function pDashboard0() {
     <div class="kpi a"><div class="l">Загрузка</div><div class="v">${load}%</div><div class="meter ${load >= 95 ? 'f' : load >= 80 ? 'h' : ''}"><i style="width:${load}%"></i></div></div>
     <div class="kpi"><div class="l">Занято мест</div><div class="v">${occ}</div><div class="s">из ${places}</div></div>
     <div class="kpi g"><div class="l">Свободно мест</div><div class="v">${Math.max(0, places - occ - blkd)}</div><div class="s">пустых комнат: ${freeRooms}${blkd ? ` · заблокировано мест: ${blkd}` : ''}</div></div>
+    <div class="kpi"${blkR ? ' onclick="blkList()" style="cursor:pointer" title="Список заблокированных мест"' : ''}><div class="l">${ico('lock', 'sm')} Заблокировано комнат</div><div class="v">${blkR}</div><div class="s">${blkR ? `мест: ${blkd}${blkP ? ` · для сотрудников: ${blkP}` : ''} · <a href="#" onclick="event.stopPropagation();blkList();return false" style="color:inherit">список →</a>` : 'нет блокировок'}</div></div>
     <div class="kpi"><div class="l">Комнат</div><div class="v">${rooms.length}</div><div class="s">${filtered ? 'по фильтру' : 'в ' + blocks.length + ' блоках'}</div></div>
     <div class="kpi ${soon ? 'r' : ''}"><div class="l">Выезд в ближайшие 2 дня</div><div class="v">${soon}</div><div class="s"><a href="#" onclick="go('out');return false" style="color:inherit">все выезды →</a></div></div>
   </div>`;
@@ -1329,6 +1331,7 @@ function board() {
     ${S.dept ? `<button class="b ro-ok" onclick="S.dept='';board()">${ico('x', 'sm')}Сбросить</button>` : ''}
     <label class="mu" style="display:inline-flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" ${S.free ? 'checked' : ''} onchange="S.free=this.checked;board()"> Только со свободными местами</label>
     <label class="mu" style="display:inline-flex;gap:8px;align-items:center;cursor:pointer" title="Комнаты, за которыми никто не закреплён"><input type="checkbox" id="b-noasg" ${S.noAsg ? 'checked' : ''} onchange="S.noAsg=this.checked;board()"> Только незакреплённые</label>
+    <label class="mu" style="display:inline-flex;gap:8px;align-items:center;cursor:pointer" title="Комнаты с заблокированными местами"><input type="checkbox" id="b-blk" ${S.onlyBlk ? 'checked' : ''} onchange="S.onlyBlk=this.checked;board()"> Только заблокированные</label>
     <span class="sp"></span>
     <span class="mu"><span class="c g">свободна</span> <span class="c y">1 место</span> <span class="c r">занята</span> · занято ${occ} из ${rs.length * 2}${nsN ? ` · не готовы к заселению: ${nsN}` : ''}</span>
   </div>`;
@@ -1342,7 +1345,8 @@ function board() {
       (r) =>
         (!dm || (r.dept ? dm(r.dept) : (I[r.key] || []).some((p) => dm(p.dept)))) &&
         (!S.free || ((I[r.key] || []).length + uiBlk(r) < (uiSingle(r) ? 1 : 2) && !uiRoomSt(r))) &&
-        (!S.noAsg || !(A[r.key] || []).length)
+        (!S.noAsg || !(A[r.key] || []).length) &&
+        (!S.onlyBlk || uiBlk(r) > 0)
     );
     h += `<div class="floor-column"><h3>${col.title} <span class="cnt">${L.length}</span></h3><div class="fl">`;
     h += L.map((r) => roomCard(r, I[r.key] || [], (A[r.key] || []).length)).join('');
@@ -1387,48 +1391,98 @@ function roomLast(r) {
   return `<div class="mu" style="margin-bottom:8px">Последние жильцы (до 3) и дата выезда</div><div class="tw"><table><thead><tr><th>ФИО</th><th>Таб. № · компания</th><th>Заезд</th><th>Выезд</th></tr></thead><tbody>${L.map((x) =>
     `<tr><td><b>${esc(nm(x))}</b></td><td class="mu">${[esc(x.emp), esc(x.comp)].filter(Boolean).join(' · ') || '—'}</td><td>${x.in ? fdy(x.in) : '—'}</td><td><b>${fdy(uiLocDay(new Date(x.gone)))}</b><div class="sub">${how(x)}</div></td></tr>`).join('')}</tbody></table></div>`;
 }
-// плашка «Заблокировать место» / «Место заблокировано … Снять блокировку» во вкладке «Жильцы»
+// плашка блокировок во вкладке «Жильцы»: каждая — для кого / до какой даты / причина, «Снять»; для человека — «Заселить»
 function roomBlkBar(r, key, res) {
-  const b = uiBlk(r), free = (uiSingle(r) ? 1 : 2) - res.length - b;
-  if (!b && (free < 1 || !canEdit())) return '';
-  const who = b && r.blk ? [r.blk.u, r.blk.at ? fd(r.blk.at.slice(0, 10)) : ''].filter(Boolean).join(' · ') : '';
-  return `<div class="blk-bar">${b ? `${ico('lock', 'sm')}<b>${esc(uiBlkText(r))}</b>${who ? `<span class="mu">${esc(who)}</span>` : ''}` : `<span class="mu">Свободных мест: ${free}</span>`}
-    ${canEdit() ? `<span style="margin-left:auto;display:flex;gap:6px">${free > 0 ? `<button class="b s" onclick="blkAdd('${qa(key)}')" title="Никого не заселять на свободное место, пока блокировку не снимут">${ico('lock', 'sm')}Заблокировать место</button>` : ''}${b ? `<button class="b s" onclick="blkOff('${qa(key)}')">Снять блокировку</button>` : ''}</span>` : ''}</div>`;
+  const L = uiBlkL(r), free = (uiSingle(r) ? 1 : 2) - res.length - L.length, ed = canEdit();
+  if (!L.length && (free < 1 || !ed)) return '';
+  const row = (x, i) => `<div class="blk-it">${ico('lock', 'sm')}<b>${esc(('Место заблокировано ' + uiBlkOne(x)).trim())}</b><span class="mu">${esc([x.u, x.at ? fd(x.at.slice(0, 10)) : ''].filter(Boolean).join(' · '))}</span>
+    ${ed ? `<span style="margin-left:auto;display:flex;gap:6px">${x.p ? `<button class="b s p" onclick="blkIn('${qa(key)}',${i})" title="Заселить того, для кого держим место">Заселить</button>` : ''}<button class="b s" onclick="blkOff('${qa(key)}',${i})">Снять</button></span>` : ''}</div>`;
+  return `<div class="blk-bar">${L.map(row).join('')}${ed && free > 0 ? `<div class="blk-it"><span class="mu">Свободных мест: ${free}</span><span style="margin-left:auto;display:flex;gap:6px"><button class="b s" onclick="blkAdd('${qa(key)}',1)" title="Никого не заселять на свободное место: до даты или пока не приедет нужный сотрудник">${ico('lock', 'sm')}Заблокировать место</button>${free > 1 ? `<button class="b s" onclick="blkAdd('${qa(key)}',2)" title="Заблокировать оба места — всю комнату">${ico('lock', 'sm')}Заблокировать 2 места</button>` : ''}</span></div>` : ''}</div>`;
 }
-async function blkAdd(key) {
+async function blkAdd(key, n2) {
   key = decodeURIComponent(key);
   const r = DB.rooms[key];
   if (!r || !canEdit()) return;
-  const n = DB.people.filter((p) => p.key === key).length, b = uiBlk(r);
-  if (n + b >= (uiSingle(r) ? 1 : 2)) return toast('Свободных мест нет — блокировать нечего');
-  const ok = await uiDialog({ title: 'Заблокировать место в ' + kd(key) + '?', ok: 'Заблокировать',
-    body: `<p>На заблокированное место никого не заселят — ни из «Проживания», ни из Enclosement, ни по брони. Снять блокировку можно здесь же.</p>
-      <label class="fld"><span>Причина</span><input id="blk-why" placeholder="Например: держим для сменщика" maxlength="200" value="${esc(r.blk?.r || '')}"></label>` });
+  const n = DB.people.filter((p) => p.key === key).length, b = uiBlk(r), free = (uiSingle(r) ? 1 : 2) - n - b;
+  if (free < 1) return toast('Свободных мест нет — блокировать нечего');
+  const ok = await uiDialog({ title: 'Заблокировать место в ' + kd(key), ok: 'Заблокировать',
+    body: `<p class="mu" style="margin-top:0">На заблокированное место никого не заселят — ни из «Проживания», ни из Enclosement, ни по брони. Если указан сотрудник — его самого заселить можно, блокировка тогда снимется сама.</p>
+      <div class="sec-t" style="margin:10px 0 6px">Для кого держим место <span class="mu">(необязательно)</span></div>
+      ${nameFinder('bl')}
+      <div class="grid2" style="margin-top:6px;gap:8px"><input id="bl-e" placeholder="Таб. № — Enter найдёт" onkeydown="if(event.key==='Enter')blkEmp()"><input id="bl-c" placeholder="Компания"><input id="bl-n" placeholder="Имя"><input id="bl-u" placeholder="Фамилия"></div>
+      <div class="row" style="margin:10px 0 0">
+        <label class="fld"><span>До какой даты <span class="mu">(включительно; пусто — пока не снимут)</span></span><input type="date" id="bl-to" min="${today()}"></label>
+        ${free > 1 ? `<label class="fld"><span>Сколько мест заблокировать</span><select id="bl-n2"><option value="1">1 место</option><option value="2" ${n2 === 2 ? 'selected' : ''}>2 места — вся комната</option></select></label>` : ''}</div>
+      <label class="fld" style="margin-top:10px"><span>Причина</span><input id="blk-why" placeholder="Например: держим для сменщика" maxlength="200"></label>` });
   if (!ok) return;
-  const why = String((uiDialog.vals || {})['blk-why'] || '').trim().slice(0, 200);
-  r.blk = { n: b + 1, r: why, at: new Date().toISOString(), u: window.sbEmail || '' };
-  log('Блокировка места', `${kd(key)}: ${uiBlkText(r)}`);
+  const V = uiDialog.vals || {}, g = (k) => String(V[k] || '').trim().replace(/\s+/g, ' ');
+  const p = { name: g('bl-n'), sur: g('bl-u'), emp: g('bl-e').replace(/\.0$/, ''), comp: g('bl-c') };
+  const to = g('bl-to'), why = g('blk-why').slice(0, 200), cnt = Math.min(free, +V['bl-n2'] || 1);
+  if (to && to < today()) return toast('Дата блокировки уже прошла');
+  const who = p.name || p.sur || p.emp ? p : null;
+  if (who) {
+    const hk = uiBlkFor(DB, who);
+    if (hk) return toast(`Для ${uiBlkPN(who)} уже держат место в ${kd(hk)}`);
+  }
+  const at = new Date().toISOString(), u = window.sbEmail || '', mk = (i) => ({ r: why, at, u, ...(to ? { to } : {}), ...(i === 0 && who ? { p: who } : {}) });
+  r.blk = uiBlkL(r).concat(Array.from({ length: cnt }, (_, i) => mk(i)));
+  log('Блокировка места', `${kd(key)}: ${r.blk.slice(-cnt).map((x) => ('место ' + uiBlkOne(x)).trim()).join('; ')}`);
   save();
   refresh();
-  toast('Место в ' + kd(key) + ' заблокировано');
+  toast((cnt > 1 ? 'Заблокировано мест: ' + cnt : 'Место заблокировано') + ' в ' + kd(key));
 }
-function blkOff(key) {
+// таб. № в окне блокировки — подставить из справочника / жильцов
+function blkEmp() {
+  const e = $('#bl-e').value.trim(), x = staffByEmp(e) || DB.people.find((p) => normEmp(p.emp) === normEmp(e));
+  if (!x) return toast('По таб. № никого не нашли — впишите имя вручную');
+  $('#bl-n').value = x.name || ''; $('#bl-u').value = x.sur || ''; $('#bl-c').value = x.comp || '';
+}
+function blkOff(key, i) {
   key = decodeURIComponent(key);
   const r = DB.rooms[key];
   if (!r || !r.blk || !canEdit()) return;
-  const was = uiBlkText(r);
-  delete r.blk;
-  log('Блокировка снята', `${kd(key)}: ${was}`);
+  const L = uiBlkL(r), x = L[i];
+  if (!x) return refresh();
+  const rest = L.filter((y) => y !== x);
+  if (rest.length) r.blk = rest; else delete r.blk;
+  log('Блокировка снята', `${kd(key)}: место ${uiBlkOne(x)}`.trim());
   save();
   refresh();
   toast('Блокировка в ' + kd(key) + ' снята');
+}
+// «Заселить» у блокировки для сотрудника: открыть форму заселения с его данными
+function blkIn(key, i) {
+  key = decodeURIComponent(key);
+  const x = uiBlkL(DB.rooms[key])[i];
+  if (!x || !x.p) return;
+  S.open = key;
+  const lv = uiLives(DB, x.p);
+  if (lv) return askMove(lv, key);
+  fillIn(qa(x.p.name || ''), qa(x.p.sur || ''), '', qa(x.p.emp || ''), qa(x.p.comp || ''));
+}
+// список всех заблокированных мест городка (с дашборда)
+function blkList() {
+  const L = Object.values(DB.rooms).filter((r) => uiBlk(r)).sort((a, b) => a.b.localeCompare(b.b, 0, { numeric: true }) || a.n - b.n)
+    .flatMap((r) => uiBlkL(r).map((x) => ({ r, x })));
+  const rooms = new Set(L.map((y) => y.r.key)).size;
+  $('#md').innerHTML = `<div class="mh"><div><h2>${ico('lock')} Заблокированные места</h2><div class="mu">Комнат: ${rooms} · мест: ${L.length}</div></div>
+    <button class="b g ic x" onclick="closeM()" title="Закрыть (Esc)">${ico('x')}</button></div>
+    ${L.length ? tw(['Комната', 'Для кого', 'До', 'Причина', 'Кто заблокировал'], L.map(({ r, x }) => `<tr class="k" onclick="openRoom('${r.key}','res')"><td style="white-space:nowrap"><b>${kd(r.key)}</b>${r.dept ? `<div class="sub">${esc(r.dept)}</div>` : ''}</td>
+      <td>${x.p ? esc(uiBlkPN(x.p)) : '<span class="mu">—</span>'}</td><td>${x.to ? fd(x.to) : '<span class="mu">пока не снимут</span>'}</td><td>${esc(x.r) || '<span class="mu">—</span>'}</td>
+      <td class="mu">${esc([x.u, x.at ? fd(x.at.slice(0, 10)) : ''].filter(Boolean).join(' · '))}</td></tr>`).join('')) : '<div class="empty" style="padding:30px">Заблокированных мест нет</div>'}`;
+  $('#ov').classList.add('on');
+}
+// заселён тот, для кого держали место — блокировка снимается
+function blkUsed(key, p) {
+  const x = uiBlkUse(DB, key, p);
+  if (x) log('Блокировка снята', `${kd(key)}: заселён ${nm(p)}, для кого держали место`);
 }
 const blkNo = (key) => `В ${kd(key)} нельзя заселить: ${uiBlkText(DB.rooms[key]).toLowerCase()}. Сначала снимите блокировку в карточке комнаты`;
 function roomTabRes(r, key, res) {
   const bar = roomBlkBar(r, key, res);
   if (!res.length)
     return bar + `<div class="empty" style="padding:30px">${ico('bus')}<div style="margin-bottom:14px">Комната свободна</div>
-      ${uiBlkFull(DB, key) ? '' : `<button class="b p" onclick="setMT('in')">${ico('plus', 'sm')}Заселить</button>`}</div>`;
+      ${uiBlkFull(DB, key) && !uiBlkL(r).some((x) => x.p) ? '' : `<button class="b p" onclick="setMT('in')">${ico('plus', 'sm')}Заселить</button>`}</div>`;
   return bar + res
     .map((p) => {
       const rt = rOf(p);
@@ -1600,7 +1654,7 @@ function nfWhere0(x) {
 }
 // поля формы для подстановки найденного: таб. №, имя, фамилия, компания, департамент, вахта (null — такого поля нет)
 // in — заселение, bk — бронь, as — закрепление в окне комнаты, pa — закрепление на странице «Закрепления»
-const NF = { in: ['#fe', '#fn', '#fu', '#fc', '#fd', '#fs'], bk: ['#be', '#bn', '#bu', '#bc', '#bd', '#bs'], as: ['#ae', '#an', '#au', null, null, '#as'], pa: ['#pe', '#pn', '#pu', null, null, '#ps'] };
+const NF = { bl: ['#bl-e', '#bl-n', '#bl-u', '#bl-c', null, null], in: ['#fe', '#fn', '#fu', '#fc', '#fd', '#fs'], bk: ['#be', '#bn', '#bu', '#bc', '#bd', '#bs'], as: ['#ae', '#an', '#au', null, null, '#as'], pa: ['#pe', '#pn', '#pu', null, null, '#ps'] };
 const nameFinder = (f) => `<div class="nf"><div class="nf-in">${ico('search', 'sm')}<input id="nf-${f}" placeholder="Поиск по ФИО — для подрядчиков без таб. № (можно по-русски или латиницей)" oninput="clearTimeout(window.nft);window.nft=setTimeout(()=>nameFind('${f}'),200)" autocomplete="off"></div><div id="nf-${f}-r" class="nf-r"></div></div>`;
 function nameFind(f) {
   const q = $('#nf-' + f).value.trim(), box = $('#nf-' + f + '-r');
@@ -1627,6 +1681,7 @@ function namePick(f, i) {
   if (f === 'in') { $('#in-rt-box').innerHTML = rtField('in-rt', rOf(x)); inStay(x); }
   $('#nf-' + f + '-r').innerHTML = '';
   $('#nf-' + f).value = '';
+  if (f === 'bl') return toast('Выбран: ' + nm(x) + (x.src === 'live' ? ' · сейчас живёт в ' + kd(x.key) : ''));
   const rt = rOf(x);
   if (f === 'pa' && x.src === 'live' && DB.rooms[x.key]) { $('#pb').value = x.key.split('|')[0]; $('#pr').value = DB.rooms[x.key].n ?? x.key.split('|')[1]; }   // живёт — его комната по умолчанию
   if (f === 'as' || f === 'pa') {                                  // закрепление: уже закреплён — предупредить, чтобы не было дубля
@@ -1638,10 +1693,12 @@ function namePick(f, i) {
 }
 function roomTabIn(r, key, res) {
   if (res.length >= 3) return '<div class="empty" style="padding:30px">В комнате уже трое — сначала выселите или переселите жильца.</div>';
-  if (uiBlkFull(DB, key)) return `<div class="empty" style="padding:30px">${ico('lock')}<div>${esc(uiBlkText(r))}.</div><div class="mu">Заселить нельзя — сначала снимите блокировку во вкладке «Жильцы».</div></div>`;
+  const hold = uiBlkFull(DB, key) ? uiBlkL(r).filter((x) => x.p) : [];
+  if (uiBlkFull(DB, key) && !hold.length) return `<div class="empty" style="padding:30px">${ico('lock')}<div>${esc(uiBlkText(r))}.</div><div class="mu">Заселить нельзя — сначала снимите блокировку во вкладке «Жильцы».</div></div>`;
+  const holdBox = hold.length ? `<div class="card warn" style="margin:0 0 12px;padding:10px 14px">${ico('lock', 'sm')} Место держится для ${hold.map((x) => `<b>${esc(uiBlkPN(x.p))}</b>`).join(', ')} — заселить можно только его.</div>` : '';
   const third = res.length >= 2;                     // комната полная — можно заселить третьим (временно, например при переселении)
   if (window.sbCamp && sbCamp.ok() && !XC.busy) uiXPeople().catch(() => {});        // жильцы других городков — для поиска
-  return `${third ? `<div class="card warn" style="margin:0 0 12px;padding:10px 14px"><b>Комната заполнена (2 из 2).</b> Можно заселить или переселить сюда <b>третьим</b> — временно; когда кто-то выедет, отметка «3-й» снимется сама.</div>` : ''}${bookWarn(key)}<div class="hint-q" style="margin:0 0 12px">${uiTip('Введите табельный номер и нажмите Enter — данные подставятся автоматически. Нет таб. № (подрядчик) — найдите по ФИО.', 'Как заселить')}</div>
+  return `${holdBox}${third ? `<div class="card warn" style="margin:0 0 12px;padding:10px 14px"><b>Комната заполнена (2 из 2).</b> Можно заселить или переселить сюда <b>третьим</b> — временно; когда кто-то выедет, отметка «3-й» снимется сама.</div>` : ''}${bookWarn(key)}<div class="hint-q" style="margin:0 0 12px">${uiTip('Введите табельный номер и нажмите Enter — данные подставятся автоматически. Нет таб. № (подрядчик) — найдите по ФИО.', 'Как заселить')}</div>
   ${nameFinder('in')}
   <div class="grid3">
     ${fld('Табельный номер', `<input id="fe" placeholder="Например, 12345" onkeydown="lookupEmp(event)">`)}
@@ -1902,7 +1959,7 @@ function fillIn(n, u, s, e, c) {
 async function askMove(p, key) {
   const R = DB.people.filter((x) => x.key == key), n = R.length;
   if (n >= 3) { toast('В комнате ' + kd(key) + ' уже трое — переселить нельзя'); return false; }
-  if (uiBlkFull(DB, key)) { toast(blkNo(key)); return false; }
+  if (uiBlkFull(DB, key, p)) { toast(blkNo(key)); return false; }
   const third = n >= 2;                              // комната полная — переселяем третьим (временно)
   const t = p.out && p.out > today() ? p.out : today(), L = freeAt(key, today(), t) < 1 ? bookIn(key, today(), t) : [], ns = uiRoomSt(DB.rooms[key]);
   const ok = await uiDialog({
@@ -1917,6 +1974,7 @@ async function askMove(p, key) {
   const from = p.key;
   uiRoomLeft(DB, p, from, 'mv', key);
   p.key = key;
+  blkUsed(key, p);
   p.mvFrom = from; p.mvAt = new Date().toISOString();   // для отчёта за день: до 15:00 он ещё в прежней комнате
   if (n2 >= 2) p.third = true; else delete p.third;
   uiThirdFix(DB, from);                                  // в прежней комнате освободилось место
@@ -1953,13 +2011,13 @@ async function doIn(key) {
   }
   const n0 = DB.people.filter((x) => x.key == key).length;
   if (n0 >= 3) return toast('В комнате уже трое — сначала выселите жильца');
-  if (uiBlkFull(DB, key)) return toast(blkNo(key));
+  if (uiBlkFull(DB, key, p)) return toast(blkNo(key));
   if (n0 >= 2 && !(await uiDialog({ title: 'Заселить третьим?', ok: 'Заселить третьим', danger: true,
     body: `<p>В комнате <b>${kd(key)}</b> уже живут: ${DB.people.filter((x) => x.key == key).map((x) => '<b>' + esc(nm(x)) + '</b>').join(', ')}.</p><p><b>${esc(nm(p))}</b> будет заселён третьим (временно). Когда кто-то выедет, отметка «3-й» снимется сама.</p>` }))) return;
   if (!(await uiRoomStOk(DB, key, nm(p)))) return;
   // конфликт с бронью: брони могли появиться с другого компьютера, пока форма была открыта
   // третьим: мест и так нет — предупреждаем, только если на эти даты есть бронь
-  if (n0 >= 2 ? bookIn(key, p.in, p.out || p.in).length : freeAt(key, p.in, p.out || p.in) < 1) {
+  if (n0 >= 2 ? bookIn(key, p.in, p.out || p.in).length : freeAt(key, p.in, p.out || p.in) + (uiBlkMine(DB.rooms[key], p) ? 1 : 0) < 1) {
     const L = bookIn(key, p.in, p.out || p.in);
     const go = await uiDialog({
       title: 'Комната ' + key.replace('|', '-') + ' забронирована',
@@ -1974,6 +2032,7 @@ async function doIn(key) {
   p.at = new Date().toISOString();                 // время заселения: после 15:00 — в отчёт следующего дня
   if (DB.people.filter((x) => x.key == key).length >= 2) p.third = true;
   DB.people.push(p);
+  blkUsed(key, p);
   log('Заселение', `${nm(p)} → ${key}${p.third ? ' (третьим)' : ''}, до ${p.out}${p.rot ? ', ротация ' + p.rot : ''}${p.cmt ? ', комментарий: ' + p.cmt : ''}`);
   // рейтинг, выбранный при заселении
   const v = rtRead('in-rt');
@@ -2891,7 +2950,7 @@ function checkInBook(id) {
   if (!b) return;
   if (DB.people.filter((p) => p.key == b.key).length >= 2)
     return toast('Сейчас нет места — сначала выселите соседа');
-  if (uiBlkFull(DB, b.key)) return toast(blkNo(b.key));
+  if (uiBlkFull(DB, b.key, b)) return toast(blkNo(b.key));
   S.bkRoom = S.open; // вернуться в карточку комнаты
   S.open = null;
   $('#md').innerHTML = `<div class="mh"><div><h2>Заселение по брони</h2><div class="mu">${esc(nm(b))}${b.emp ? ' · таб. № ' + esc(b.emp) : ''} → комната ${kd(b.key)} · до ${fd(b.to)}</div></div>
@@ -2913,7 +2972,7 @@ async function checkInBookGo(id) {
   const b = bk().find((x) => x.id == id);
   if (!b) return checkInBookClose();
   if (DB.people.filter((p) => p.key == b.key).length >= 2) return toast('Сейчас нет места — сначала выселите соседа');
-  if (uiBlkFull(DB, b.key)) return toast(blkNo(b.key));
+  if (uiBlkFull(DB, b.key, b)) return toast(blkNo(b.key));
   if (!(await uiRoomStOk(DB, b.key, nm(b)))) return;
   if (!bk().some((x) => x.id == id) || DB.people.filter((p) => p.key == b.key).length >= 2) return toast('Бронь или места изменились — откройте ещё раз');
   const p = { id: newId(), key: b.key, name: b.name, sur: b.sur, emp: b.emp, comp: b.comp, dept: b.dept, shift: b.shift, in: today(), out: b.to };
@@ -2927,6 +2986,7 @@ async function checkInBookGo(id) {
   staySet(DB, p, stayRead('bk-st'));
   p.at = new Date().toISOString();
   DB.people.push(p);
+  blkUsed(p.key, p);
   DB.book = bk().filter((x) => x.id != id);
   log('Заселение по брони', `${nm(p)}${b.co ? ' (' + nm(b) + ')' : ''} → ${b.key}, до ${b.to}`);
   const v = rtRead('bk-rt');
