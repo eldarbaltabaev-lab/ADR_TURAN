@@ -14,7 +14,9 @@
   ];
   const TABLES = ['rooms', 'people', 'assign', 'book', 'enc', 'kv', 'comments', 'hist'];
   const DB_LIM = 500 * 1024 * 1024;              // бесплатный тариф Supabase — 500 МБ базы
-  const LS_LIM = 5 * 1024 * 1024;                // localStorage браузера — около 5 МБ на сайт
+  // localStorage: Chrome и Edge дают 10 МБ на адрес сайта (5 млн символов по 2 байта; считаем так же — (ключ + значение) × 2).
+  // Туран, Перманент и Кереге — один адрес, место общее. База городков теперь в IndexedDB (camp.js → CAMP_STORE)
+  const LS_LIM = 10 * 1024 * 1024;
   let sb = null, me = '';
   const O = (window.OWN = { busy: false, at: '', err: '', srv: null, camps: {}, errs: null, bk: null, stats: null, mem: null, auto: true, open: {}, tab: 'ov', pings: [], sv: null, notice: null,
     dv: { camp: 'turan', t: 'people', q: '', n: 200 }, av: { camp: '', u: '', q: '', n: 200 } });
@@ -193,11 +195,27 @@
     try { const { data, error } = await sb.from('admins').select('id,data').order('id').range(0, 999); if (error) throw error; return { L: data || [] }; }
     catch (e) { return { err: missingT(e) ? 'NOTABLE' : e.message }; }
   }
+  // копии баз городков на этом компьютере (IndexedDB 'adr-store'): ключ → размер
+  function idbSizes() {
+    return new Promise((res) => {
+      let rq;
+      try { rq = indexedDB.open('adr-store', 1); } catch (e) { return res({ err: e.message || String(e) }); }
+      rq.onupgradeneeded = () => { if (!rq.result.objectStoreNames.contains('kv')) rq.result.createObjectStore('kv'); };
+      rq.onerror = () => res({ err: (rq.error && rq.error.message) || 'нет доступа' });
+      rq.onsuccess = () => {
+        const db = rq.result, out = { keys: [], total: 0 }, t = db.transaction('kv', 'readonly'), c = t.objectStore('kv').openCursor();
+        c.onsuccess = () => { const cur = c.result; if (!cur) return; const b = (String(cur.key).length + String(cur.value || '').length) * 2; out.total += b; out.keys.push([String(cur.key), b]); cur.continue(); };
+        t.oncomplete = () => { db.close(); out.keys.sort((a, b) => b[1] - a[1]); res(out); };
+        t.onerror = () => { db.close(); res({ err: (t.error && t.error.message) || 'ошибка чтения' }); };
+      };
+    });
+  }
   async function loadMem() {
     const M = { keys: [], total: 0, est: null, heap: null };
     try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i), v = localStorage.getItem(k) || ''; const b = (k.length + v.length) * 2; M.total += b; M.keys.push([k, b]); } } catch (e) {}
     M.keys.sort((a, b) => b[1] - a[1]);
     try { if (navigator.storage && navigator.storage.estimate) M.est = await navigator.storage.estimate(); } catch (e) {}
+    M.idb = await idbSizes();
     if (performance.memory) M.heap = { used: performance.memory.usedJSHeapSize, lim: performance.memory.jsHeapSizeLimit };
     return M;
   }
@@ -282,7 +300,9 @@
     const M = O.mem, out = [], add = (lv, t, d, L) => out.push({ lv, t, d, L: L || [], fix: [] });
     if (!M) return out;
     const pc = Math.round((M.total / LS_LIM) * 100);
-    add(pc > 92 ? 'bad' : pc > 80 ? 'warn' : 'ok', `Память браузера (localStorage): ${fB(M.total)} из ~5 МБ (${pc}%)`, 'Крупнее всего: ' + M.keys.slice(0, 3).map(([k, b]) => esc(k) + ' ' + fB(b)).join(', '), M.keys.slice(0, 30).map(([k, b]) => ({ html: `<b>${esc(k)}</b> · ${fB(b)}` })));
+    if (M.idb && M.idb.err) add('bad', 'Копии баз (IndexedDB): нет доступа', esc(M.idb.err) + ' — сайт работает в запасном режиме localStorage');
+    else if (M.idb) add('ok', `Копии баз городков (IndexedDB): ${fB(M.idb.total)}`, M.idb.keys.length ? 'Крупнее всего: ' + M.idb.keys.slice(0, 3).map(([k, b]) => esc(k) + ' ' + fB(b)).join(', ') : 'пусто — сайты городков на этом компьютере ещё не открывали', M.idb.keys.slice(0, 30).map(([k, b]) => ({ html: `<b>${esc(k)}</b> · ${fB(b)}` })));
+    add(pc > 92 ? 'bad' : pc > 80 ? 'warn' : 'ok', `Память браузера (localStorage): ${fB(M.total)} из ~10 МБ (${pc}%)`, 'Крупнее всего: ' + M.keys.slice(0, 3).map(([k, b]) => esc(k) + ' ' + fB(b)).join(', '), M.keys.slice(0, 30).map(([k, b]) => ({ html: `<b>${esc(k)}</b> · ${fB(b)}` })));
     if (M.est) add('ok', `Хранилище сайта: ${fB(M.est.usage)} из ${fB(M.est.quota)}`);
     if (M.heap) { const h = Math.round((M.heap.used / M.heap.lim) * 100); add(h > 70 ? 'warn' : 'ok', `Память страницы (JS): ${fB(M.heap.used)} (${h}%)`); }
     return out;

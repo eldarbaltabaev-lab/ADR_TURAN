@@ -30,11 +30,12 @@ const pagesOk = (p) => p.evaluate(async (P) => { const bad = []; for (const x of
   {
     const srv = new H.Server(); const C = await H.computer(b, srv, 'Bad');
     const p0 = await H.open(C, 'permanent', 'index');
-    await p0.evaluate(() => localStorage.setItem(CAMP.ls, '{это не json'));
+    await p0.evaluate(() => { CAMP_STORE.set(CAMP.ls, '{это не json'); return CAMP_STORE.flush(); });
     const p = await H.open(C, 'permanent', 'index', 'dashboard');
     const r = await p.evaluate(() => ({ people: DB.people.length, rooms: Object.keys(DB.rooms).length }));
     check('Испорченный JSON в памяти браузера — сайт открывается с пустой базой', r.people === 0 && !C.errors.length, { ...r, errors: C.errors.slice(0, 3) });
-    await p.evaluate(() => localStorage.setItem(CAMP.ls, JSON.stringify({ rooms: { 'A1|1': { key: 'A1|1', b: 'A1', n: 1, f: 1 } }, people: [{ id: 1, key: 'A1|1' }, { id: 2, key: 'A1|1', name: 'Only', sur: '' }, { id: 3, key: 'НЕТ|99', name: 'Ghost', sur: 'Room', out: 'не дата' }], assign: [{ id: 4, key: 'A1|1' }], book: [{ id: 5, key: 'A1|1' }] })));
+    check('…и работающий видит, что копия повреждена', await p.evaluate(() => /повреждена/.test((document.getElementById('st-note') || {}).textContent || '')));
+    await p.evaluate(() => { CAMP_STORE.set(CAMP.ls, JSON.stringify({ rooms: { 'A1|1': { key: 'A1|1', b: 'A1', n: 1, f: 1 } }, people: [{ id: 1, key: 'A1|1' }, { id: 2, key: 'A1|1', name: 'Only', sur: '' }, { id: 3, key: 'НЕТ|99', name: 'Ghost', sur: 'Room', out: 'не дата' }], assign: [{ id: 4, key: 'A1|1' }], book: [{ id: 5, key: 'A1|1' }] }))); return CAMP_STORE.flush(); });
     const p2 = await H.open(C, 'permanent', 'index', 'dashboard'); C.errors.length = 0;
     const bad = await pagesOk(p2);
     const card = await p2.evaluate(() => { try { openRoom('A1|1'); openRoom('A1|1', 'book'); openRoom('A1|1', 'assign'); closeM(); return ''; } catch (e) { return e.message; } });
@@ -108,18 +109,21 @@ const pagesOk = (p) => p.evaluate(async (P) => { const bad = []; for (const x of
   await e.evaluate(() => { S.tf = S.tt = '2026-12-09'; }); await H.importFile(e, 'importTravel', 'site.xlsx'); const mv = await anyDlg(e, false, 1200);
   check('Travel: «Отмена» в окне переноса дат — ничего не загружено', !!mv && (await e.evaluate(() => DB.enc.length)) === enc0, (mv || '').slice(0, 100));
 
-  section('Крайние случаи: переполнение памяти браузера', 'permanent');
+  section('Крайние случаи: диск компьютера не принимает запись', 'permanent');
   {
-    alerts.length = 0;
-    const r = await p.evaluate(() => { let n = 0; for (const sz of [262144, 16384, 1024, 64, 4]) { const big = 'x'.repeat(sz); try { for (let i = 0; i < 400; i++, n++) localStorage.setItem('__junk' + n, big); } catch (e) {} } return n; });
+    // IndexedDB отказывает (как при нехватке места) — работающий видит красную плашку, изменение уходит в облако
+    await p.evaluate(() => { CAMP_STORE._t.fail = 'QuotaExceededError'; });
     const key = await p.evaluate(() => Object.keys(DB.rooms).find((k) => !DB.people.some((x) => x.key == k)));
     await p.evaluate((k) => { DB.people.push({ id: newId(), key: k, name: 'Quota', sur: 'Test', emp: '990001', in: today(), out: '2027-01-01' }); save(); }, key);
     await p.waitForTimeout(300); await S2(p);
+    const bar = await p.evaluate(() => { const el = document.getElementById('st-note'); return el ? el.className + ' ' + el.textContent : ''; });
+    check('Диск не принимает запись — работающий предупреждён красной плашкой', /st-err/.test(bar) && /Не удалось сохранить/.test(bar) && /закончилось место/.test(bar), bar.slice(0, 200));
     const mem = await p.evaluate(() => DB.people.some((x) => x.emp == '990001'));
-    check('Память браузера переполнена — пользователь предупреждён', alerts.some((a) => /переполнена/.test(a)), alerts.join(' | ').slice(0, 160) || `заполнено ${r} блоков`);
     check('…изменение не потеряно: остаётся в работе и уходит в облако', mem && !!srv.dump('permanent_people').find((x) => x.emp == '990001'));
-    await p.evaluate(() => { Object.keys(localStorage).filter((k) => k.startsWith('__junk')).forEach((k) => localStorage.removeItem(k)); save(); });
-    check('…после освобождения памяти сохранение снова работает', await p.evaluate(() => JSON.parse(localStorage.getItem(CAMP.ls)).people.some((x) => x.emp == '990001')));
+    check('…ошибка записана в журнал ошибок', await p.evaluate(() => uiErrs().some((e) => e.k === 'store' && /запись на диск не удалась/.test(e.m))));
+    await p.evaluate(() => { CAMP_STORE._t.fail = ''; save(); return CAMP_STORE.flush(); });
+    const st = await p.evaluate(() => ({ bar: (document.getElementById('st-note') || {}).className || '', ok: JSON.parse(CAMP_STORE.get(CAMP.ls)).people.some((x) => x.emp == '990001'), pend: CAMP_STORE.state().pending }));
+    check('…диск снова работает — сохранение прошло, плашка «снова работает»', st.ok && !st.pend && st.bar === 'st-info', st);
   }
 
   section('Крайние случаи: длинные, необычные имена и даты', 'permanent');

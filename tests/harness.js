@@ -134,6 +134,7 @@ async function open(ctx, camp, kind = 'index', hash = '', email = 'admin@test.kz
   p.on('dialog', (d) => d.accept());
   await p.goto(`${BASE}/_t/${camp}_${kind}.html${hash ? '#' + hash : ''}`);
   await p.waitForFunction(() => window.__sbTest);
+  await p.evaluate(() => CAMP_STORE.ready);          // база прочитана с диска (IndexedDB)
   await p.evaluate(async (email) => { __sbTest.setClient(mockSb); if (email) __sbTest.setEmail(email); await __sbTest.boot(true); if (email) __sbTest.setEmail(email); }, email);
   return p;
 }

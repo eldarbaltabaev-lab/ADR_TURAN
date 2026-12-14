@@ -27,7 +27,7 @@ const give = (p, rows, fn = 'importAct', name = 'Список активных �
   await give(p, mk(20000, 'А'));
   t = await H.dlg(p, true);
   H.check('загружено 20 001 (повтор таб. № пропущен)', /Сотрудников: 20001/.test(t) && /Повторы пропущены: 1/.test(t) && /отправлен в облако/.test(t), t);
-  t = await p.evaluate(() => [ACT.L.length, ACT.L.filter((x) => x[0]).length, Object.keys(DB).filter((k) => /act/i.test(k)).length, (localStorage.getItem(CAMP.ls) || '').includes('Активный1999')].join('|'));
+  t = await p.evaluate(() => [ACT.L.length, ACT.L.filter((x) => x[0]).length, Object.keys(DB).filter((k) => /act/i.test(k)).length, (CAMP_STORE.get(CAMP.ls) || '').includes('Активный1999')].join('|'));
   H.check('в памяти 20001 (5000 с таб. №), в DB и localStorage списка нет', t === '20001|5000|0|false', t);
   await H.settle(p, 300);
   const kv = [...srv.tbl('kv').keys()].filter((k) => k.startsWith('~act')).sort();

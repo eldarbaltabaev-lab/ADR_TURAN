@@ -50,7 +50,7 @@ const S2 = (p) => settle(p, 120);
     const s2 = await e.evaluate(([id, k]) => ({ done: DB.enc.find((x) => x.id == id).done, n: DB.people.filter((p) => p.key === k).length, toast: $('#toast').textContent }), [r2.id, full2.k]);
     check('В занятую (2/2) незакреплённую комнату не заселяет', !s2.done && s2.n === 2, `${s2.toast}; в комнате ${s2.n}`);
     let asg = await e.evaluate(() => { const a = DB.assign.find((a) => a.sur && DB.people.filter((p) => p.key === a.key).length === 2 && !DB.people.some((p) => p.key === a.key && p.sur === a.sur)); if (!a) return null; const [b, r] = a.key.split('|'); return { k: a.key, b, r, name: a.name, sur: a.sur }; });
-    if (!asg) asg = await e.evaluate((k) => { DB.assign.push({ id: newId(), key: k, shift: 'A', name: 'Третий', sur: 'Закреплённый' }); localStorage.setItem(CAMP.ls, JSON.stringify(DB)); sbPush(); const [b, r] = k.split('|'); return { k, b, r, name: 'Третий', sur: 'Закреплённый' }; }, full2.k);   // в данных нет — создаём закрепление в полной комнате
+    if (!asg) asg = await e.evaluate((k) => { DB.assign.push({ id: newId(), key: k, shift: 'A', name: 'Третий', sur: 'Закреплённый' }); CAMP_STORE.set(CAMP.ls, JSON.stringify(DB)); sbPush(); const [b, r] = k.split('|'); return { k, b, r, name: 'Третий', sur: 'Закреплённый' }; }, full2.k);   // в данных нет — создаём закрепление в полной комнате
     if (asg) {
       const r3 = await add({ fn: asg.name, fu: asg.sur });
       await e.evaluate((id) => arrive(id), r3.id); await e.waitForTimeout(100);
@@ -65,9 +65,9 @@ const S2 = (p) => settle(p, 120);
 
     section('Enclosement: бронь и ротация при заселении', camp);
     const fb = await e.evaluate(() => { const k = Object.keys(DB.rooms).filter((k) => !DB.people.some((p) => p.key === k) && !DB.assign.some((a) => a.key === k))[3]; const [b, r] = k.split('|'); return { k, b, r }; });
-    await e.evaluate(([k, D]) => { DB.book.push({ id: newId(), key: k, name: 'Чужая', sur: 'Бронь', from: D, to: uiAddDays(D, 5) }, { id: newId(), key: k, name: 'Вторая', sur: 'Бронь', from: D, to: uiAddDays(D, 5) }); localStorage.setItem(CAMP.ls, JSON.stringify(DB)); sbPush(); }, [fb.k, D]);
+    await e.evaluate(([k, D]) => { DB.book.push({ id: newId(), key: k, name: 'Чужая', sur: 'Бронь', from: D, to: uiAddDays(D, 5) }, { id: newId(), key: k, name: 'Вторая', sur: 'Бронь', from: D, to: uiAddDays(D, 5) }); CAMP_STORE.set(CAMP.ls, JSON.stringify(DB)); sbPush(); }, [fb.k, D]);
     const r4 = await add({ fn: 'Нурлан', fu: 'Бронированный', fe: '771004', fb: fb.b, fr: fb.r });
-    await e.evaluate(() => { (DB.prof = DB.prof || {})['e:771004'] = { rot: '14-14', wk: 'night', name: 'Нурлан', sur: 'Бронированный', emp: '771004' }; localStorage.setItem(CAMP.ls, JSON.stringify(DB)); });
+    await e.evaluate(() => { (DB.prof = DB.prof || {})['e:771004'] = { rot: '14-14', wk: 'night', name: 'Нурлан', sur: 'Бронированный', emp: '771004' }; CAMP_STORE.set(CAMP.ls, JSON.stringify(DB)); });
     await e.evaluate((id) => arrive(id), r4.id); await e.waitForTimeout(100);
     const bk = await e.evaluate(() => ({ t: document.getElementById('pk')?.innerText.replace(/\s+/g, ' ') || '', out: $('#ar-out')?.value, ok: document.querySelector('#pk .mf button:last-child')?.textContent.trim() }));
     check('Комната забронирована на эти даты: предупреждение и кнопка «Всё равно заселить»', /забронированы/.test(bk.t) && /Всё равно заселить/.test(bk.ok), bk.ok);
@@ -77,7 +77,7 @@ const S2 = (p) => settle(p, 120);
     await e.click('#pk .mf button:last-child'); await S2(e);
     const p4 = await e.evaluate(() => DB.people.find((x) => x.emp === '771004'));
     check('Смена «ночь» из прошлого раза подставлена', p4 && p4.wk === 'night', p4 && p4.wk);
-    const own = await e.evaluate(() => { const k = Object.keys(DB.rooms).filter((k) => !DB.people.some((p) => p.key === k) && !DB.assign.some((a) => a.key === k))[5]; DB.book.push({ id: newId(), key: k, name: 'Свой', sur: 'Бронист', from: S.date, to: uiAddDays(S.date, 3) }); localStorage.setItem(CAMP.ls, JSON.stringify(DB)); const [b, r] = k.split('|'); return { k, b, r }; });
+    const own = await e.evaluate(() => { const k = Object.keys(DB.rooms).filter((k) => !DB.people.some((p) => p.key === k) && !DB.assign.some((a) => a.key === k))[5]; DB.book.push({ id: newId(), key: k, name: 'Свой', sur: 'Бронист', from: S.date, to: uiAddDays(S.date, 3) }); CAMP_STORE.set(CAMP.ls, JSON.stringify(DB)); const [b, r] = k.split('|'); return { k, b, r }; });
     const r5 = await add({ fn: 'Свой', fu: 'Бронист', fb: own.b, fr: own.r });
     await e.evaluate((id) => arrive(id), r5.id); await e.waitForTimeout(100); await e.click('#pk .mf button:last-child'); await S2(e);
     const b5 = await e.evaluate((k) => ({ live: DB.people.some((p) => p.key === k && p.sur === 'Бронист'), book: DB.book.some((x) => x.key === k && x.sur === 'Бронист') }), own.k);

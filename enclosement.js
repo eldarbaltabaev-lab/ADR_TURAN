@@ -1,18 +1,19 @@
-// Enclosement: прибытия / отправления. Данные общие с «Проживанием» (localStorage 'turan3').
+// Enclosement: прибытия / отправления. Данные общие с «Проживанием» (IndexedDB, ключ 'turan3' — camp.js → CAMP_STORE).
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const KEY = CAMP.ls;
 let DB;
-// База читается из памяти браузера один раз, при открытии. Дальше её держит свежей sync.js: изменения из соседней
+// База читается с диска этого компьютера (IndexedDB) один раз, при открытии. Дальше её держит свежей sync.js: изменения из соседней
 // вкладки («Проживание») и с других компьютеров приходят по одной записи. Перечитывать всю базу нельзя —
 // в памяти браузера может лежать копия, сохранённая другой вкладкой чуть раньше, и свежие правки пропадут.
 function load() {
   if (DB && window.sbLive) { DB.enc = DB.enc || []; DB.book = DB.book || []; return; }
   DB = { rooms: {}, people: [], assign: [], hist: [], nid: 1, book: [], enc: [] };
-  try { Object.assign(DB, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) {}
+  try { Object.assign(DB, JSON.parse(CAMP_STORE.get(KEY) || '{}')); }
+  catch (e) { CAMP_STORE.note('err', '⚠ Копия базы на этом компьютере повреждена и не прочитана. Данные загрузятся из облака.'); console.warn('Хранилище: копия базы повреждена —', e.message); }
   DB.enc = DB.enc || []; DB.book = DB.book || [];
 }
-const save = () => { ES_C = null; if (window.sbRole === 'viewer') { if (window.sbRevert) sbRevert(); else load(); toast('Режим просмотра: изменять данные нельзя'); return; } try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch (e) { alert('⚠ Не удалось сохранить данные (память браузера переполнена). Скачайте резервную копию в «Проживание → Данные».'); } if (window.sbPush) sbPush(); };
+const save = () => { ES_C = null; if (window.sbRole === 'viewer') { if (window.sbRevert) sbRevert(); else load(); toast('Режим просмотра: изменять данные нельзя'); return; } CAMP_STORE.set(KEY, JSON.stringify(DB)); if (window.sbPush) sbPush(); };
 const mut = (fn) => { load(); fn(); save(); render(); };
 const iso = (d) => new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 const today = () => uiOpDay();                     // рабочий день: меняется только кнопкой «Закрыть отчёт»
@@ -59,8 +60,8 @@ S.date = S.tf = S.tt = today();                    // рабочий день б
 let encT = S.date;
 // рабочий день сменился (закрыли отчёт) — кто смотрел текущий день, переходит на новый
 function encDayCheck() { const t = today(); if (t !== encT) { if (S.date === encT) S.date = t; encT = t; } }
-// без sync.js (не загрузился) — по-старому: соседняя вкладка сохранила базу → перечитать
-window.addEventListener('storage', (e) => { if (e.key === KEY && !window.sbLive) { load(); encDayCheck(); render(); } });
+// без облака: соседняя вкладка записала базу на диск → перечитать (с облаком записи приходят через sync.js)
+CAMP_STORE.on(KEY, () => { if (!window.sbLive) { DB = null; load(); encDayCheck(); render(); } });
 
 // ───────── ОТРИСОВКА ─────────
 function roomChip(e) {
@@ -1026,6 +1027,8 @@ function saveEnc(id) {
 // (данные в памяти синхронизация уже обновила — с диска не перечитываем: запись на диск идёт чуть позже)
 window.onSbData = () => { ES_C = null; DB.enc = DB.enc || []; DB.book = DB.book || []; encDayCheck(); render(); };
 render();
+// база прочитана с диска этого компьютера — показываем её (до этого страница пустая, доли секунды)
+CAMP_STORE.ready.then(() => { DB = null; load(); S.date = S.tf = S.tt = encT = today(); ES_C = null; render(); });
 // вкладка EUSS (euss.js): если страница городка подключает скрипты сама и euss.js в списке нет — догружаем рядом с enclosement.js
 (function () {
   const src = document.currentScript && document.currentScript.src;

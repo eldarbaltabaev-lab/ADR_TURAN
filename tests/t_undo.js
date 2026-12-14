@@ -113,7 +113,7 @@ const addD = (s, n) => { const d = new Date(s + 'T00:00:00Z'); d.setUTCDate(d.ge
   t = await H.dlg(p, true).catch((x) => 'нет окна');
   const after = await p.evaluate((id) => DB.people.find((x) => x.id === id).out, oo.id);
   H.check('запись уже изменил другой — «Отменить нельзя», данные не тронуты', /Отменить нельзя/.test(t) && /проживающий/.test(t) && after === addD(oo.out, 1), t.slice(0, 160) + ' / ' + after);
-  await p.evaluate(() => { const k = CAMP.ls + '_undo', M = JSON.parse(localStorage.getItem(k) || '{}'); Object.values(M).forEach((u) => (u.at -= 11 * 60000)); localStorage.setItem(k, JSON.stringify(M)); });
+  await p.evaluate(() => { const k = CAMP.ls + '_undo', M = JSON.parse(CAMP_STORE.get(k) || '{}'); Object.values(M).forEach((u) => (u.at -= 11 * 60000)); CAMP_STORE.set(k, JSON.stringify(M)); });
   await histTab(p);
   H.check('через 10 минут кнопок «Отменить» больше нет', !(await p.evaluate(() => !!document.querySelector('#hist-l .undo'))));
   await histTab(v);
