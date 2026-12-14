@@ -66,7 +66,7 @@ window.addEventListener('storage', (e) => { if (e.key === KEY && !window.sbLive)
 function roomChip(e) {
   const k = key(e), r = DB.rooms[k];
   if (!r) return e.block ? `<span class="c n">${esc(e.block)}</span>` : '';
-  const n = DB.people.filter((p) => p.key === k).length;
+  const n = DB.people.filter((p) => p.key === k).length + uiBlk(r);
   return n >= 2 ? '<span class="c r">комната занята</span>' : n === 1 ? '<span class="c y">1 койка свободна</span>' : '<span class="c g">свободна</span>';
 }
 function row(e) {
@@ -720,7 +720,8 @@ function freeBeds(k) {
   const used =
     DB.people.filter((p) => p.key === k).length +
     DB.enc.filter((e) => e.date === S.date && !e.del && e.type === 'in' && !e.done && key(e) === k).length +
-    DB.book.filter((b) => b.key === k && b.from <= S.date && b.to >= S.date).length;
+    DB.book.filter((b) => b.key === k && b.from <= S.date && b.to >= S.date).length +
+    uiBlk(DB.rooms[k]);                                        // заблокированные места — не свободны
   return Math.max(0, 2 - used);
 }
 
@@ -884,6 +885,7 @@ function encProf(e) {
   const P = DB.prof || {};
   return profGet(DB, e) || Object.values(P).find((x) => samePerson(e, x)) || null;
 }
+const encBlkNo = (k) => `В ${kd(k)} нельзя заселить: ${uiBlkText(DB.rooms[k]).toLowerCase()}. Снимите блокировку в «Проживании» или выберите другую комнату`;
 function doArrive(id, k, third) {
   load();
   const e = DB.enc.find((x) => x.id == id);
@@ -891,6 +893,7 @@ function doArrive(id, k, third) {
   if (!DB.rooms[k]) return doArriveNow(id, k, third);       // комнаты нет в проживании — просто отмечаем
   const lv = uiLives(DB, e);                                 // уже проживает — второй раз не заселяем
   if (lv) return encMoveAsk(id, lv, k);
+  if (uiBlkFull(DB, k)) return toast(encBlkNo(k));
   // брони этой комнаты на даты проживания (кроме брони самого приехавшего)
   const f = e.date || S.date, t = e.out || f;
   const L = uiBooks(DB, k, f, t, (b) => same(b, e));
@@ -914,10 +917,12 @@ async function encMoveAsk(id, lv, k) {
   closePicker();
   if (lv.key === k) return toast(full(lv) + ' уже живёт в комнате ' + kd(k));
   const n = DB.people.filter((p) => p.key === k).length;
+  if (uiBlkFull(DB, k)) return toast(encBlkNo(k));
   const ok = await uiDialog({ title: 'Уже проживает', danger: n >= 2, ok: n >= 2 ? 'Переселить третьим' : 'Переселить', cancel: 'Отмена',
     body: `<p><b>${esc(full(lv))}</b>${lv.emp ? ' · таб. № ' + esc(lv.emp) : ''} уже живёт в комнате <b>${kd(lv.key)}</b>${lv.out ? ', выезд ' + lv.out.split('-').reverse().join('.') : ''}.</p><p>Второй раз заселить нельзя. Переселить в комнату <b>${kd(k)}</b>?</p>${lv.emp ? '' : '<p class="mu">Если это другой человек с тем же ФИО — укажите таб. № в записи Enclosement.</p>'}` });
   if (!ok) return;
   if (n >= 3) return toast('В комнате ' + kd(k) + ' уже трое');
+  if (uiBlkFull(DB, k)) return toast(encBlkNo(k));
   mut(() => {
     const e = DB.enc.find((x) => x.id == id), p = DB.people.find((x) => x.id === lv.id), r = DB.rooms[k];
     if (!e || !p || !r) return;
@@ -943,6 +948,7 @@ function doArriveNow(id, k, third, v, st, out, cmt) {
     if (!r) { e.done = true; return toast('Отмечен (комнаты нет в проживании: ' + (e.block || '—') + ')'); }
     if (uiLives(DB, e)) return toast(full(e) + ' уже проживает — второй раз не заселяем');
     const n = DB.people.filter((p) => p.key === k).length, ar = assignedFor(e);
+    if (uiBlkFull(DB, k)) return toast(encBlkNo(k));
     if (n >= 2 && !third) return toast('Комната ' + kd(k) + ' занята — выберите другую');
     if (n >= 2 && !(ar && ar.key === k)) return toast('Третьим можно заселять только в закреплённую комнату');
     const p = { id: newId(), key: k, name: e.name, sur: e.sur, emp: e.emp, comp: e.comp, dept: r.dept || '', shift: ar ? ar.shift : '', in: e.date, out: out || e.out || '', third: n >= 2 };

@@ -225,6 +225,8 @@ h3 .cnt { background: #e7ebf1; color: var(--tx2); border-radius: var(--r-sm); pa
 .rc .t small { color: var(--mu); font-size: 12px; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .bed { font-size: 13px; padding: 5px 0; display: flex; justify-content: space-between; align-items: center; gap: 8px; color: var(--tx); border-top: 1px dashed #edf0f4 }
 .bed:first-of-type { border-top: 0 }
+.bed.bl { color: var(--mu) }
+.blk-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 10px; margin-bottom: 12px; border: 1px dashed var(--bd); border-radius: 8px; font-size: 13px }
 .bed > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; min-width: 0 }
 .fr { color: #9aa3b2 }
 
