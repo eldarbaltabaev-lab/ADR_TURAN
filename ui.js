@@ -40,6 +40,7 @@ const UI_ICONS = {
   left: '<path d="M15 18l-6-6 6-6"/>',
   right: '<path d="M9 18l6-6-6-6"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   alert: '<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><path d="M12 9v4M12 17h.01"/>',
   home: '<path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/>',
   check: '<path d="M20 6L9 17l-5-5"/>',
@@ -427,6 +428,11 @@ function uiLev(a, b, lim, bn) {
 // одноместная комната (Туран: блоки B и C). Мест в системе 2 (может пригодиться), но в фильтрах «свободные»
 // такая комната показывается, только когда в ней никого нет
 const uiSingle = (r) => !!(r && window.CAMP && CAMP.single && CAMP.single.test(String(r.b || '')));
+// заблокированные места комнаты (r.blk = {n, r: причина, at, u}): туда никого не заселяют, пока блокировку не снимут
+const uiBlk = (r) => (r && r.blk ? Math.max(1, Math.min(2, +r.blk.n || 1)) : 0);
+const uiBlkText = (r) => { const b = r && r.blk; if (!b) return ''; const n = uiBlk(r); return (n > 1 ? 'Заблокировано мест: ' + n : 'Место заблокировано') + (b.r ? ' — ' + b.r : ''); };
+// заселить нельзя: жильцов вместе с заблокированными местами уже 2 и больше (третьим тоже нельзя — место держим)
+const uiBlkFull = (db, key) => { const r = db.rooms && db.rooms[key], b = uiBlk(r); return b > 0 && db.people.filter((p) => p.key === key).length + b >= 2; };
 function uiPrep(text) {
   const raw = String(text || '').toLowerCase();
   return { raw, W: raw.split(/[\s,.;:()«»"'\/|-]+/).filter(Boolean).map(uiNrm).filter(Boolean) };
