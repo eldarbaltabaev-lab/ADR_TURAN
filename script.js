@@ -627,6 +627,7 @@ const PAGES = {
   assign: ['Закрепления', 'Комнаты, закреплённые за департаментами и людьми'],
   out: ['Выезды', 'Выезды по дате и ожидаемые заезды по ротации'],
   book: ['Брони', 'Будущие заезды по дате'],
+  keys: ['Ключи', 'Журнал выдачи ключей: кому, когда, до какого срока, кто вернул'],
   search: ['Поиск мест и овертайм', 'Свободные места на дату и продление проживания'],
   depts: ['Департаменты', 'Справочник департаментов'],
   comments: ['Комментарии', 'Замечания по комнатам от всех пользователей'],
@@ -671,6 +672,7 @@ function go(p) {
     assign: pAssign,
     out: pOut,
     book: pBook,
+    keys: pKeys,
     employees: pEmployees,
     rating: pRating,
     comments: pComments,
@@ -927,6 +929,7 @@ function pDashboard0() {
     <div class="kpi g"><div class="l">Свободно мест</div><div class="v">${Math.max(0, places - occ - blkd)}</div><div class="s">пустых комнат: ${freeRooms}${blkd ? ` · заблокировано мест: ${blkd}` : ''}</div></div>
     <div class="kpi"${blkR ? ' onclick="blkList()" style="cursor:pointer" title="Список заблокированных мест"' : ''}><div class="l">${ico('lock', 'sm')} Заблокировано комнат</div><div class="v">${blkR}</div><div class="s">${blkR ? `мест: ${blkd}${blkP ? ` · для сотрудников: ${blkP}` : ''} · <a href="#" onclick="event.stopPropagation();blkList();return false" style="color:inherit">список →</a>` : 'нет блокировок'}</div></div>
     <div class="kpi"><div class="l">Комнат</div><div class="v">${rooms.length}</div><div class="s">${filtered ? 'по фильтру' : 'в ' + blocks.length + ' блоках'}</div></div>
+    ${kyTile()}
     <div class="kpi ${soon ? 'r' : ''}"><div class="l">Выезд в ближайшие 2 дня</div><div class="v">${soon}</div><div class="s"><a href="#" onclick="go('out');return false" style="color:inherit">все выезды →</a></div></div>
   </div>`;
   // неготовые комнаты — списком, нажатие открывает комнату
@@ -1653,7 +1656,7 @@ function nfWhere0(x) {
 }
 // поля формы для подстановки найденного: таб. №, имя, фамилия, компания, департамент, вахта (null — такого поля нет)
 // in — заселение, bk — бронь, as — закрепление в окне комнаты, pa — закрепление на странице «Закрепления»
-const NF = { bl: ['#bl-e', '#bl-n', '#bl-u', '#bl-c', null, null], in: ['#fe', '#fn', '#fu', '#fc', '#fd', '#fs'], bk: ['#be', '#bn', '#bu', '#bc', '#bd', '#bs'], as: ['#ae', '#an', '#au', null, null, '#as'], pa: ['#pe', '#pn', '#pu', null, null, '#ps'] };
+const NF = { ky: ['#ky-e', '#ky-n', '#ky-u', '#ky-c', null, null], bl: ['#bl-e', '#bl-n', '#bl-u', '#bl-c', null, null], in: ['#fe', '#fn', '#fu', '#fc', '#fd', '#fs'], bk: ['#be', '#bn', '#bu', '#bc', '#bd', '#bs'], as: ['#ae', '#an', '#au', null, null, '#as'], pa: ['#pe', '#pn', '#pu', null, null, '#ps'] };
 const nameFinder = (f) => `<div class="nf"><div class="nf-in">${ico('search', 'sm')}<input id="nf-${f}" placeholder="Поиск по ФИО — для подрядчиков без таб. № (можно по-русски или латиницей)" oninput="clearTimeout(window.nft);window.nft=setTimeout(()=>nameFind('${f}'),200)" autocomplete="off"></div><div id="nf-${f}-r" class="nf-r"></div></div>`;
 function nameFind(f) {
   const q = $('#nf-' + f).value.trim(), box = $('#nf-' + f + '-r');
@@ -1681,6 +1684,7 @@ function namePick(f, i) {
   $('#nf-' + f + '-r').innerHTML = '';
   $('#nf-' + f).value = '';
   if (f === 'bl') return toast('Выбран: ' + nm(x) + (x.src === 'live' ? ' · сейчас живёт в ' + kd(x.key) : ''));
+  if (f === 'ky') return kyFilled(x);
   const rt = rOf(x);
   if (f === 'pa' && x.src === 'live' && DB.rooms[x.key]) { $('#pb').value = x.key.split('|')[0]; $('#pr').value = DB.rooms[x.key].n ?? x.key.split('|')[1]; }   // живёт — его комната по умолчанию
   if (f === 'as' || f === 'pa') {                                  // закрепление: уже закреплён — предупредить, чтобы не было дубля
@@ -1922,9 +1926,12 @@ function ext(id, n) {
       : 'Продлено до ' + fd(p.out)
   );
 }
-function checkout(id) {
+async function checkout(id) {
   const p = DB.people.find((p) => p.id == id);
-  if (!confirm('Выселить ' + nm(p) + '?')) return;
+  if (!p) return;
+  // ключи по журналу не сданы — окно с отметками «сдал»; без ключей — обычный вопрос
+  if (uiKeysOf(DB, p).length) { const k = await uiKeysAsk(DB, p); if (!k) return; kyLogBack(p, k); }
+  else if (!confirm('Выселить ' + nm(p) + '?')) return;
   uiGone(DB, p);                                   // в архив выселенных — для отчёта за прошедший день
   log('Выселение', `${nm(p)} из ${kd(p.key)}`);
   refresh();
@@ -3036,6 +3043,127 @@ async function bkCancel(ids) {
   return true;
 }
 async function bkDelSel() { if (await bkCancel(new Set(BS.sel))) pBook(); }
+// ───────── КЛЮЧИ: журнал выдачи ─────────
+// Записи — DB.keys (облако: таблица keys / permanent_keys / kerege_keys, supabase/keys.sql). Поля — в ui.js (uiKeys…).
+// «Выехал и не вернул» — при выдаче жил в городке, сейчас не живёт, ключ не сдан: красным на дашборде, в меню и здесь.
+const KY = { f: 'on', q: '' };
+const kyStat = (r) => (r.back ? 'back' : uiKeyGone(DB, r) ? 'gone' : uiKeyLate(r) ? 'late' : 'on');
+const KY_ST = { on: ['на руках', ''], late: ['срок вышел', 'y'], gone: ['выехал — не вернул', 'r'], back: ['возвращён', 'g'] };
+function kyTile() {
+  const on = uiKeysOn(DB), gone = on.filter((r) => uiKeyGone(DB, r)).length, late = on.filter((r) => !uiKeyGone(DB, r) && uiKeyLate(r)).length;
+  if (!on.length && !(DB.keys || []).length) return '';
+  return `<div class="kpi ${gone ? 'r' : late ? 'y' : ''}" onclick="KY.f='${gone ? 'gone' : late ? 'late' : 'on'}';go('keys')" style="cursor:pointer" title="Журнал ключей"><div class="l">${ico('key', 'sm')} Ключи на руках</div><div class="v">${on.length}</div>
+    <div class="s">${gone ? `<b>выехали и не вернули: ${gone}</b>` : 'все жильцы на месте'}${late ? ` · срок вышел: ${late}` : ''}</div></div>`;
+}
+// число в меню у «Ключи»: сколько проблемных (выехали и не вернули, срок вышел)
+function kyBadge() {
+  const btn = document.querySelector('#side nav button[data-p="keys"]');
+  if (!btn) return;
+  const L = uiKeysBad(DB), n = L.length;
+  let el = btn.querySelector('.nb');
+  if (!n) { if (el) el.remove(); btn.removeAttribute('title'); return; }
+  if (!el) { el = document.createElement('span'); btn.appendChild(el); }
+  el.className = 'nb late';
+  el.textContent = n;
+  btn.title = `Ключи: не вернули после выезда или вышел срок — ${n}`;
+}
+function kyRows() {
+  const q = KY.q.trim().toLowerCase();
+  return (DB.keys || []).filter((r) => {
+    const st = kyStat(r);
+    if (KY.f === 'on' ? st === 'back' : KY.f === 'bad' ? !(st === 'gone' || st === 'late') : KY.f !== 'all' && st !== KY.f) return false;
+    return !q || [r.what, r.name, r.sur, r.emp, r.comp, r.note, r.key && kd(r.key)].some((v) => String(v || '').toLowerCase().includes(q));
+  }).sort((a, b) => (b.back ? 0 : 1) - (a.back ? 0 : 1) || String(b.at || '').localeCompare(String(a.at || '')));
+}
+function pKeys() {
+  const ed = canEdit(), all = DB.keys || [], on = all.filter((r) => !r.back);
+  const gone = on.filter((r) => uiKeyGone(DB, r)), late = on.filter((r) => !uiKeyGone(DB, r) && uiKeyLate(r));
+  const st = window.sbStatus ? sbStatus() : null, noTbl = st && st.ready && st.avail && st.avail.keys === false;
+  const R = kyRows();
+  $('#main').innerHTML =
+    (noTbl ? `<div class="card warn" style="margin-bottom:12px;padding:10px 14px">${ico('alert', 'sm')} <b>В облаке нет таблицы журнала ключей</b> — записи сохраняются только на этом компьютере и другим не видны. Администратору: выполнить <code>supabase/keys.sql</code> в Supabase → SQL Editor.</div>` : '') +
+    (gone.length ? `<div class="card ky-alarm">${ico('alert', 'sm')} <b>Выехали и не вернули ключи: ${gone.length}</b> — ${gone.slice(0, 6).map((r) => `${esc(uiKeyWho(r))} (${esc(uiKeyWhat(r))})`).join(', ')}${gone.length > 6 ? '…' : ''}</div>` : '') +
+    (ed ? `<details class="card edit"${S.kyForm !== false ? ' open' : ''} ontoggle="S.kyForm=this.open"><summary class="b p">${ico('plus', 'sm')}Выдать ключ</summary>
+      ${nameFinder('ky')}
+      <div class="grid2" style="margin-top:8px">${fld('Таб. №', '<input id="ky-e" placeholder="Таб. № — Enter найдёт" onkeydown="if(event.key===\'Enter\')kyEmp()">')}${fld('Компания', '<input id="ky-c">')}
+        ${fld('Имя', '<input id="ky-n">')}${fld('Фамилия', '<input id="ky-u">')}</div>
+      <div class="grid3">${fld('Ключ', '<input id="ky-w" placeholder="Например: A1-101 или Склад" maxlength="80">')}${fld('Штук', '<input id="ky-q" type="number" min="1" max="20" value="1">')}
+        ${fld('Срок <span class="mu">(пусто — без срока)</span>', `<input id="ky-to" type="date" min="${today()}">`)}</div>
+      ${fld('Примечание', '<input id="ky-note" maxlength="200" placeholder="Необязательно">')}
+      <div class="mf"><button class="b p" onclick="kyAdd()">${ico('key', 'sm')}Выдать</button></div></details>` : '') +
+    `<div class="bar dt-bar">${[['on', 'На руках', on.length], ['gone', 'Выехали — не вернули', gone.length], ['late', 'Срок вышел', late.length], ['back', 'Возвращённые', all.length - on.length], ['all', 'Все', all.length]]
+      .map(([k, t, c]) => `<button class="pill ro-ok ${KY.f === k ? 'on' : ''}${(k === 'gone' || k === 'late') && c ? ' late' : ''}" onclick="KY.f='${k}';pKeys()">${t} <b>${c}</b></button>`).join('')}
+      <input id="ky-q2" class="ro-ok" placeholder="Найти: ФИО, таб. №, ключ…" value="${esc(KY.q)}" oninput="KY.q=this.value;clearTimeout(window.kyT);window.kyT=setTimeout(()=>{pKeys();const i=$('#ky-q2');i.focus();i.setSelectionRange(i.value.length,i.value.length)},250)"></div>` +
+    tw(['Ключ', 'Кому', 'Выдан', 'Срок', 'Состояние', ['', 'act']], R.map((r) => {
+      const s0 = kyStat(r), lv = (DB.people || []).find((p) => uiSamePerson(p, r));
+      return `<tr${s0 === 'gone' ? ' class="ky-gone"' : ''}><td><b>${esc(uiKeyWhat(r))}</b>${r.note ? `<div class="sub">${esc(r.note)}</div>` : ''}</td>
+        <td><b>${esc(uiKeyWho(r))}</b><div class="sub">${esc([r.emp && 'таб. ' + r.emp, r.comp].filter(Boolean).join(' · '))}${lv ? ` · живёт ${kd(lv.key)}` : r.key ? ` · жил ${kd(r.key)}` : ''}</div></td>
+        <td>${fdt(r.at)}<div class="sub">${esc(userName(r.u || ''))}</div></td>
+        <td>${r.to ? fd(r.to) : '<span class="mu">без срока</span>'}</td>
+        <td><span class="c ${KY_ST[s0][1]}">${KY_ST[s0][0]}</span>${r.back ? `<div class="sub">${fdt(r.back)} · принял ${esc(userName(r.bu || ''))}</div>` : ''}</td>
+        <td class="act">${ed && !r.back ? `<button class="b s p" onclick="kyBack(${r.id})">Вернул</button>` : ''}${ed ? `<button class="b s d ic" title="Удалить запись" onclick="kyDel(${r.id})">${ico('x', 'sm')}</button>` : ''}</td></tr>`;
+    }).join('') || noRows(6, KY.q.trim() ? 'Ничего не найдено' : KY.f === 'gone' ? 'Все выехавшие ключи сдали' : KY.f === 'late' ? 'Просроченных нет' : 'Записей нет'));
+}
+// найденный по ФИО или по таб. № — в форму; живёт в городке — ключ по умолчанию от его комнаты
+function kyFilled(x) {
+  const lv = (DB.people || []).find((p) => uiSamePerson(p, x)), w = $('#ky-w');
+  if (lv && w && !w.value.trim()) w.value = kd(lv.key);
+  const L = uiKeysOf(DB, x);
+  toast('Выбран: ' + nm(x) + (lv ? ' · живёт в ' + kd(lv.key) : ' · сейчас в городке не живёт') + (L.length ? ' · уже на руках: ' + L.map(uiKeyWhat).join(', ') : ''));
+}
+function kyEmp() {
+  const e = $('#ky-e').value.trim(), x = staffByEmp(e) || DB.people.find((p) => normEmp(p.emp) === normEmp(e));
+  if (!x) return toast('По таб. № никого не нашли — найдите по ФИО или впишите вручную');
+  $('#ky-n').value = x.name || ''; $('#ky-u').value = x.sur || ''; $('#ky-c').value = x.comp || '';
+  kyFilled(x);
+}
+// ключ от комнаты городка: «A1-101», «a1 101», «А1-101» (русская А) → 'A1|101'; иначе (склад, подсобка) — пусто.
+// По этому полю (rk) инвентаризация ключей (invent_keys) знает, из какой комнаты ключ ушёл с ресепшн к гостю
+const kyRk = (w) => {
+  const n = (v) => String(v || '').toUpperCase().replace(/[АВСЕКМНОРТХ]/g, (c) => 'ABCEKMHOPTX'['АВСЕКМНОРТХ'.indexOf(c)]).trim().replace(/[\s_|–—-]+/g, '-');
+  const t = n(w);
+  return t ? Object.keys(DB.rooms).find((k) => n(kd(k)) === t) || '' : '';
+};
+function kyAdd() {
+  if (!canEdit()) return toast('Режим просмотра: выдавать ключи нельзя');
+  const g = (id) => String(($(id) || {}).value || '').trim().replace(/\s+/g, ' ');
+  const who = { emp: g('#ky-e').replace(/\.0$/, ''), name: g('#ky-n'), sur: g('#ky-u'), comp: g('#ky-c') };
+  const what = g('#ky-w'), n = Math.max(1, Math.min(20, +g('#ky-q') || 1)), to = g('#ky-to'), note = g('#ky-note').slice(0, 200);
+  if (!who.emp && !who.name && !who.sur) return toast('Укажите, кому выдан ключ: таб. № или имя');
+  if (!what) return toast('Укажите, какой ключ выдан');
+  if (to && to < today()) return toast('Срок уже прошёл — выберите дату не раньше сегодняшней');
+  const lv = (DB.people || []).find((p) => uiSamePerson(p, who));
+  const rk = kyRk(what);
+  const r = { id: newId(), what, n, ...(rk ? { rk } : {}), ...who, ...(lv ? { key: lv.key } : {}), at: new Date().toISOString(), u: me(), ...(to ? { to } : {}), ...(note ? { note } : {}) };
+  (DB.keys = DB.keys || []).push(r);
+  log('Ключ выдан', `${uiKeyWhat(r)} → ${uiKeyWho(r)}${r.emp ? ' (таб. ' + r.emp + ')' : ''}${to ? ', срок до ' + fd(to) : ', без срока'}`);
+  save();
+  ['#ky-e', '#ky-n', '#ky-u', '#ky-c', '#ky-w', '#ky-to', '#ky-note'].forEach((id) => { if ($(id)) $(id).value = ''; });
+  KY.f = 'on'; pKeys();
+  toast('Записано: ' + uiKeyWhat(r) + ' — ' + uiKeyWho(r));
+}
+function kyBack(id) {
+  const r = (DB.keys || []).find((x) => x.id == id);
+  if (!r || r.back || !canEdit()) return;
+  r.back = new Date().toISOString(); r.bu = me();
+  log('Ключ возвращён', `${uiKeyWhat(r)} ← ${uiKeyWho(r)}`);
+  save(); refresh();
+  toast('Возврат отмечен: ' + uiKeyWhat(r));
+}
+async function kyDel(id) {
+  const r = (DB.keys || []).find((x) => x.id == id);
+  if (!r || !canEdit()) return;
+  const ok = await uiDialog({ title: 'Удалить запись журнала?', body: `<p><b>${esc(uiKeyWhat(r))}</b> — ${esc(uiKeyWho(r))}</p><p class="mu">Только для ошибочных записей. Если ключ сдали — нажмите «Вернул».</p>`, ok: 'Удалить', danger: true });
+  if (!ok) return;
+  DB.keys = DB.keys.filter((x) => x !== r);
+  log('Запись о ключе удалена', `${uiKeyWhat(r)} — ${uiKeyWho(r)}`);
+  save(); refresh();
+}
+// после окна «не вернул ключи» при выселении: в историю — что сдал и что осталось
+function kyLogBack(p, k) {
+  if (k.back) log('Ключ возвращён', `${k.L.filter((r) => r.back).map(uiKeyWhat).join(', ')} ← ${nm(p)} (при выселении)`);
+  if (k.left) { log('Выехал, не вернув ключ', `${nm(p)}: ${k.L.filter((r) => !r.back).map(uiKeyWhat).join(', ')}`); toast('⚠ ' + nm(p) + ' выехал, не вернув ключи — запись осталась в журнале «Ключи»'); }
+}
 function pBook() {
   const all = bk(), R = bkRows(), ids = bkIds(R), ed = canEdit();
   BS.sel = new Set([...BS.sel].filter((id) => all.some((b) => +b.id === id)));
@@ -4300,6 +4428,7 @@ const myMsgs = () => msgs().filter((m) => m.from === me() || m.to === me() || m.
 const unread = () => myMsgs().filter((m) => m.from !== me() && !(m.read || []).includes(me())).length;
 // число броней прямо на пункте меню «Брони» (просроченные — красным)
 function navBadge() {
+  kyBadge();
   const btn = document.querySelector('#side nav button[data-p="book"]');
   if (!btn) return;
   const all = bk(), n = all.length, late = all.filter(bkLate).length;
@@ -4386,6 +4515,7 @@ async function xmvOut(id) {
     ok: 'Выселить', danger: true,
   });
   if (!ok) return;
+  for (const p of L) { if (uiKeysOf(DB, p).length) { const k = await uiKeysAsk(DB, p, 'Выселить'); if (!k) return; kyLogBack(p, k); } }
   L.forEach((p) => { uiGone(DB, p); log('Выселение (переселён)', `${nm(p)} из ${kd(p.key)} → ${to}`); });
   m.xmvDone = { by: me(), at: new Date().toISOString() };
   save();

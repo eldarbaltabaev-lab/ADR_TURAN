@@ -15,7 +15,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
   // таблица в базе: у каждого городка свои (permanent_rooms …); рейтинг (rates) и сообщения (msgs) — общие на все городки
   const SHARED = new Set(['rates', 'msgs']);
   const T = (t) => (SHARED.has(t) ? t : CAMP.prefix + t);
-  const TABLES = ['rooms', 'people', 'assign', 'book', 'enc', 'kv', 'comments', 'msgs', 'rates', 'hist'];
+  const TABLES = ['rooms', 'people', 'assign', 'book', 'enc', 'kv', 'comments', 'msgs', 'rates', 'hist', 'keys'];
   const KV = ['depts', 'deptRules', 'companies', 'hist', 'histCut', 'rating', 'roles', 'prof', 'staff', 'repDay', 'actHide'];
   // comments и msgs — новые таблицы (supabase/roles_comments_messages.sql). Пока их нет в базе — сайт работает без них.
   // Их могут менять все, включая аккаунт «только просмотр».
@@ -25,7 +25,8 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
   // записи только добавляются: удалённое на компьютере (старше последних HIST_KEEP) в облаке остаётся
   const NODEL = new Set(['kv', 'hist']);
   // rates — рейтинг, каждая оценка отдельной строкой (supabase/rating_rows.sql). Пока таблицы нет — рейтинг лежит в kv, как раньше.
-  const OPTIONAL = new Set(['comments', 'msgs', 'rates', 'hist']);
+  // keys — журнал выдачи ключей (supabase/keys.sql). Пока таблицы нет — журнал только на этом компьютере (страница «Ключи» об этом предупреждает)
+  const OPTIONAL = new Set(['comments', 'msgs', 'rates', 'hist', 'keys']);
   const isAct = (id) => String(id).startsWith('~act');   // список активных сотрудников — не через синхронизацию (см. sbAct)
   const kvKeys = () => KV.filter((k) => !(k === 'rating' && avail.rates) && !(k === 'hist' && avail.hist));
   // таблицы-объекты: строка = ключ объекта в DB
@@ -505,7 +506,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
       SNAP[t] = new Map(raw[t].map((r) => [r.id, stab(r.data)]));
       if (mode === 'replace') {
         if (OBJ[t]) { if (t !== 'rates' || avail.rates) DB[OBJ[t]] = {}; }
-        else if (!NODEL.has(t)) { DB[t] = []; if (t === 'people') DB.left = []; }
+        else if (!NODEL.has(t) && avail[t] !== false) { DB[t] = []; if (t === 'people') DB.left = []; }   // таблицы нет в базе — своё не стираем
       }
       raw[t].forEach((r) => {
         if (mode === 'merge') {                                   // локальные данные главнее: добавляем только то, чего нет
@@ -577,7 +578,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
     try {
       for (const t of TABLES) {
         try { raw[t] = await fetchAll(t); avail[t] = true; }
-        catch (e) { if (!OPTIONAL.has(t)) throw e; raw[t] = []; avail[t] = false; console.warn('sync: таблицы ' + t + ' нет в базе — комментарии/сообщения выключены'); }
+        catch (e) { if (!OPTIONAL.has(t)) throw e; raw[t] = []; avail[t] = false; console.warn('sync: таблицы ' + T(t) + ' нет в базе — ' + (t === 'keys' ? 'журнал ключей только на этом компьютере (выполните supabase/keys.sql)' : 'комментарии/сообщения выключены')); }
       }
     } catch (e) { badge('err', e.message || String(e)); return false; }
     // перенос рейтинга из kv в таблицу rates: таблица пуста, а в kv оценки есть

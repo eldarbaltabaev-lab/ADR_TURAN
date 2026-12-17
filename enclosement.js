@@ -77,9 +77,10 @@ function row(e) {
   // отправление: время автобуса из этого городка (если есть в листе), ниже — время поезда
   const bt = !isIn && e.bus && e.bus[CAMP.id];
   const fio = [e.sur, e.name, e.mid].filter(Boolean).join(' ');
+  const kc = !isIn && !e.done && (DB.keys || []).some((r) => !r.back) ? uiKeyChip(DB, residentFor(e) || e) : '';   // отправление: ключи по журналу не сданы
   return `<tr class="${e.done ? 'dn' : ''}${ESEL.has(+e.id) ? ' sel' : ''}"><td class="ck">${e.done ? '' : `<input type="checkbox" ${ESEL.has(+e.id) ? 'checked' : ''} onchange="encSel(${e.id},this.checked)">`}</td><td class="mu">${encNo(e)}${encEu(e) && S.tab !== 'euss' ? '<div class="sub" title="У EUSS своя нумерация (отдельный лист на печати)">EUSS</div>' : ''}</td><td style="white-space:nowrap">${bt ? `<b>${esc(bt)}</b><div class="sub">поезд ${esc(e.time) || '—'}</div>` : esc(e.time) || '—'}</td>
   <td><b${cpd(e) ? ` class="cpd" title="Имя уже скопировано${esc(cpWho(e))}"` : ''}>${esc(e.mid ? fio : full(e))}</b>${cpBtn(e)}${e.fd ? ` <span class="c" title="Дата в Travel-календаре — загружено на ${fmtD(e.date)}">в файле ${fmtD(e.fd).slice(0, 5)}</span>` : ''}${e.from && e.from !== CAMP.id ? ` <span class="c" title="Пришла из другого ВГ">из ${esc((CAMP_LIST.find((c) => c.id === e.from) || {}).title || e.from)}</span>` : ''}${e.nf ? ' <span class="c y" title="Нет в ADR и справочнике — написание из файла EUSS, проверьте">нет в ADR</span>' : ''}<div class="sub">${[esc(e.emp), esc(e.comp), e.ru && e.ru !== full(e) ? esc(e.ru) : '', e.out ? 'выезд ' + e.out.split('-').reverse().slice(0, 2).join('.') : ''].filter(Boolean).join(' · ')}</div></td>
-  <td>${roomCell(e)}${st ? `<div style="margin-top:4px">${st}</div>` : ''}</td>
+  <td>${roomCell(e)}${st || kc ? `<div style="margin-top:4px">${st || ''}${kc ? ' ' + kc : ''}</div>` : ''}</td>
   <td class="act"><div class="ea">${e.done ? `<button class="b s ic" title="Отменить отметку" onclick="undo(${e.id})">${ico('undo', 'sm')}</button>` : isIn ? `<div class="ea-m ea-in"><label class="rdy${e.ready ? ' on' : ''}" title="Комната готова — по отчёту горничных"><input type="checkbox" ${e.ready ? 'checked' : ''} onchange="setReady(${e.id},this.checked)"></label><button class="b s p" onclick="arrive(${e.id})">Приехал</button></div>`
     : `<button class="b s p ea-m" onclick="depart(${e.id})">Уехал</button>`}
   ${e.done ? '' : `<button class="b s g ic" title="Перевести в другой ВГ" onclick="moveCamp(${e.id})">${ico('extlink', 'sm')}</button>`}<button class="b s g ic" title="Редактировать" onclick="editEnc(${e.id})">${ico('edit', 'sm')}</button><button class="b s g ic" title="Удалить" onclick="del(${e.id})">${ico('x', 'sm')}</button></div></td></tr>`;
@@ -306,16 +307,23 @@ function residentFor(e) {
   }
   return p || null;
 }
-function depart(id) {
+async function depart(id) {
+  load();
+  const e0 = DB.enc.find((x) => x.id == id), p0 = e0 && residentFor(e0), who = p0 || e0;
+  // ключи по журналу не сданы — окно «не вернул ключи» с отметками «сдал» (ui.js → uiKeysAsk)
+  let k = null;
+  if (who && uiKeysOf(DB, who).length) { k = await uiKeysAsk(DB, who, 'Отметить «уехал»'); if (!k) return; }
   mut(() => {
     const e = DB.enc.find((x) => x.id == id), p = residentFor(e);
+    if (k && k.back) log('Ключ возвращён', `${k.L.filter((r) => r.back).map(uiKeyWhat).join(', ')} ← ${full(e)} (при выезде)`);
+    if (k && k.left) log('Выехал, не вернув ключ', `${full(e)}: ${k.L.filter((r) => !r.back).map(uiKeyWhat).join(', ')}`);
     if (p) {
       const [b, r] = p.key.split('|');
       e.snap = p; e.block = b; e.room = r;
       uiGone(DB, p);
       log('Выселение (Enclosement)', `${full(e)} из ${p.key}`);
-      toast('Выселен из ' + kd(p.key));
-    } else toast('Отмечен (в проживании не найден)');
+      toast((k && k.left ? '⚠ Уехал, не вернув ключи (запись в журнале «Ключи») · ' : '') + 'Выселен из ' + kd(p.key));
+    } else toast((k && k.left ? '⚠ Уехал, не вернув ключи · ' : '') + 'Отмечен (в проживании не найден)');
     e.done = true;
   });
 }

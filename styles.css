@@ -735,3 +735,7 @@ body.own { display: block; padding: 0 }
 #sys-notice { position: sticky; top: 0; z-index: 70; padding: 9px 16px; font-size: 14px; font-weight: 500; text-align: center; background: #e7f0fb; color: #123a6b; border-bottom: 1px solid #b9d1ee; white-space: pre-wrap }
 #sys-notice.warn { background: #fff6dc; color: #6b4a00; border-color: #f0d68a } #sys-notice.bad { background: #fde8e8; color: #8a1c1c; border-color: #f2b8b8 }
 #sys-notice button { margin-left: 10px; background: none; border: 0; color: inherit; cursor: pointer; font-size: 16px; line-height: 1; opacity: .7 }
+
+/* Ключи: выехали и не вернули — красная плашка и строка */
+.ky-alarm { margin-bottom: 12px; padding: 10px 14px; border-left: 3px solid var(--rd); color: var(--rd); background: color-mix(in srgb, var(--rd) 8%, var(--sf)) }
+tr.ky-gone td { background: color-mix(in srgb, var(--rd) 7%, transparent) }

@@ -12,7 +12,7 @@
     { id: 'permanent', name: 'Permanent', prefix: 'permanent_', ls: 'permanent3' },
     { id: 'kerege', name: 'Kerege', prefix: 'kerege_', ls: 'kerege3' },
   ];
-  const TABLES = ['rooms', 'people', 'assign', 'book', 'enc', 'kv', 'comments', 'hist'];
+  const TABLES = ['rooms', 'people', 'assign', 'book', 'enc', 'kv', 'comments', 'hist', 'keys'];   // keys — журнал ключей (supabase/keys.sql)
   const DB_LIM = 500 * 1024 * 1024;              // бесплатный тариф Supabase — 500 МБ базы
   // localStorage: Chrome и Edge дают 10 МБ на адрес сайта (5 млн символов по 2 байта; считаем так же — (ключ + значение) × 2).
   // Туран, Перманент и Кереге — один адрес, место общее. База городков теперь в IndexedDB (camp.js → CAMP_STORE)
@@ -249,7 +249,7 @@
     else add(S.ping > 3000 ? 'bad' : S.ping > 1200 ? 'warn' : 'ok', 'Время ответа сервера: ' + S.ping + ' мс', S.ping > 1200 ? 'Медленно — проверьте интернет или нагрузку на Supabase' : 'Связь с сервером есть');
     add(S.rt.ok ? 'ok' : 'bad', S.rt.ok ? 'Обновления в реальном времени работают' : 'Обновления в реальном времени не подключаются', S.rt.ok ? 'Подключение за ' + S.rt.ms + ' мс' : 'Изменения с других компьютеров придут только после перезагрузки страницы (' + esc(S.rt.st) + ')');
     const miss = Object.entries(S.tables).filter(([, x]) => !x.ok);
-    if (miss.length) add(miss.some(([n]) => /(^|_)(rooms|people|assign|book|kv)$/.test(n)) ? 'bad' : 'warn', 'Таблицы недоступны: ' + miss.length, 'Выполните нужные файлы из папки supabase/ в SQL Editor', miss.map(([n, x]) => ({ html: `<b>${esc(n)}</b> — ${esc(x.err)}` })));
+    if (miss.length) add(miss.some(([n]) => /(^|_)(rooms|people|assign|book|kv)$/.test(n)) ? 'bad' : 'warn', 'Таблицы недоступны: ' + miss.length, 'Выполните нужные файлы из папки supabase/ в SQL Editor' + (miss.some(([n]) => /(^|_)keys$/.test(n)) ? ' (журнал ключей — supabase/keys.sql)' : ''), miss.map(([n, x]) => ({ html: `<b>${esc(n)}</b> — ${esc(x.err)}` })));
     else add('ok', 'Все таблицы трёх городков на месте');
     const st = O.stats;
     if (!st || st.err) add('warn', 'Размер базы неизвестен', st && st.err === 'NOFN' ? 'Выполните supabase/owner.sql (функция owner_stats)' : esc(st && st.err));
