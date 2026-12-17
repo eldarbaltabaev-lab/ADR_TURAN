@@ -40,6 +40,7 @@ const UI_ICONS = {
   left: '<path d="M15 18l-6-6 6-6"/>',
   right: '<path d="M9 18l6-6-6-6"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  key: '<circle cx="7.5" cy="15.5" r="5.5"/><path d="M21 2l-9.6 9.6M15.5 7.5l3 3L22 7l-3-3"/>',
   lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   alert: '<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><path d="M12 9v4M12 17h.01"/>',
   home: '<path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/>',
@@ -93,6 +94,7 @@ const UI_NAV = [
   ['assign', 'Закрепления', 'link'],
   ['out', 'Выезды', 'out'],
   ['book', 'Брони', 'cal'],
+  ['keys', 'Ключи', 'key'],
   [null, 'Инструменты'],
   ['search', 'Поиск мест и овертайм', 'search'],
   ['depts', 'Департаменты', 'tag'],
@@ -218,7 +220,7 @@ function uiDialog({ title, body, ok = 'OK', cancel = 'Отмена', danger = fa
     let d = document.getElementById('uidlg');
     if (!d) { d = document.createElement('div'); d.id = 'uidlg'; d.className = 'pk'; document.body.appendChild(d); }
     // значения полей окна (по id) остаются в uiDialog.vals — окно очищается до того, как вызвавший код их прочтёт
-    const done = (v) => { uiDialog.vals = {}; d.querySelectorAll('input[id],textarea[id],select[id]').forEach((e) => (uiDialog.vals[e.id] = e.value)); d.style.display = 'none'; d.innerHTML = ''; document.removeEventListener('keydown', key); res(v); };
+    const done = (v) => { uiDialog.vals = {}; d.querySelectorAll('input[id],textarea[id],select[id]').forEach((e) => (uiDialog.vals[e.id] = e.type === 'checkbox' ? (e.checked ? e.value || 'on' : '') : e.value)); d.style.display = 'none'; d.innerHTML = ''; document.removeEventListener('keydown', key); res(v); };
     const key = (e) => { if (e.key === 'Escape') done(false); };
     d.innerHTML = `<div class="card dlg"><div class="mh"><div><h2>${title}</h2></div></div>${body}
       <div class="mf">${cancel ? `<button class="b ro-ok" data-v="0">${cancel}</button>` : ''}<button class="b ro-ok ${danger ? 'd' : 'p'}" data-v="1">${ok}</button></div></div>`;
@@ -451,6 +453,44 @@ function uiBlkUse(db, key, who) {
 }
 // комната, где держат место для этого человека
 const uiBlkFor = (db, who) => { const r = Object.values(db.rooms || {}).find((r) => r.blk && uiBlkMine(r, who)); return r ? r.key : ''; };
+
+// ───────── журнал выдачи ключей (страница «Ключи», DB.keys; таблица keys / permanent_keys / kerege_keys) ─────────
+// Запись: { id, what — какой ключ (например «A1-101» или «Склад»), rk — комната городка, если это ключ от комнаты ('A1|101'), n — штук, emp/name/sur/comp — кому,
+//   key — комната, где человек жил при выдаче (пусто — не жилец), at/u — когда и кто выдал, to — срок (пусто — без срока),
+//   note — примечание, back/bu — когда и кто принял обратно }
+// «Выехал и не вернул»: при выдаче жил в городке (key), а теперь не живёт ни в одной комнате, ключ не сдан.
+const uiKeysOn = (db) => (db.keys || []).filter((r) => !r.back);
+const uiKeysOf = (db, who) => (who ? uiKeysOn(db).filter((r) => uiSamePerson(r, who)) : []);
+const uiKeyLate = (r) => !!(r && !r.back && r.to && r.to < uiOpDay());
+const uiKeyGone = (db, r) => !!(r && !r.back && r.key && !(db.people || []).some((p) => uiSamePerson(p, r)));
+const uiKeyWho = (r) => [r.name, r.sur].filter(Boolean).join(' ') || (r.emp ? 'таб. ' + r.emp : '—');
+const uiKeyWhat = (r) => (r.what || 'ключ') + (+r.n > 1 ? ' × ' + r.n : '');
+// проблемные: выехали и не вернули, срок вышел
+const uiKeysBad = (db) => uiKeysOn(db).filter((r) => uiKeyGone(db, r) || uiKeyLate(r));
+// пометка в списке отправлений Enclosement и у жильца: ключи на руках
+function uiKeyChip(db, who) {
+  const L = uiKeysOf(db, who);
+  return L.length ? `<span class="c r" title="Не сданы: ${uiEsc(L.map(uiKeyWhat).join(', '))}">🔑 не сдал ключ${L.length > 1 ? 'и (' + L.length + ')' : ''}</span>` : '';
+}
+// выселение: у человека есть несданные ключи — спросить. Отмеченные «сдал» закрываются, остальные остаются
+// в журнале как «выехал и не вернул» (видно на дашборде и на странице «Ключи»). false — выселение отменено
+async function uiKeysAsk(db, who, act) {
+  const L = uiKeysOf(db, who);
+  if (!L.length) return true;
+  const ok = await uiDialog({
+    title: '🔑 Сотрудник не вернул ключи',
+    body: `<p><b>${uiEsc(uiKeyWho(who))}</b>${who.emp ? ' · таб. ' + uiEsc(who.emp) : ''} — ключи по журналу ещё у него:</p>
+      <div style="display:flex;flex-direction:column;gap:6px;margin:8px 0">${L.map((r, i) => `<label class="ck-l" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="kya-${i}" value="1">
+        <span><b>${uiEsc(uiKeyWhat(r))}</b> <span class="mu">выдан ${uiEsc(uiFdy(String(r.at || '').slice(0, 10)))}${r.to ? ' · срок до ' + uiEsc(uiFdy(r.to)) : ''}</span></span></label>`).join('')}</div>
+      <p class="mu" style="margin:0">Отметьте, какие ключи он сдал сейчас. Неотмеченные останутся в журнале как «выехал и не вернул».</p>`,
+    ok: act || 'Выселить', danger: true,
+  });
+  if (!ok) return false;
+  const V = uiDialog.vals || {}, at = new Date().toISOString(), u = window.sbEmail || '';
+  let back = 0;
+  L.forEach((r, i) => { if (V['kya-' + i]) { r.back = at; r.bu = u; back++; } });   // галочка «сдал» (uiDialog.vals: у галочки — отмечена или пусто)
+  return { back, left: L.length - back, L };
+}
 function uiPrep(text) {
   const raw = String(text || '').toLowerCase();
   return { raw, W: raw.split(/[\s,.;:()«»"'\/|-]+/).filter(Boolean).map(uiNrm).filter(Boolean) };
