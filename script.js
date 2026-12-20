@@ -1930,10 +1930,12 @@ async function checkout(id) {
   const p = DB.people.find((p) => p.id == id);
   if (!p) return;
   // ключи по журналу не сданы — окно с отметками «сдал»; без ключей — обычный вопрос
-  if (uiKeysOf(DB, p).length) { const k = await uiKeysAsk(DB, p); if (!k) return; kyLogBack(p, k); }
+  let k = null;
+  if (uiKeysOf(DB, p).length) { k = await uiKeysAsk(DB, p); if (!k) return; }
   else if (!confirm('Выселить ' + nm(p) + '?')) return;
   uiGone(DB, p);                                   // в архив выселенных — для отчёта за прошедший день
-  log('Выселение', `${nm(p)} из ${kd(p.key)}`);
+  log('Выселение', `${nm(p)} из ${kd(p.key)}`);    // первым — у него в истории кнопка «Отменить» на всё действие
+  kyLogBack(p, k);
   refresh();
 }
 // смена и ротация в форме заселения: прошлые значения человека уже выбраны, дата выезда — по ротации
@@ -1968,10 +1970,11 @@ async function askMove(p, key) {
   if (uiBlkFull(DB, key, p)) { toast(blkNo(key)); return false; }
   const third = n >= 2;                              // комната полная — переселяем третьим (временно)
   const t = p.out && p.out > today() ? p.out : today(), L = freeAt(key, today(), t) < 1 ? bookIn(key, today(), t) : [], ns = uiRoomSt(DB.rooms[key]);
+  const KO = uiKeysOf(DB, p).filter((r) => r.rk === p.key);   // по журналу у него ключ от прежней комнаты
   const ok = await uiDialog({
     title: third ? 'Переселить третьим?' : 'Переселить сотрудника?',
     body: `<p><b>${esc(nm(p))}</b>${p.emp ? ' · таб. № ' + esc(p.emp) : ''} сейчас живёт в комнате <b>${kd(p.key)}</b>${p.out ? ', выезд ' + fdy(p.out) : ''}.</p>
-      <p>Переселить в комнату <b>${kd(key)}</b>?</p>${third ? `<p class="c y" style="white-space:normal">Комната заполнена: ${R.map((x) => esc(nm(x))).join(', ')}. Будет третьим — временно; когда кто-то выедет, отметка «3-й» снимется сама.</p>` : ''}${ns ? `<p class="c r" style="white-space:normal">Комната ${kd(key)} отмечена: ${esc(uiRoomStText(DB.rooms[key]))}</p>` : ''}${L.length ? uiBookBox(DB, L, true, 'На эти даты в ' + kd(key) + ' есть бронь') : ''}`,
+      <p>Переселить в комнату <b>${kd(key)}</b>?</p>${third ? `<p class="c y" style="white-space:normal">Комната заполнена: ${R.map((x) => esc(nm(x))).join(', ')}. Будет третьим — временно; когда кто-то выедет, отметка «3-й» снимется сама.</p>` : ''}${ns ? `<p class="c r" style="white-space:normal">Комната ${kd(key)} отмечена: ${esc(uiRoomStText(DB.rooms[key]))}</p>` : ''}${L.length ? uiBookBox(DB, L, true, 'На эти даты в ' + kd(key) + ' есть бронь') : ''}${KO.length ? `<label class="ck-l" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="mv-kb" value="1" checked> 🔑 Сдал ключ от прежней комнаты (${esc(KO.map(uiKeyWhat).join(', '))}) — по журналу «Ключи» он ещё у него</label>` : ''}`,
     ok: L.length || ns ? 'Всё равно переселить' : third ? 'Переселить третьим' : 'Переселить', cancel: 'Отмена', danger: !!L.length || !!ns || third,
   });
   if (!ok) return false;
@@ -1986,9 +1989,15 @@ async function askMove(p, key) {
   uiThirdFix(DB, from);                                  // в прежней комнате освободилось место
   if (p.mv === key) delete p.mv;                                   // плановый переезд выполнен
   log('Переселение', `${nm(p)}: ${kd(from)} → ${kd(key)}${p.third ? ' (третьим)' : ''}`);
+  if (KO.length) {
+    const k = { ids: (uiDialog.vals || {})['mv-kb'] ? KO.map((r) => r.id) : [], L: KO };
+    if (k.ids.length) { uiKeysBack(DB, k); log('Ключ возвращён', `${uiKeysBackT(k)} ← ${nm(p)} (при переселении)`); }
+    else KY.mvWarn = ' · ⚠ ключ от ' + kd(from) + ' по журналу остался у него';
+  }
   S.mt = 'res';
   refresh();
-  toast(`${nm(p)} переселён: ${kd(from)} → ${kd(key)}${p.third ? ' (третьим)' : ''}`);
+  toast(`${nm(p)} переселён: ${kd(from)} → ${kd(key)}${p.third ? ' (третьим)' : ''}${KY.mvWarn || ''}`);
+  KY.mvWarn = '';
   return true;
 }
 async function doIn(key) {
@@ -2846,8 +2855,11 @@ const bk = () => DB.book || (DB.book = []);
 const bOver = (b, f, t) => b.from <= t && b.to >= f;
 function freeAt(key, f, t) {
   // свободных мест в комнате на период [f,t]
+  // жилец с прошедшим выездом, которого ещё не выселили, сейчас в комнате — место занято (до выселения).
+  // Иначе бронь на сегодня ложилась в эту комнату, а «Заселить» отвечало «нет места»
+  const now = today();
   const res = DB.people.filter(
-    (p) => p.key == key && (!p.out || p.out >= f)
+    (p) => p.key == key && (!p.out || p.out >= f || (f <= now && (!t || t >= now)))
   ).length;
   const bs = bk().filter((b) => b.key == key && bOver(b, f, t)).length;
   return 2 - res - bs - uiBlk(DB.rooms[key]);
@@ -2954,8 +2966,10 @@ async function fillBook() {
 function checkInBook(id) {
   const b = bk().find((x) => x.id == id);
   if (!b) return;
-  if (DB.people.filter((p) => p.key == b.key).length >= 2)
-    return toast('Сейчас нет места — сначала выселите соседа');
+  if (DB.people.filter((p) => p.key == b.key).length >= 2) {
+    const od = DB.people.filter((p) => p.key == b.key && p.out && p.out < today());
+    return toast(od.length ? `Сейчас нет места: выезд уже прошёл, но не выселены — ${od.map((p) => nm(p) + ' (' + fd(p.out) + ')').join(', ')}. Выселите их` : 'Сейчас нет места — сначала выселите соседа');
+  }
   if (uiBlkFull(DB, b.key, b)) return toast(blkNo(b.key));
   S.bkRoom = S.open; // вернуться в карточку комнаты
   S.open = null;
@@ -3075,7 +3089,16 @@ function kyRows() {
     return !q || [r.what, r.name, r.sur, r.emp, r.comp, r.note, r.key && kd(r.key)].some((v) => String(v || '').toLowerCase().includes(q));
   }).sort((a, b) => (b.back ? 0 : 1) - (a.back ? 0 : 1) || String(b.at || '').localeCompare(String(a.at || '')));
 }
+// поля формы «Выдать ключ»: страница перерисовывается (поиск, «Вернул», данные с другого компьютера) — введённое сохраняется
+const KY_F = ['#ky-e', '#ky-n', '#ky-u', '#ky-c', '#ky-w', '#ky-q', '#ky-to', '#ky-note'];
 function pKeys() {
+  if ($('#ky-w')) KY.form = Object.fromEntries(KY_F.map((id) => [id, $(id) ? $(id).value : '']));
+  const act = document.activeElement && document.activeElement.id;
+  pKeys0();
+  if (KY.form) KY_F.forEach((id) => { if ($(id) && KY.form[id] != null) $(id).value = KY.form[id]; });
+  if (act && act !== 'ky-q2' && $('#' + act) && KY_F.includes('#' + act)) $('#' + act).focus();
+}
+function pKeys0() {
   const ed = canEdit(), all = DB.keys || [], on = all.filter((r) => !r.back);
   const gone = on.filter((r) => uiKeyGone(DB, r)), late = on.filter((r) => !uiKeyGone(DB, r) && uiKeyLate(r));
   const st = window.sbStatus ? sbStatus() : null, noTbl = st && st.ready && st.avail && st.avail.keys === false;
@@ -3085,9 +3108,9 @@ function pKeys() {
     (gone.length ? `<div class="card ky-alarm">${ico('alert', 'sm')} <b>Выехали и не вернули ключи: ${gone.length}</b> — ${gone.slice(0, 6).map((r) => `${esc(uiKeyWho(r))} (${esc(uiKeyWhat(r))})`).join(', ')}${gone.length > 6 ? '…' : ''}</div>` : '') +
     (ed ? `<details class="card edit"${S.kyForm !== false ? ' open' : ''} ontoggle="S.kyForm=this.open"><summary class="b p">${ico('plus', 'sm')}Выдать ключ</summary>
       ${nameFinder('ky')}
-      <div class="grid2" style="margin-top:8px">${fld('Таб. №', '<input id="ky-e" placeholder="Таб. № — Enter найдёт" onkeydown="if(event.key===\'Enter\')kyEmp()">')}${fld('Компания', '<input id="ky-c">')}
-        ${fld('Имя', '<input id="ky-n">')}${fld('Фамилия', '<input id="ky-u">')}</div>
-      <div class="grid3">${fld('Ключ', '<input id="ky-w" placeholder="Например: A1-101 или Склад" maxlength="80">')}${fld('Штук', '<input id="ky-q" type="number" min="1" max="20" value="1">')}
+      <div class="grid2" style="margin-top:8px">${fld('Таб. №', '<input id="ky-e" maxlength="20" placeholder="Таб. № — Enter найдёт" onkeydown="if(event.key===\'Enter\')kyEmp()">')}${fld('Компания', '<input id="ky-c" maxlength="80">')}
+        ${fld('Имя', '<input id="ky-n" maxlength="60">')}${fld('Фамилия', '<input id="ky-u" maxlength="60">')}</div>
+      <div class="grid3">${fld('Ключ', '<input id="ky-w" placeholder="Например: A1-101 или Склад" maxlength="80">')}${fld('Штук', '<input id="ky-q" type="number" min="1" max="20" step="1" value="1">')}
         ${fld('Срок <span class="mu">(пусто — без срока)</span>', `<input id="ky-to" type="date" min="${today()}">`)}</div>
       ${fld('Примечание', '<input id="ky-note" maxlength="200" placeholder="Необязательно">')}
       <div class="mf"><button class="b p" onclick="kyAdd()">${ico('key', 'sm')}Выдать</button></div></details>` : '') +
@@ -3095,18 +3118,18 @@ function pKeys() {
       .map(([k, t, c]) => `<button class="pill ro-ok ${KY.f === k ? 'on' : ''}${(k === 'gone' || k === 'late') && c ? ' late' : ''}" onclick="KY.f='${k}';pKeys()">${t} <b>${c}</b></button>`).join('')}
       <input id="ky-q2" class="ro-ok" placeholder="Найти: ФИО, таб. №, ключ…" value="${esc(KY.q)}" oninput="KY.q=this.value;clearTimeout(window.kyT);window.kyT=setTimeout(()=>{pKeys();const i=$('#ky-q2');i.focus();i.setSelectionRange(i.value.length,i.value.length)},250)"></div>` +
     tw(['Ключ', 'Кому', 'Выдан', 'Срок', 'Состояние', ['', 'act']], R.map((r) => {
-      const s0 = kyStat(r), lv = (DB.people || []).find((p) => uiSamePerson(p, r));
+      const s0 = kyStat(r), lv = (DB.people || []).find((p) => uiKeyIs(r, p));
       return `<tr${s0 === 'gone' ? ' class="ky-gone"' : ''}><td><b>${esc(uiKeyWhat(r))}</b>${r.note ? `<div class="sub">${esc(r.note)}</div>` : ''}</td>
         <td><b>${esc(uiKeyWho(r))}</b><div class="sub">${esc([r.emp && 'таб. ' + r.emp, r.comp].filter(Boolean).join(' · '))}${lv ? ` · живёт ${kd(lv.key)}` : r.key ? ` · жил ${kd(r.key)}` : ''}</div></td>
         <td>${fdt(r.at)}<div class="sub">${esc(userName(r.u || ''))}</div></td>
-        <td>${r.to ? fd(r.to) : '<span class="mu">без срока</span>'}</td>
+        <td>${r.to ? esc(fd(r.to)) : '<span class="mu">без срока</span>'}</td>
         <td><span class="c ${KY_ST[s0][1]}">${KY_ST[s0][0]}</span>${r.back ? `<div class="sub">${fdt(r.back)} · принял ${esc(userName(r.bu || ''))}</div>` : ''}</td>
-        <td class="act">${ed && !r.back ? `<button class="b s p" onclick="kyBack(${r.id})">Вернул</button>` : ''}${ed ? `<button class="b s d ic" title="Удалить запись" onclick="kyDel(${r.id})">${ico('x', 'sm')}</button>` : ''}</td></tr>`;
+        <td class="act">${ed && !r.back ? `<button class="b s p" onclick="kyBack('${qa(r.id)}')">Вернул</button>` : ''}${ed ? `<button class="b s d ic" title="Удалить запись" onclick="kyDel('${qa(r.id)}')">${ico('x', 'sm')}</button>` : ''}</td></tr>`;
     }).join('') || noRows(6, KY.q.trim() ? 'Ничего не найдено' : KY.f === 'gone' ? 'Все выехавшие ключи сдали' : KY.f === 'late' ? 'Просроченных нет' : 'Записей нет'));
 }
 // найденный по ФИО или по таб. № — в форму; живёт в городке — ключ по умолчанию от его комнаты
 function kyFilled(x) {
-  const lv = (DB.people || []).find((p) => uiSamePerson(p, x)), w = $('#ky-w');
+  const lv = (DB.people || []).find((p) => uiKeyIs(x, p)), w = $('#ky-w');
   if (lv && w && !w.value.trim()) w.value = kd(lv.key);
   const L = uiKeysOf(DB, x);
   toast('Выбран: ' + nm(x) + (lv ? ' · живёт в ' + kd(lv.key) : ' · сейчас в городке не живёт') + (L.length ? ' · уже на руках: ' + L.map(uiKeyWhat).join(', ') : ''));
@@ -3124,26 +3147,41 @@ const kyRk = (w) => {
   const t = n(w);
   return t ? Object.keys(DB.rooms).find((k) => n(kd(k)) === t) || '' : '';
 };
-function kyAdd() {
+async function kyAdd() {
   if (!canEdit()) return toast('Режим просмотра: выдавать ключи нельзя');
-  const g = (id) => String(($(id) || {}).value || '').trim().replace(/\s+/g, ' ');
-  const who = { emp: g('#ky-e').replace(/\.0$/, ''), name: g('#ky-n'), sur: g('#ky-u'), comp: g('#ky-c') };
-  const what = g('#ky-w'), n = Math.max(1, Math.min(20, +g('#ky-q') || 1)), to = g('#ky-to'), note = g('#ky-note').slice(0, 200);
+  const g = (id, n) => String(($(id) || {}).value || '').trim().replace(/\s+/g, ' ').slice(0, n);
+  const who = { emp: g('#ky-e', 20).replace(/\.0$/, ''), name: g('#ky-n', 60), sur: g('#ky-u', 60), comp: g('#ky-c', 80) };
+  const what = g('#ky-w', 80), n = Math.max(1, Math.min(20, Math.round(+g('#ky-q', 4) || 1))), to = g('#ky-to', 10), note = g('#ky-note', 200);
   if (!who.emp && !who.name && !who.sur) return toast('Укажите, кому выдан ключ: таб. № или имя');
   if (!what) return toast('Укажите, какой ключ выдан');
-  if (to && to < today()) return toast('Срок уже прошёл — выберите дату не раньше сегодняшней');
-  const lv = (DB.people || []).find((p) => uiSamePerson(p, who));
+  if (to && !/^\d{4}-\d{2}-\d{2}$/.test(to)) return toast('Срок — дата из календаря');
+  if (to && to < uiIso(new Date())) return toast('Срок уже прошёл — выберите дату не раньше сегодняшней');
+  // без таб. №: среди жильцов несколько с таким ФИО — неясно, кому; с одним — берём его таб. №, чтобы ключ не путался с однофамильцами
+  if (!who.emp) {
+    const same = (DB.people || []).filter((p) => uiSamePerson(p, who));
+    if (same.length > 1) return toast(`Жильцов с таким ФИО ${same.length} (${same.map((p) => kd(p.key)).join(', ')}) — укажите таб. № или выберите через поиск`);
+    if (same.length === 1 && same[0].emp) who.emp = String(same[0].emp);
+  }
+  const lv = (DB.people || []).find((p) => uiKeyIs(who, p));
   const rk = kyRk(what);
+  // тот же ключ уже на руках — у этого же человека или (ключ от комнаты) у другого: спросить, а не записывать молча
+  const dup = uiKeysOn(DB).filter((r) => (rk ? r.rk === rk : String(r.what || '').toLowerCase() === what.toLowerCase()));
+  if (dup.length) {
+    const ok = await uiDialog({ title: 'Этот ключ уже выдан', body: `<p>По журналу <b>${esc(what)}</b> сейчас на руках: ${dup.map((r) => `<b>${esc(uiKeyWho(r))}</b> (с ${esc(fdt(r.at))})`).join(', ')}.</p><p class="mu">Выдать ещё один всё равно?</p>`, ok: 'Выдать ещё' });
+    if (!ok) return;
+  }
   const r = { id: newId(), what, n, ...(rk ? { rk } : {}), ...who, ...(lv ? { key: lv.key } : {}), at: new Date().toISOString(), u: me(), ...(to ? { to } : {}), ...(note ? { note } : {}) };
   (DB.keys = DB.keys || []).push(r);
   log('Ключ выдан', `${uiKeyWhat(r)} → ${uiKeyWho(r)}${r.emp ? ' (таб. ' + r.emp + ')' : ''}${to ? ', срок до ' + fd(to) : ', без срока'}`);
   save();
-  ['#ky-e', '#ky-n', '#ky-u', '#ky-c', '#ky-w', '#ky-to', '#ky-note'].forEach((id) => { if ($(id)) $(id).value = ''; });
+  KY_F.forEach((id) => { if ($(id)) $(id).value = id === '#ky-q' ? '1' : ''; });
+  KY.form = null;
   KY.f = 'on'; pKeys();
   toast('Записано: ' + uiKeyWhat(r) + ' — ' + uiKeyWho(r));
 }
 function kyBack(id) {
-  const r = (DB.keys || []).find((x) => x.id == id);
+  id = decodeURIComponent(id);
+  const r = (DB.keys || []).find((x) => String(x.id) === id);
   if (!r || r.back || !canEdit()) return;
   r.back = new Date().toISOString(); r.bu = me();
   log('Ключ возвращён', `${uiKeyWhat(r)} ← ${uiKeyWho(r)}`);
@@ -3151,7 +3189,8 @@ function kyBack(id) {
   toast('Возврат отмечен: ' + uiKeyWhat(r));
 }
 async function kyDel(id) {
-  const r = (DB.keys || []).find((x) => x.id == id);
+  id = decodeURIComponent(id);
+  const r = (DB.keys || []).find((x) => String(x.id) === id);
   if (!r || !canEdit()) return;
   const ok = await uiDialog({ title: 'Удалить запись журнала?', body: `<p><b>${esc(uiKeyWhat(r))}</b> — ${esc(uiKeyWho(r))}</p><p class="mu">Только для ошибочных записей. Если ключ сдали — нажмите «Вернул».</p>`, ok: 'Удалить', danger: true });
   if (!ok) return;
@@ -3161,8 +3200,10 @@ async function kyDel(id) {
 }
 // после окна «не вернул ключи» при выселении: в историю — что сдал и что осталось
 function kyLogBack(p, k) {
-  if (k.back) log('Ключ возвращён', `${k.L.filter((r) => r.back).map(uiKeyWhat).join(', ')} ← ${nm(p)} (при выселении)`);
-  if (k.left) { log('Выехал, не вернув ключ', `${nm(p)}: ${k.L.filter((r) => !r.back).map(uiKeyWhat).join(', ')}`); toast('⚠ ' + nm(p) + ' выехал, не вернув ключи — запись осталась в журнале «Ключи»'); }
+  if (!k) return;
+  uiKeysBack(DB, k);
+  if (k.back) log('Ключ возвращён', `${uiKeysBackT(k)} ← ${nm(p)} (при выселении)`);
+  if (k.left) { log('Выехал, не вернув ключ', `${nm(p)}: ${uiKeysLeftT(k)}`); toast('⚠ ' + nm(p) + ' выехал, не вернув ключи — запись осталась в журнале «Ключи»'); }
 }
 function pBook() {
   const all = bk(), R = bkRows(), ids = bkIds(R), ed = canEdit();
@@ -4378,13 +4419,13 @@ const cms = () => DB.comments || (DB.comments = []);
 const cmOpen = (key) => cms().filter((c) => c.key === key && !c.done).length;
 function cmItem(c, withRoom) {
   return `<div class="it${c.done ? ' dn' : ''}"><div style="flex:1;min-width:0">
-    <div class="row" style="margin:0 0 4px;gap:8px">${withRoom ? `<a href="#" onclick="openRoom('${c.key}','cm');return false"><b>${kd(c.key)}</b></a>` : ''}<b>${esc(userName(c.by))}</b><span class="mu">${fdt(c.at)}</span>${c.done ? '<span class="c g">решено</span>' : '<span class="c y">открыт</span>'}</div>
+    <div class="row" style="margin:0 0 4px;gap:8px">${withRoom ? `<a href="#" onclick="openRoom(decodeURIComponent('${qa(c.key)}'),'cm');return false"><b>${esc(kd(c.key))}</b></a>` : ''}<b>${esc(userName(c.by))}</b><span class="mu">${fdt(c.at)}</span>${c.done ? '<span class="c g">решено</span>' : '<span class="c y">открыт</span>'}</div>
     <div class="cm-t">${esc(c.text)}</div></div>
-    ${canEdit() ? `<button class="b s" onclick="cmDone(${c.id})">${c.done ? 'Открыть снова' : ico('check', 'sm') + 'Решено'}</button>` : ''}
-    ${c.by === me() || canEdit() ? `<button class="b s g ic ro-ok" title="Удалить" onclick="cmDel(${c.id})">${ico('x', 'sm')}</button>` : ''}</div>`;
+    ${canEdit() ? `<button class="b s" onclick="cmDone(decodeURIComponent('${qa(c.id)}'))">${c.done ? 'Открыть снова' : ico('check', 'sm') + 'Решено'}</button>` : ''}
+    ${c.by === me() || canEdit() ? `<button class="b s g ic ro-ok" title="Удалить" onclick="cmDel(decodeURIComponent('${qa(c.id)}'))">${ico('x', 'sm')}</button>` : ''}</div>`;
 }
 function roomTabCm(r, key) {
-  const L = cms().filter((c) => c.key === key).sort((a, b) => b.at.localeCompare(a.at));
+  const L = cms().filter((c) => c.key === key).sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")));
   return (L.length ? `<div class="lst">${L.map((c) => cmItem(c)).join('')}</div>` : '<div class="mu" style="margin-bottom:14px">Комментариев нет</div>') +
     `<div class="sec-t" style="margin:18px 0 10px">Новый комментарий</div>
     <textarea id="cm-t" rows="3" style="width:100%" placeholder="Например: не работает кондиционер, нужна уборка…"></textarea>
@@ -4413,7 +4454,7 @@ function cmDel(id) {
 }
 function pComments() {
   S.cmf = S.cmf || 'open';
-  const L = cms().filter((c) => S.cmf === 'all' || (S.cmf === 'open') === !c.done).sort((a, b) => b.at.localeCompare(a.at));
+  const L = cms().filter((c) => S.cmf === 'all' || (S.cmf === 'open') === !c.done).sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")));
   $('#main').innerHTML = `<div class="bar">${[['open', 'Открытые'], ['done', 'Решённые'], ['all', 'Все']].map(([v, t]) => `<button class="pill ${S.cmf === v ? 'on' : ''}" onclick="S.cmf='${v}';pComments()">${t} <span class="mu">${v === 'all' ? cms().length : cms().filter((c) => (v === 'open') === !c.done).length}</span></button>`).join('')}</div>
     <div class="hint-q">${uiTip('Комментарий к комнате можно оставить в её карточке — вкладка «Комментарии». На карточке комнаты появится значок с числом открытых.', 'Как добавить')}</div>
     ${L.length ? `<div class="lst" style="background:var(--sf)">${L.map((c) => cmItem(c, true)).join('')}</div>` : '<div class="card empty">Комментариев нет</div>'}`;
@@ -4470,7 +4511,7 @@ function openMsgs(fetched) {
   const sel = opt('all', 'Всем в ' + CAMP.title) + own.map((e) => opt(e, userName(e))).join('')
     + others.map((c) => `<optgroup label="${esc(c.title)}">${opt('camp:' + c.id, 'Всем в ' + c.title)}${Object.entries(S.dir[c.id] || {}).filter(([e]) => e !== me()).map(([e, u]) => opt(e, u.name || e)).join('')}</optgroup>`).join('')
     + opt('camp:*', 'Всем городкам');
-  const L = myMsgs().sort((a, b) => b.at.localeCompare(a.at)).slice(0, 100);
+  const L = myMsgs().sort((a, b) => String(b.at || "").localeCompare(String(a.at || ""))).slice(0, 100);
   const isNew = (m) => m.from !== me() && !(m.read || []).includes(me());
   $('#md').innerHTML = `<div class="mh"><div><h2>Сообщения</h2><div class="mu">Вы: ${esc(userName(me()))} · ${esc(CAMP.title)}</div></div>
     <button class="b g ic x" onclick="closeM()">${ico('x')}</button></div>
@@ -4515,8 +4556,10 @@ async function xmvOut(id) {
     ok: 'Выселить', danger: true,
   });
   if (!ok) return;
-  for (const p of L) { if (uiKeysOf(DB, p).length) { const k = await uiKeysAsk(DB, p, 'Выселить'); if (!k) return; kyLogBack(p, k); } }
-  L.forEach((p) => { uiGone(DB, p); log('Выселение (переселён)', `${nm(p)} из ${kd(p.key)} → ${to}`); });
+  // сначала спросить про ключи всех; записать — только когда ответили за всех (отмена на любом — ничего не меняется)
+  const K = new Map();
+  for (const p of L) { if (uiKeysOf(DB, p).length) { const k = await uiKeysAsk(DB, p, 'Выселить'); if (!k) return; K.set(p, k); } }
+  L.forEach((p) => { uiGone(DB, p); log('Выселение (переселён)', `${nm(p)} из ${kd(p.key)} → ${to}`); kyLogBack(p, K.get(p)); });
   m.xmvDone = { by: me(), at: new Date().toISOString() };
   save();
   refresh();
@@ -4668,7 +4711,7 @@ function admBkCard() {
     : !L ? '<div class="mu">Загрузка…</div>'
     : !L.length ? '<div class="mu">Копий пока нет — первая появится при закрытии отчёта дня.</div>'
     : `<table class="adm-t"><tr><th>Городок</th><th>Отчёт за</th><th>Сохранена</th><th>Кто</th><th class="n">Размер</th><th></th></tr>${L.map((b) => `<tr><td>${esc(ttl(b.camp))}</td><td>${uiFdy(b.day)}</td><td>${fdt(b.updated_at)}</td><td>${esc(userName(b.created_by || ''))}</td><td class="n">${b.size ? Math.round(b.size / 1024) + ' КБ' : '—'}</td>
-        <td>${b.size === 0 ? '<span class="mu">только сводка</span>' : `<button class="b s ro-ok" onclick="admBkGet('${esc(b.id)}')">${ico('down', 'sm')}Скачать</button>`}</td></tr>`).join('')}</table>`;
+        <td>${b.size === 0 ? '<span class="mu">только сводка</span>' : `<button class="b s ro-ok" onclick="admBkGet(decodeURIComponent('${qa(b.id)}'))">${ico('down', 'sm')}Скачать</button>`}</td></tr>`).join('')}</table>`;
   return `<div class="card"><h4>${ico('db', 'sm')}Резервные копии ${uiTip('Копия базы городка сохраняется в облако при каждом закрытии отчёта дня (одна на городок и день; полная копия хранится 45 дней, затем остаётся только сводка дня для «Сводки» и «Койко-дней»). Скачанный файл восстанавливается на странице «Данные → Отчёт и копии → Восстановить из файла». Удалить копию с сайта нельзя.')}</h4>${body}</div>`;
 }
 function admAccCard() {

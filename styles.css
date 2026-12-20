@@ -229,7 +229,7 @@ h3 .cnt { background: #e7ebf1; color: var(--tx2); border-radius: var(--r-sm); pa
 .blk-bar { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; margin-bottom: 12px; border: 1px dashed var(--bd); border-radius: 8px; font-size: 13px }
 .blk-it { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
 .bed > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; min-width: 0 }
-.fr { color: #9aa3b2 }
+.fr { color: #687385 }
 
 /* ───────── Бейджи ───────── */
 .c { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 500; padding: 1px 8px; border-radius: var(--r-sm); white-space: nowrap; line-height: 1.5; border: 1px solid var(--bd2); background: transparent; color: var(--tx2) }
@@ -243,23 +243,23 @@ h3 .cnt { background: #e7ebf1; color: var(--tx2); border-radius: var(--r-sm); pa
 .sh.B { background: var(--vi-s); color: var(--vi) }
 /* смена на карточке комнаты: Д — день, Н — ночь */
 .wkb { display: inline-grid; place-items: center; min-width: 18px; height: 18px; font-size: 10.5px; font-weight: 700; padding: 0 4px; margin-left: 6px; border-radius: var(--r); vertical-align: 1px }
-.wkb.D { background: var(--yl-s); color: var(--yl) }
+.wkb.D { background: var(--yl-s); color: #8a5a00 }
 .wkb.N { background: var(--tx); color: var(--cd) }
 
 /* ───────── Рейтинг ───────── */
 .stars { display: inline-flex; gap: 1px; vertical-align: middle; white-space: nowrap }
-.stars svg { width: 16px; height: 16px; fill: #dde2ea; stroke: none }
+.stars svg { width: 16px; height: 16px; fill: #c3cad5; stroke: none }
 .stars svg.on { fill: var(--star) }
 .stars.lg svg { width: 22px; height: 22px }
 .stars.ed svg { cursor: pointer; transition: transform .1s }
 .stars.ed svg:hover { transform: scale(1.18) }
 .stars.ed:hover svg { fill: var(--star) }
-.stars.ed svg:hover ~ svg { fill: #dde2ea }
-.stars i { font-style: normal; font-size: 17px; line-height: 16px; color: #dde2ea }
+.stars.ed svg:hover ~ svg { fill: #c3cad5 }
+.stars i { font-style: normal; font-size: 17px; line-height: 16px; color: #c3cad5 }
 .stars i.on { color: var(--star) }
 .stars.ed i { cursor: pointer }
 .stars.ed:hover i { color: var(--star) }
-.stars.ed i:hover ~ i { color: #dde2ea }
+.stars.ed i:hover ~ i { color: #c3cad5 }
 .rt-n { font-weight: 500; margin-left: 6px; font-size: 13px }
 .rt-note { color: var(--mu); font-size: 13px; max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 
@@ -283,7 +283,7 @@ td.act .b + .b { margin-left: 4px }
 .matrix-table .sticky-col { position: sticky; left: 0; background: var(--sf); text-align: left; font-weight: 500; z-index: 2; min-width: 200px }
 .matrix-table th.sticky-col { background: #f8f9fb; z-index: 3 }
 .matrix-table th.tot, .matrix-table td.tot { background: var(--ac-s); color: var(--ac); font-weight: 500 }
-.cell-zero { color: #c6cdd8 }
+.cell-zero { color: #8a94a3 }
 
 /* ───────── Модальные окна ───────── */
 #ov, .pk { display: none; position: fixed; inset: 0; background: rgba(17, 24, 39, .45); z-index: 50; overflow: auto; padding: 48px 16px }
@@ -664,8 +664,8 @@ html[data-theme=dark] .c.g { border-color: #275c42; background: rgba(60, 191, 12
 html[data-theme=dark] .c.y { border-color: #6b5222; background: rgba(227, 163, 59, .08); color: #ecbd6a }
 html[data-theme=dark] .c.r { border-color: #6e3333; background: rgba(239, 106, 106, .08); color: #f29191 }
 html[data-theme=dark] .c.a { background: rgba(74, 146, 220, .08); color: #8dbdf0 }
-html[data-theme=dark] .stars svg, html[data-theme=dark] .stars.ed svg:hover ~ svg { fill: #3a4452 }
-html[data-theme=dark] .stars i, html[data-theme=dark] .stars.ed i:hover ~ i { color: #3a4452 }
+html[data-theme=dark] .stars svg, html[data-theme=dark] .stars.ed svg:hover ~ svg { fill: #566172 }
+html[data-theme=dark] .stars i, html[data-theme=dark] .stars.ed i:hover ~ i { color: #566172 }
 html[data-theme=dark] body.ro #md input, html[data-theme=dark] body.ro #md select:not(.ro-ok), html[data-theme=dark] body.ro .ctl input,
 html[data-theme=dark] body.ro td input[type=date] { background: #1a212b }
 html[data-theme=dark] .rc.ns { background: repeating-linear-gradient(135deg, var(--sf) 0 10px, #1a212b 10px 20px) }
@@ -739,3 +739,37 @@ body.own { display: block; padding: 0 }
 /* Ключи: выехали и не вернули — красная плашка и строка */
 .ky-alarm { margin-bottom: 12px; padding: 10px 14px; border-left: 3px solid var(--rd); color: var(--rd); background: color-mix(in srgb, var(--rd) 8%, var(--sf)) }
 tr.ky-gone td { background: color-mix(in srgb, var(--rd) 7%, transparent) }
+
+/* ── вёрстка по итогам проверки (телефон, ноутбук, контраст) ── */
+/* ноутбук 1280–1366 × 768–800: меню плотнее — «Администратор» виден без прокрутки, плашка связи не закрывает пункты */
+@media (min-width: 901px) and (max-height: 860px) {
+  #side { padding-top: 12px }
+  .logo { padding-bottom: 10px }
+  .ng { padding: 10px 10px 4px }
+  #side nav button { padding: 6px 10px }
+}
+/* вкладки карточки комнаты: видно, что полоса прокручивается (тонкая прокрутка и затухание справа) */
+.mtabs { scrollbar-width: thin; mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent) }
+.mtabs::-webkit-scrollbar { display: block; height: 3px }
+/* кабинет владельца: кнопка «Проверить снова» переносится, а не вылезает */
+.ctl-sum { flex-wrap: wrap }
+/* тёмная тема: «!» и «✓» на жёлтом и зелёном — тёмным, чтобы читались */
+html[data-theme=dark] .ctl-i { color: #0e131a }
+@media (max-width: 900px) {
+  body { padding-bottom: 44px }                        /* плашка связи внизу не закрывает последние строки */
+}
+@media (max-width: 640px) {
+  /* Enclosement: таблица прокручивается вбок, колонки не сжимаются до 3 букв */
+  table.enc { table-layout: auto; min-width: 640px }
+  table.enc th:nth-child(4), table.enc td:nth-child(4) { min-width: 170px }   /* ФИО и компания */
+  /* «Администратор»: широкие таблицы прокручиваются внутри карточки, страница вбок не едет */
+  .adm-t { display: block; overflow-x: auto; white-space: nowrap }
+  /* «Закрепления»: заголовок сверки с кнопкой переносится */
+  #res h3, .achk .row { flex-wrap: wrap }
+  #res h3 button, .achk .row button { white-space: normal }
+}
+/* рейтинг: в тёмной теме поставленные звёзды были того же цвета, что пустые */
+html[data-theme=dark] .stars svg.on, html[data-theme=dark] .stars.ed:hover svg { fill: var(--star) }
+html[data-theme=dark] .stars i.on, html[data-theme=dark] .stars.ed:hover i { color: var(--star) }
+html[data-theme=dark] .stars.ed svg:hover ~ svg { fill: #566172 }
+html[data-theme=dark] .stars.ed i:hover ~ i { color: #566172 }

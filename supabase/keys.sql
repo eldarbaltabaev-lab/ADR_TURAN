@@ -12,6 +12,8 @@ begin
     execute format('create table if not exists public.%I (id text primary key, data jsonb not null, updated_at timestamptz not null default now())', t);
     execute format('create index if not exists %I on public.%I (updated_at)', t || '_updated_at_idx', t);
     execute format('alter table public.%I enable row level security', t);
+    execute format('revoke all on public.%I from anon', t);
+    execute format('grant select, insert, update, delete on public.%I to authenticated', t);
     execute format('drop policy if exists turan_auth_all on public.%I', t);
     execute format('create policy turan_auth_all on public.%I for all to authenticated using (true) with check (true)', t);
     execute format('drop policy if exists turan_viewer_no_insert on public.%I', t);
@@ -29,3 +31,6 @@ begin
     end;
   end loop;
 end $$;
+
+-- сайт сразу видит новые таблицы (иначе Supabase может отвечать «таблица не найдена» до обновления кэша схемы)
+notify pgrst, 'reload schema';

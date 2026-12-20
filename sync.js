@@ -11,7 +11,12 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
 (function () {
   const SB_URL = 'https://icvivxzjqegkmyblohxm.supabase.co';
   const SB_KEY = 'sb_publishable_TNIXU5f0j7TTGeeYAjbopQ_55Rt2mq_';
-  const LS = CAMP.ls, LS_SYNC = LS + '_sync', LS_DIRTY = LS + '_dirty', LS_TS = LS + '_ts', LS_BASE = LS + '_base';
+  const LS = CAMP.ls, LS_SYNC = LS + '_sync', LS_DIRTY = LS + '_dirty', LS_TS = LS + '_ts', LS_BASE = LS + '_base', LS_NA = LS + '_na';
+  // таблицы, которых не было в облаке при прошлом входе (например, журнал ключей до supabase/keys.sql). Когда таблица
+  // появилась, записи, сделанные на этом компьютере без неё, — не «уже в облаке», а свои: их надо отправить, а не стереть
+  let NAP = new Set();
+  const naLoad = () => { try { NAP = new Set(JSON.parse(lsGet(LS_NA) || '[]')); } catch (e) { NAP = new Set(); } };
+  const naSave = () => lsSet(LS_NA, JSON.stringify(TABLES.filter((t) => avail[t] === false)));
   // таблица в базе: у каждого городка свои (permanent_rooms …); рейтинг (rates) и сообщения (msgs) — общие на все городки
   const SHARED = new Set(['rates', 'msgs']);
   const T = (t) => (SHARED.has(t) ? t : CAMP.prefix + t);
@@ -91,7 +96,12 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
   let subscribed = false, wasSubscribed = false, live = false, uiTimer = null, pendingUI = false, lastPushAt = '', lastPullAt = '';
   // база, отметки времени и «база» сверки — большие: на диске этого компьютера в IndexedDB (CAMP_STORE);
   // короткие флаги (_sync, _dirty) — в localStorage, их читают синхронно и при закрытии вкладки
-  const BIGK = new Set([LS, LS_TS, LS_BASE]);
+  const LS_ANC = LS + '_anc';
+  const BIGK = new Set([LS, LS_TS, LS_BASE, LS_ANC]);
+  // «предок» каждой своей неотправленной правки: какой была запись в облаке, когда её начали менять здесь.
+  // При входе после работы без связи по нему видно, какие поля менял этот компьютер, а какие — другие:
+  // сливаются поля (и списки), а не «своя запись целиком поверх чужой»
+  let ANC = new Map();
   let lsWarned = false;
   const lsGet = (k) => { if (BIGK.has(k)) return CAMP_STORE.get(k); try { return localStorage.getItem(k); } catch (e) { return null; } };
   const lsSet = (k, v) => {
@@ -112,6 +122,8 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
     // ещё не дошедшее до облака — в «базе» прежняя версия: при входе после сбоя оно отправится снова
     INFLIGHT.forEach((was, k) => { const i = k.indexOf('\u0001'), t = k.slice(0, i), id = k.slice(i + 1), m = o[t] || (o[t] = {}); if (was === undefined) delete m[id]; else m[id] = hsh(was); });
     lsSet(LS_BASE, JSON.stringify(o));
+    ANC.forEach((_, k) => { const i = k.indexOf('\u0001'), t = k.slice(0, i), id = k.slice(i + 1); if ((SNAP[t] && SNAP[t].get(id)) === (LOCAL[t] && LOCAL[t].get(id))) ANC.delete(k); });
+    lsSet(LS_ANC, JSON.stringify([...ANC]));
   };
   const persist = () => { clearTimeout(persistTimer); persistTimer = null; lsSet(LS, JSON.stringify(DB)); lsSet(LS_TS, JSON.stringify(TS)); if (ready) saveBase(); };
   // при потоке изменений из облака (кто-то загрузил ADR) сохраняем на диск один раз, а не на каждую строку
@@ -177,7 +189,20 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
   // справочник (5000+ записей) не пересчитываем при каждой отправке: он меняется только целиком (новый массив)
   let stStaff = null, stStaffS = '';
   function stabStaff() { if (stStaff !== DB.staff) { stStaff = DB.staff; stStaffS = stab({ v: DB.staff }); } return stStaffS; }
+  // номер записи из облака попадает в кнопки страницы (onclick="…(номер)"). Номер с кавычками, скобками, < > —
+  // это попытка внедрить код (писать в облако может любой вошедший): такую запись не принимаем и сообщаем
+  const ID_BAD = /['"<>`\\;(){}\n\r&]/;
+  let badN = 0;
+  function idBad(t, id, data) {
+    const v = [id, data && data.id, data && data.key].filter((x) => x != null).map(String);
+    if (!v.some((x) => ID_BAD.test(x) || x.length > 120)) return false;
+    badN++;
+    try { if (window.uiErrPush) uiErrPush('sync', 'Отклонена запись с недопустимым номером: ' + T(t) + ' / ' + String(id).slice(0, 60)); } catch (e) {}
+    if (badN === 1) CAMP_STORE.note('err', '⚠ Из облака пришла запись с недопустимым номером (' + T(t) + ') — она не принята. Сообщите администратору: возможна попытка внедрить код.');
+    return true;
+  }
   function dbPut(t, id, data) {
+    if (idBad(t, id, data)) return;
     if (OBJ[t]) (DB[OBJ[t]] = DB[OBJ[t]] || {})[id] = data;
     else if (t === 'kv') {
       if (id === 'rating' && avail.rates) return;
@@ -238,7 +263,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
         window.__histNew = [];
       }
       const cur = rowsOf(t), prev = LOCAL[t] || new Map();
-      cur.forEach((j, id) => { if (prev.get(id) !== j) { ch.push([t, id, j]); PEER.delete(K(t, id)); if (!SOCIAL.has(t) && !(t === 'kv' && id === 'hist')) auto.push([t, id, prev.get(id), j]); } });
+      cur.forEach((j, id) => { if (prev.get(id) !== j) { ch.push([t, id, j]); PEER.delete(K(t, id)); if (ready && !ANC.has(K(t, id))) ANC.set(K(t, id), SNAP[t] && SNAP[t].has(id) ? SNAP[t].get(id) : null); if (!SOCIAL.has(t) && !(t === 'kv' && id === 'hist')) auto.push([t, id, prev.get(id), j]); } });
       if (!NODEL.has(t)) prev.forEach((j, id) => { if (!cur.has(id)) { ch.push([t, id, null]); PEER.delete(K(t, id)); if (!SOCIAL.has(t)) auto.push([t, id, j, null]); } });
       LOCAL[t] = cur;
     });
@@ -377,11 +402,17 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
   // знало от нас. Поле, которое меняли только мы, остаётся нашим; только они — берётся их; меняли оба — побеждает
   // более поздняя правка (наша неотправленная — позже пришедшей, наша уже отправленная — раньше).
   const sv = (x) => (x === undefined ? '\u0000' : stab(x));
+  const arrPrim = (a) => Array.isArray(a) && a.every((x) => x === null || typeof x !== 'object');
   function mergeRec(base, mine, theirs, sent) {
     const o = {}, keys = new Set([...Object.keys(base || {}), ...Object.keys(mine || {}), ...Object.keys(theirs || {})]);
     keys.forEach((f) => {
       const A = sv(base && base[f]), M = sv(mine[f]), Th = sv(theirs[f]), P = sv(sent && sent[f]);
-      const v = Th === A ? mine[f] : M === A || M === Th || M === P ? theirs[f] : mine[f];
+      let v = Th === A ? mine[f] : M === A || M === Th || M === P ? theirs[f] : mine[f];
+      // оба изменили один и тот же список (компании, департаменты): свои добавления и удаления — поверх чужих
+      if (M !== A && Th !== A && M !== Th && arrPrim(mine[f]) && arrPrim(theirs[f]) && (base == null || base[f] == null || arrPrim(base[f]))) {
+        const b0 = (base && base[f]) || [], add = mine[f].filter((x) => !b0.includes(x)), del = b0.filter((x) => !mine[f].includes(x));
+        v = theirs[f].filter((x) => !del.includes(x)).concat(add.filter((x) => !theirs[f].includes(x)));
+      }
       if (v !== undefined) o[f] = v;
     });
     return o;
@@ -483,13 +514,17 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
     SNAP = {};
     let n = 0, base = null;
     try { base = JSON.parse(lsGet(LS_BASE) || 'null'); } catch (e) { base = null; }
+    // хоть одна таблица вернула записи — значит, чтение работает, и пустой ответ таблицы значит «в облаке всё удалили»
+    const reads = TABLES.some((t) => avail[t] && t !== 'kv' && ((ids[t] && ids[t] !== 'all' && ids[t].size) || ch[t].length));
     TABLES.forEach((t) => {
       if (!avail[t]) return;
       if (ids[t] === 'all') ids[t] = new Set(ch[t].map((r) => r.id));
+      // таблица только что появилась: основа — то, что в облаке; своё (сделанное без неё) уйдёт как неотправленное
+      if (NAP.has(t)) { SNAP[t] = new Map(); ch[t].forEach((r) => { seen(t, r.updated_at); SNAP[t].set(r.id, stab(r.data)); dbPut(t, r.id, r.data); n++; }); return; }
       const snap = (SNAP[t] = rowsOf(t));
       // история: облако знает только то, что было в нём при прошлой сверке; остальное своё — отправить
       if (t === 'hist') { const B = (base && base.hist) || {}; snap.forEach((_, id) => { if (B[id] === undefined) snap.delete(id); }); }
-      if (ids[t] && t !== 'kv' && ids[t].size) snap.forEach   /* пустой ответ — не повод стереть всё локально */((_, id) => { if (!ids[t].has(id)) { snap.delete(id); dbRemove(t, id); n++; } });
+      if (ids[t] && t !== 'kv' && (ids[t].size || reads)) snap.forEach   /* пустой ответ при пустом облаке вообще — не повод стереть всё */((_, id) => { if (!ids[t].has(id)) { snap.delete(id); dbRemove(t, id); n++; } });
       ch[t].forEach((r) => {
         seen(t, r.updated_at);
         if (t === 'kv' && r.id === 'rating' && avail.rates) return;
@@ -506,7 +541,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
       SNAP[t] = new Map(raw[t].map((r) => [r.id, stab(r.data)]));
       if (mode === 'replace') {
         if (OBJ[t]) { if (t !== 'rates' || avail.rates) DB[OBJ[t]] = {}; }
-        else if (!NODEL.has(t) && avail[t] !== false) { DB[t] = []; if (t === 'people') DB.left = []; }   // таблицы нет в базе — своё не стираем
+        else if (!NODEL.has(t) && avail[t] !== false && !NAP.has(t)) { DB[t] = []; if (t === 'people') DB.left = []; }   // таблицы нет (или только появилась) — своё не стираем
       }
       raw[t].forEach((r) => {
         if (mode === 'merge') {                                   // локальные данные главнее: добавляем только то, чего нет
@@ -518,6 +553,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
   }
   // вход с неотправленными изменениями: облако — основа, поверх — только то, что этот компьютер действительно менял
   function merge3(raw) {
+    try { const d = new Map(JSON.parse(lsGet(LS_ANC) || '[]')); ANC.forEach((v, k) => d.set(k, v)); ANC = d; } catch (e) {}   // с диска (после перезагрузки) + в памяти
     let base = null;
     try { base = JSON.parse(lsGet(LS_BASE) || 'null'); } catch (e) { base = null; }
     if (!base) { console.warn('sync: нет сведений о прошлой синхронизации — берём данные облака'); applyCloud(raw, 'replace'); return false; }
@@ -527,7 +563,13 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
     let mine = 0, gone = 0;
     TABLES.forEach((t) => {
       const B = base[t] || {}, L = local[t], C = SNAP[t];
-      L.forEach((j, id) => { if (B[id] !== hsh(j) && C.get(id) !== j) { dbPut(t, id, JSON.parse(j)); mine++; } });   // изменено или добавлено здесь
+      L.forEach((j, id) => {                                    // изменено или добавлено здесь
+        if (B[id] === hsh(j) || C.get(id) === j) return;
+        const a = ANC.get(K(t, id)), c = C.get(id);
+        // другой компьютер за это время тоже менял запись — сливаем по полям; иначе — своя версия
+        const v = a && c !== undefined && c !== a ? mergeRec(JSON.parse(a), JSON.parse(j), JSON.parse(c), null) : JSON.parse(j);
+        dbPut(t, id, v); mine++;
+      });
       if (!NODEL.has(t)) Object.keys(B).forEach((id) => { if (!L.has(id) && C.has(id)) { dbRemove(t, id); gone++; } });  // удалено здесь
     });
     console.info('sync: свои изменения —', mine, ', свои удаления —', gone);
@@ -560,6 +602,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
   async function bootRun(silent) {
     badge('load');
     await storeReady();
+    naLoad();
     await loadAdmins();
     loadNotice();
     const localHas0 = (DB.people && DB.people.length) || Object.keys(DB.rooms || {}).length;
@@ -569,7 +612,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
         lastPullAt = new Date().toISOString();
         computeRole();
         resyncLocal(); PRE.clear();
-        ready = true; persist(); notify(); subscribe(); badge('ok');
+        ready = true; persist(); naSave(); notify(); subscribe(); badge('ok');
         if (ownPending().length) schedulePush();      // своё, чего нет в облаке (например, история до создания её таблицы)
         return true;
       } catch (e) { console.warn('sync: быстрый вход не удался, загружаем всё', e); }
@@ -619,16 +662,22 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
     computeRole();
     resyncLocal();
     lastPullAt = new Date().toISOString();
-    ready = true; lsSet(LS_SYNC, '1'); persist(); notify();
+    ready = true; lsSet(LS_SYNC, '1'); persist(); naSave(); notify();
     subscribe();
     if (push) sbPush(); else if (ownPending().length) schedulePush(); else badge('ok');
     return true;
   }
+  // подписка на изменения: на таблицы, которые есть в облаке. Появилась новая (выполнили supabase/keys.sql) —
+  // канал пересоздаётся, и её записи с других компьютеров приходят сразу, без перезагрузки страницы
+  let chan = null, subT = '';
   function subscribe() {
-    if (subscribed) return;
-    subscribed = true;
-    if (window.actSync) setTimeout(actSync, 0);
-    const ch = sb.channel(CAMP.id + '-sync');
+    const want = TABLES.filter((t) => avail[t]).join(',');
+    if (subscribed && want === subT) return;
+    if (chan) { try { sb.removeChannel(chan); } catch (e) {} chan = null; }
+    const first = !subscribed;
+    subscribed = true; subT = want;
+    if (first && window.actSync) setTimeout(actSync, 0);
+    const ch = (chan = sb.channel(CAMP.id + '-sync' + (first ? '' : '-' + Date.now())));
     TABLES.filter((t) => avail[t]).forEach((t) => ch.on('postgres_changes', { event: '*', schema: 'public', table: T(t) }, (p) => onRemote(t, p)));
     // список активных сотрудников, загруженный в другом городке: только его описание (~act:m)
     CAMP_LIST.filter((c) => c.id !== CAMP.id).forEach((c) => ch.on('postgres_changes', { event: '*', schema: 'public', table: c.prefix + 'kv', filter: 'id=eq.~act:m' }, (p) => { if (p.new && p.new.id === '~act:m' && window.actSync) actSync(); }));
@@ -906,7 +955,18 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
     // без прощания) — отправляем сами. Только при живой связи: иначе своя копия может быть неполной.
     if (live && ready) { let took = 0; PEER.forEach((at, k) => { if (now - at > 30000) { PEER.delete(k); took++; } }); if (took) schedulePush(); }
     if (ready && (pushFailed || lsGet(LS_DIRTY) === '1') && !pushing && !pushTimer) doPush();
+    // своё, чего нет в облаке (например, после слияния с правками другого компьютера) — отправить, а не держать молча
+    else if (live && ready && !pushing && !pushTimer && ownPending().length) schedulePush();
   }, 15000);
+  // таблицы, которой нет в облаке (журнал ключей до supabase/keys.sql), — раз в минуту проверяем: появилась —
+  // вход заново (записи этого компьютера уйдут в облако, предупреждение на странице исчезнет)
+  setInterval(async () => {
+    if (!ready || booting || !sb) return;
+    const miss = TABLES.filter((t) => avail[t] === false);
+    for (const t of miss) {
+      try { const { error } = await sb.from(T(t)).select('id').limit(1); if (!error) { console.info('sync: таблица ' + T(t) + ' появилась в облаке'); CAMP_STORE.note('info', 'В облаке появилась таблица ' + T(t) + ' — подключаю'); boot(true); return; } } catch (e) {}
+    }
+  }, 60000);
 
   async function start() {
     if (!window.supabase) return badge('err', 'не загрузилась библиотека Supabase');
