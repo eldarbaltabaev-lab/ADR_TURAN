@@ -79,6 +79,10 @@ const H = require('./harness');
   t = await H.dlg(e, true); await pr; await H.settle(e, 300);
   r = await e.evaluate(() => { const x = DB.keys.find((y) => y.emp === '771501'); return { back: !!x.back, out: !DB.people.some((y) => y.emp === '771501'), done: DB.enc.find((y) => y.emp === '771501').done }; });
   H.check('«Уехал»: окно ключей, галочка «сдал» — ключ возвращён, выселен', /не вернул ключи/.test(t) && r.back && r.out && r.done, JSON.stringify(r));
+  await e.evaluate((id) => undo(id), eid); await H.settle(e, 300);
+  r = await e.evaluate(() => { const x = DB.keys.find((y) => y.emp === '771501'); return { back: !!x.back, in: DB.people.some((y) => y.emp === '771501') }; });
+  H.check('«Отменить» отметку «уехал» — жилец вернулся и ключ снова на руках', !r.back && r.in, JSON.stringify(r));
+  await e.evaluate((id) => { const x = DB.keys.find((y) => y.emp === '771501'); x.back = new Date().toISOString(); save(); }, eid);   // дальше сценарий — как будто сдал
   await e.close();
 
   H.section('Возврат, срок', 'turan');

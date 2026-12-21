@@ -315,21 +315,33 @@ async function depart(id) {
   if (who && uiKeysOf(DB, who).length) { k = await uiKeysAsk(DB, who, 'Отметить «уехал»'); if (!k) return; }
   mut(() => {
     const e = DB.enc.find((x) => x.id == id), p = residentFor(e);
-    if (k && k.back) log('Ключ возвращён', `${k.L.filter((r) => r.back).map(uiKeyWhat).join(', ')} ← ${full(e)} (при выезде)`);
-    if (k && k.left) log('Выехал, не вернув ключ', `${full(e)}: ${k.L.filter((r) => !r.back).map(uiKeyWhat).join(', ')}`);
     if (p) {
       const [b, r] = p.key.split('|');
       e.snap = p; e.block = b; e.room = r;
       uiGone(DB, p);
       log('Выселение (Enclosement)', `${full(e)} из ${p.key}`);
+      keysLog(e, k);
       toast((k && k.left ? '⚠ Уехал, не вернув ключи (запись в журнале «Ключи») · ' : '') + 'Выселен из ' + kd(p.key));
-    } else toast((k && k.left ? '⚠ Уехал, не вернув ключи · ' : '') + 'Отмечен (в проживании не найден)');
+    } else { keysLog(e, k); toast((k && k.left ? '⚠ Уехал, не вернув ключи · ' : '') + 'Отмечен (в проживании не найден)'); }
     e.done = true;
   });
+}
+// ответ окна «не вернул ключи» — в журнал ключей и в историю; какие ключи отмечены «сдал» — в записи (e.kb), чтобы «отменить» вернул их
+function keysLog(e, k) {
+  if (!k) return;
+  const got = uiKeysBack(DB, k);
+  if (got.length) e.kb = got.map((r) => r.id);
+  if (k.back) log('Ключ возвращён', `${uiKeysBackT(k)} ← ${full(e)} (при выезде)`);
+  if (k.left) log('Выехал, не вернув ключ', `${full(e)}: ${uiKeysLeftT(k)}`);
 }
 function undo(id) {
   mut(() => {
     const e = DB.enc.find((x) => x.id == id);
+    // отметка «уехал» отменена — ключи, отмеченные тогда «сдал», снова на руках
+    const kb = (e.kb || []).map((i) => (DB.keys || []).find((r) => r.id == i)).filter((r) => r && r.back);
+    kb.forEach((r) => { delete r.back; delete r.bu; });
+    if (kb.length) log('Возврат ключа отменён', `${kb.map(uiKeyWhat).join(', ')} — ${full(e)}`);
+    delete e.kb;
     if (e.type === 'in' && e.pid) DB.people = DB.people.filter((p) => p.id !== e.pid);
     if (e.type === 'out' && e.snap && !DB.people.some((p) => p.id === e.snap.id)) { uiUngone(DB, e.snap.id); DB.people.push(e.snap); }
     e.done = false; delete e.pid; delete e.snap;

@@ -460,9 +460,18 @@ const uiBlkFor = (db, who) => { const r = Object.values(db.rooms || {}).find((r)
 //   note — примечание, back/bu — когда и кто принял обратно }
 // «Выехал и не вернул»: при выдаче жил в городке (key), а теперь не живёт ни в одной комнате, ключ не сдан.
 const uiKeysOn = (db) => (db.keys || []).filter((r) => !r.back);
-const uiKeysOf = (db, who) => (who ? uiKeysOn(db).filter((r) => uiSamePerson(r, who)) : []);
-const uiKeyLate = (r) => !!(r && !r.back && r.to && r.to < uiOpDay());
-const uiKeyGone = (db, r) => !!(r && !r.back && r.key && !(db.people || []).some((p) => uiSamePerson(p, r)));
+// чей ключ: таб. № есть у обоих — по номеру; номер только у одного — разные люди (однофамилец);
+// номера нет ни у кого (подрядчик) — по ФИО. Так ключ не «прилипает» ко всем однофамильцам
+function uiKeyIs(r, p) {
+  if (!r || !p) return false;
+  const er = uiEmpN(r.emp), ep = uiEmpN(p.emp);
+  if (er || ep) return !!er && er === ep;
+  const k = uiNmK(r); return !!k && k === uiNmK(p);
+}
+const uiKeysOf = (db, who) => (who ? uiKeysOn(db).filter((r) => uiKeyIs(r, who)) : []);
+// срок — календарная дата: «до 20.12» значит весь день 20.12, даже если рабочий день уже перешёл на завтра
+const uiKeyLate = (r) => !!(r && !r.back && r.to && r.to < uiIso(new Date()));
+const uiKeyGone = (db, r) => !!(r && !r.back && r.key && !(db.people || []).some((p) => uiKeyIs(r, p)));
 const uiKeyWho = (r) => [r.name, r.sur].filter(Boolean).join(' ') || (r.emp ? 'таб. ' + r.emp : '—');
 const uiKeyWhat = (r) => (r.what || 'ключ') + (+r.n > 1 ? ' × ' + r.n : '');
 // проблемные: выехали и не вернули, срок вышел
@@ -472,11 +481,12 @@ function uiKeyChip(db, who) {
   const L = uiKeysOf(db, who);
   return L.length ? `<span class="c r" title="Не сданы: ${uiEsc(L.map(uiKeyWhat).join(', '))}">🔑 не сдал ключ${L.length > 1 ? 'и (' + L.length + ')' : ''}</span>` : '';
 }
-// выселение: у человека есть несданные ключи — спросить. Отмеченные «сдал» закрываются, остальные остаются
-// в журнале как «выехал и не вернул» (видно на дашборде и на странице «Ключи»). false — выселение отменено
+// выселение: у человека есть несданные ключи — спросить. Окно ничего не меняет само: возвращает ответ
+// { ids — отмеченные «сдал», L — все его ключи }, а записывает его uiKeysBack — вместе с выселением.
+// Так отмена (в том числе на втором человеке группового выселения) ничего не оставляет. false — отменено
 async function uiKeysAsk(db, who, act) {
   const L = uiKeysOf(db, who);
-  if (!L.length) return true;
+  if (!L.length) return { ids: [], back: 0, left: 0, L };
   const ok = await uiDialog({
     title: '🔑 Сотрудник не вернул ключи',
     body: `<p><b>${uiEsc(uiKeyWho(who))}</b>${who.emp ? ' · таб. ' + uiEsc(who.emp) : ''} — ключи по журналу ещё у него:</p>
@@ -486,11 +496,18 @@ async function uiKeysAsk(db, who, act) {
     ok: act || 'Выселить', danger: true,
   });
   if (!ok) return false;
-  const V = uiDialog.vals || {}, at = new Date().toISOString(), u = window.sbEmail || '';
-  let back = 0;
-  L.forEach((r, i) => { if (V['kya-' + i]) { r.back = at; r.bu = u; back++; } });   // галочка «сдал» (uiDialog.vals: у галочки — отмечена или пусто)
-  return { back, left: L.length - back, L };
+  const V = uiDialog.vals || {}, ids = L.filter((r, i) => V['kya-' + i]).map((r) => r.id);   // галочка «сдал»
+  return { ids, back: ids.length, left: L.length - ids.length, L };
 }
+// записать ответ окна: отмеченные закрыть. Запись ищется заново по номеру — если пока окно было открыто,
+// её обновил другой компьютер, отметка ляжет на свежую запись, а не на устаревшую копию
+function uiKeysBack(db, k, at) {
+  if (!k || !k.ids || !k.ids.length) return [];
+  const t = at || new Date().toISOString(), u = window.sbEmail || '';
+  return k.ids.map((id) => (db.keys || []).find((r) => r.id == id)).filter((r) => r && !r.back).map((r) => { r.back = t; r.bu = u; return r; });
+}
+const uiKeysBackT = (k) => (k && k.L ? k.L.filter((r) => k.ids.some((id) => id == r.id)).map(uiKeyWhat).join(', ') : '');
+const uiKeysLeftT = (k) => (k && k.L ? k.L.filter((r) => !k.ids.some((id) => id == r.id)).map(uiKeyWhat).join(', ') : '');
 function uiPrep(text) {
   const raw = String(text || '').toLowerCase();
   return { raw, W: raw.split(/[\s,.;:()«»"'\/|-]+/).filter(Boolean).map(uiNrm).filter(Boolean) };
@@ -691,12 +708,12 @@ function uiLog(a, d, soc) {
 
 // Автоописание: правка, для которой у действия нет своей записи в истории, всё равно попадает в историю —
 // sync.js передаёт сюда изменённые записи (таблица, номер, было, стало).
-const HIST_T = { rooms: 'комната', people: 'проживающий', assign: 'закрепление', book: 'бронь', enc: 'Enclosement', rates: 'оценка рейтинга' };
-const HIST_TM = { rooms: 'комнаты', people: 'проживающие', assign: 'закрепления', book: 'брони', enc: 'Enclosement', rates: 'рейтинг' };
-const HIST_ADD = { rooms: 'добавлена комната', people: 'добавлен проживающий', assign: 'добавлено закрепление:', book: 'добавлена бронь:', enc: 'добавлена запись Enclosement:', rates: 'поставлена оценка:' };
-const HIST_DEL = { rooms: 'удалена комната', people: 'удалён проживающий', assign: 'удалено закрепление:', book: 'удалена бронь:', enc: 'удалена запись Enclosement:', rates: 'сброшена оценка:' };
+const HIST_T = { rooms: 'комната', people: 'проживающий', assign: 'закрепление', book: 'бронь', enc: 'Enclosement', rates: 'оценка рейтинга', keys: 'ключ' };
+const HIST_TM = { rooms: 'комнаты', people: 'проживающие', assign: 'закрепления', book: 'брони', enc: 'Enclosement', rates: 'рейтинг', keys: 'журнал ключей' };
+const HIST_ADD = { rooms: 'добавлена комната', people: 'добавлен проживающий', assign: 'добавлено закрепление:', book: 'добавлена бронь:', enc: 'добавлена запись Enclosement:', rates: 'поставлена оценка:', keys: 'выдан ключ:' };
+const HIST_DEL = { rooms: 'удалена комната', people: 'удалён проживающий', assign: 'удалено закрепление:', book: 'удалена бронь:', enc: 'удалена запись Enclosement:', rates: 'сброшена оценка:', keys: 'удалена запись о ключе:' };
 const HIST_KV = { depts: 'Департаменты', companies: 'Компании', rating: 'Рейтинг', roles: 'Пользователи и доступ', prof: 'Ротация и смена сотрудников', staff: 'Справочник сотрудников', repDay: 'Рабочий день (закрытие отчёта)', histCut: 'Архив истории' };
-const HIST_F = { cp: 'скопировано', st: 'Состояние', key: 'комната', name: 'имя', sur: 'фамилия', emp: 'таб. №', comp: 'компания', dept: 'департамент', wk: 'смена', shift: 'вахта', in: 'заезд', out: 'выезд', rot: 'ротация', cmt: 'комментарий', gone: 'выселен', from: 'с', to: 'по', done: 'отмечен', time: 'время', block: 'блок', room: 'комната', vg: 'ВГ', vgRoom: 'комната в ВГ', s: 'оценка', note: 'примечание', type: 'тип', date: 'дата', n: '№', third: 'третьим', b: 'блок', f: 'этаж', cap: 'мест', st: 'состояние' };
+const HIST_F = { cp: 'скопировано', st: 'Состояние', key: 'комната', name: 'имя', sur: 'фамилия', emp: 'таб. №', comp: 'компания', dept: 'департамент', wk: 'смена', shift: 'вахта', in: 'заезд', out: 'выезд', rot: 'ротация', cmt: 'комментарий', gone: 'выселен', from: 'с', to: 'по', done: 'отмечен', time: 'время', block: 'блок', room: 'комната', vg: 'ВГ', vgRoom: 'комната в ВГ', s: 'оценка', note: 'примечание', type: 'тип', date: 'дата', n: '№', third: 'третьим', b: 'блок', f: 'этаж', cap: 'мест', st: 'состояние', what: 'ключ', rk: 'ключ от комнаты', back: 'возвращён', bu: 'принял' };
 const HIST_SKIP = new Set(['id', 'at', 'upd', 'ts', 'snap', 'src', 'by', 'doneBy', 'mvFrom', 'mvAt']);
 function uiHistVal(v) {
   if (v === undefined || v === null || v === '') return '—';
