@@ -778,7 +778,7 @@ const pastDay = () => (S.day && S.day < today() ? S.day : '');
 function setDay(v) { S.day = v && v < today() ? v : ''; pDashboard(); }
 function dayBar() {
   const D = pastDay(), T = today(), d = D || T;
-  const lim = uiAddDays(T, -10), ck = uiClockDay(), lag = ck > T ? ck : '', cal = uiIso(new Date()), ahead = T > uiAddDays(cal, 1);
+  const lim = uiAddDays(T, -10), ck = uiClockDay(), FZ = uiFrozen(), lag = !FZ && ck > T ? ck : '', cal = uiIso(new Date()), ahead = !FZ && T > uiAddDays(cal, 1);
   return `<div class="card tight daybar${D ? ' past' : ''}"><div class="row" style="margin:0">
     <b>Рабочий день</b>
     <button class="b g s ic ro-ok" title="Предыдущий день" onclick="setDay(uiAddDays('${d}',-1))" ${d <= lim ? 'disabled' : ''}>${ico('left', 'sm')}</button>
@@ -787,17 +787,19 @@ function dayBar() {
     <span class="mu">${uiDayRange(d)}</span>
     ${D ? `<span class="c y">Данные на ${uiHm(uiCut(D))} — заехавшие позже не учтены</span><button class="b s ro-ok" onclick="setDay('')">Сегодня</button>`
       : ahead ? `<span class="c r" title="Отчёт закрывали несколько раз подряд — рабочий день ушёл вперёд">Рабочий день ${uiFdy(T).slice(0, 5)} — впереди календаря (сегодня ${uiFdy(cal).slice(0, 5)})</span>${window.sbRole === 'viewer' ? '' : `<button class="b s p" onclick="repDayFix()">Исправить рабочий день</button>`}`
+      : FZ ? `<span class="c y fz-chip" title="Владелец заморозил отчёты: «Закрыть отчёт» и выгрузка ADR недоступны, рабочий день — по календарю">Отчёты заморожены</span>`
       : lag ? `<span class="c r" title="Рабочий день меняется кнопкой «Закрыть отчёт»">Отчёт за ${uiFdy(T).slice(0, 5)} не закрыт — по часам уже ${uiFdy(lag).slice(0, 5)}</span>`
       : `<span class="c g">текущий</span>`}
-    ${!D && !ahead && window.sbIsAdmin ? `<button class="b g s ic" title="Изменить рабочий день вручную" onclick="repDayFix()">${ico('edit', 'sm')}</button>` : ''}
+    ${!D && !ahead && !FZ && window.sbIsAdmin ? `<button class="b g s ic" title="Изменить рабочий день вручную" onclick="repDayFix()">${ico('edit', 'sm')}</button>` : ''}
     <button class="b s ro-ok" style="margin-left:auto" onclick="exportDashboard()">${ico('down', 'sm')}ADR за ${uiFdy(d).slice(0, 5)}</button>
-    ${D ? '' : `<button class="b s p" onclick="closeReport()" title="Скачать ADR и Enclosement за день и перейти на следующий рабочий день у всех в городке">${ico('check', 'sm')}Закрыть отчёт за ${uiFdy(T).slice(0, 5)}</button>`}
+    ${D || FZ ? '' : `<button class="b s p" onclick="closeReport()" title="Скачать ADR и Enclosement за день и перейти на следующий рабочий день у всех в городке">${ico('check', 'sm')}Закрыть отчёт за ${uiFdy(T).slice(0, 5)}</button>`}
   </div></div>`;
 }
 // «Закрыть отчёт»: у ответственного скачиваются ADR и Enclosement за рабочий день, затем рабочий день
 // становится следующим — у всех компьютеров городка сразу (kv 'repDay'), без скачивания файлов у них.
 async function closeReport() {
   if (window.sbRole === 'viewer') return toast('Режим просмотра: закрыть отчёт нельзя');
+  if (uiFrozenStop('Закрытие отчёта')) return;
   const cal = uiIso(new Date());
   if (today() > cal) {                       // день ещё не наступил: повторное нажатие не уводит рабочий день вперёд
     const r = DB.repDay || {}, at = r.closed && r.closed[uiAddDays(today(), -1)];
@@ -1273,12 +1275,13 @@ async function exportADR(rooms, tag, day) {
   }
 }
 function exportDashboard() {
+  if (uiFrozenStop('Выгрузка отчёта ADR')) return;
   const f = !!(S.dashDept.trim() || S.dashBlk || S.dashComp || S.dashEmpty);
   const D = pastDay() || today();
   if (!f) return exportADR(null, '', D);
   return exportADR(dashScope(), [S.dashDept.trim(), S.dashComp, S.dashBlk, S.dashEmpty ? 'empty' : ''].filter(Boolean).join(' '), D);
 }
-function report() { return exportADR(); }
+function report() { if (uiFrozenStop('Выгрузка отчёта ADR')) return; return exportADR(); }
 
 // ───────── БЛОКИ ─────────
 // Колонки блока. Туран — по этажам. Где этажей нет — комнаты по номерам, поровну в 2 ряда (25 комнат + №0 → 13 и 13).
@@ -5281,3 +5284,5 @@ CAMP_STORE.ready.then(() => {
 // адрес сменили вручную или кнопками «Назад» / «Вперёд» (записи истории от pushState приходят как popstate)
 const onAddr = () => { const h = location.hash.slice(1); if (h && h !== S.page) go(h); };
 window.addEventListener('hashchange', onAddr); window.addEventListener('popstate', onAddr);
+// заморозка отчётов изменилась (кабинет владельца → sync.js): рабочий день мог смениться — перерисовать
+window.onFreeze = () => { if (typeof DB !== 'undefined' && DB) { S.day = ''; go(S.page); } };

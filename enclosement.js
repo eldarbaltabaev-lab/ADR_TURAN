@@ -581,7 +581,7 @@ async function clearDay() {
   mut(() => { DB.enc = DB.enc.filter((e) => e.date !== S.date); log('Очистка Enclosement', `${S.date}: удалено ${L.length}`); });
   toast('Очищено');
 }
-function report() { return uiEncReport(DB, S.date); }
+function report() { if (uiFrozenStop('Отчёт Enclosement')) return; return uiEncReport(DB, S.date); }
 
 // ───────── ПЕЧАТЬ: листы для подписи — точь-в-точь по шаблонам ресепшена ─────────
 // Лист 1 — все, кроме Eurasia Service Solutions (EUSS): прибытие — «Акт приема-передачи ключей», отправление — «Жөнелту».
@@ -1058,3 +1058,5 @@ CAMP_STORE.ready.then(() => { DB = null; load(); S.date = S.tf = S.tt = encT = t
     const s = document.createElement('script'); s.src = src.replace(/enclosement\.js/, 'euss.js'); s.onload = () => render(); document.head.appendChild(s);
   });
 })();
+// заморозка отчётов изменилась (кабинет владельца → sync.js): рабочий день мог смениться — перерисовать
+window.onFreeze = () => { if (typeof DB !== 'undefined' && DB) { encDayCheck(); render(); } };

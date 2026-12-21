@@ -173,7 +173,8 @@
     if (aNo.length) add('warn', 'Закрепления в несуществующих комнатах: ' + aNo.length, '', aNo.map((a) => ({ html: `<b>${esc(kd(a.key))}</b> · ${esc(nm(a))}`, fix: [del(a, 'assign')] })));
     // рабочий день и импорты
     const lag = days(today, iso(new Date()));
-    if (lag > 1) add('warn', 'Отчёт дня не закрывают ' + lag + ' дн.', 'Рабочий день городка — ' + fdy(today) + '. Его закрывают кнопкой «Закрыть отчёт» на дашборде.');
+    if (frozen()) add('ok', 'Рабочий день: ' + fdy(today) + ' (отчёты заморожены — по календарю)');
+    else if (lag > 1) add('warn', 'Отчёт дня не закрывают ' + lag + ' дн.', 'Рабочий день городка — ' + fdy(today) + '. Его закрывают кнопкой «Закрыть отчёт» на дашборде.');
     else add('ok', 'Рабочий день: ' + fdy(today));
     const imp = D.hist.find((h) => /^Импорт ADR/i.test(h.a || ''));
     if (nR && imp) { const n = days(imp.at.slice(0, 10), iso(new Date())); add(n > 7 ? 'warn' : 'ok', 'Последний импорт ADR: ' + ago(imp.at), esc(String(imp.d || '').slice(0, 140)) + ' — ' + esc(imp.u || '')); }
@@ -226,15 +227,24 @@
     try { const { data, error } = await sb.rpc('owner_server'); if (error) throw error; return data || {}; }
     catch (e) { return { err: missingF(e) ? 'NOFN' : e.message || 'ошибка' }; }
   }
-  async function loadNotice() {
-    try { const { data, error } = await sb.from('sys').select('id,data,updated_at').eq('id', 'notice'); if (error) throw error; return { v: (data && data[0] && data[0].data) || null }; }
+  async function loadSys(id) {
+    try { const { data, error } = await sb.from('sys').select('id,data,updated_at').eq('id', id); if (error) throw error; return { v: (data && data[0] && data[0].data) || null }; }
     catch (e) { return { err: missingT(e) ? 'NOTABLE' : e.message }; }
+  }
+  const loadNotice = () => loadSys('notice'), loadFreeze = () => loadSys('freeze');
+  const frozen = () => !!(O.freeze && O.freeze.v && O.freeze.v.on);
+  function opDay(D) {
+    const r = D.kv.repDay && D.kv.repDay.v, f = O.freeze && O.freeze.v, cal = iso(new Date());
+    if (f && f.on) return cal;
+    if (f && f.d && !(r && r.d && r.d >= f.d)) return f.d > cal ? cal : f.d;
+    return (r && r.d) || cal;
   }
   async function run() {
     if (O.busy) return; O.busy = true; O.err = ''; draw();
     try {
-      const [srv, errs, bk, adm, mem, sv, notice, night, ...cs] = await Promise.all([loadSrv(), loadErrs(), loadBk(), loadAdm(), loadMem(), loadSv(), loadNotice(), loadNight(), ...CAMPS.map(loadCamp)]);
-      Object.assign(O, { srv, errs, bk, adm, mem, sv, notice, night });
+      const [srv, errs, bk, adm, mem, sv, notice, night, freeze, ...cs] = await Promise.all([loadSrv(), loadErrs(), loadBk(), loadAdm(), loadMem(), loadSv(), loadNotice(), loadNight(), loadFreeze(), ...CAMPS.map(loadCamp)]);
+      Object.assign(O, { srv, errs, bk, adm, mem, sv, notice, night, freeze });
+      cs.forEach((D) => { if (D && D.kv) D.today = opDay(D); });   // рабочий день — с учётом заморозки (как на сайтах, ui.js uiOpDay)
       if (srv.ping != null) { O.pings.push({ at: new Date().toISOString(), ms: srv.ping }); O.pings = O.pings.slice(-40); } CAMPS.forEach((c, i) => (O.camps[c.id] = cs[i]));
       O.at = new Date().toISOString();
     } catch (e) { O.err = e.message || String(e); }
@@ -261,6 +271,9 @@
     }
     const E = O.errs;
     if (E && E.err === 'NOTABLE') add('warn', 'Журнал ошибок не создан', 'Выполните supabase/owner.sql (таблица errlog) — тогда ошибки со всех компьютеров будут видны здесь');
+    // заморозка отчётов — напоминание на «Обзоре»
+    const FV = O.freeze && O.freeze.v;
+    if (FV && FV.on) add('warn', 'Отчёты заморожены с ' + fdt(FV.at), 'Закрытие отчёта и выгрузка отчётов недоступны во всех городках. Разморозить — «Управление» → «Заморозка отчётов»', [], []);
     // ночная копия вне Supabase (GitHub): не было удачной больше суток — видно на «Обзоре»
     const N = O.night;
     if (N && !N.err) {
@@ -271,7 +284,7 @@
     }
     const B = O.bk;
     if (B && B.err === 'NOTABLE') add('warn', 'Резервных копий нет', 'Выполните supabase/backups.sql');
-    else if (B && B.L) CAMPS.forEach((c) => {
+    else if (B && B.L && !frozen()) CAMPS.forEach((c) => {
       const L = B.L.filter((x) => x.camp === c.id), d = L[0] && L[0].day;
       if (!d) add('warn', `${c.name}: резервных копий нет`, 'Копия сохраняется при «Закрыть отчёт» на дашборде');
       else { const n = days(d, iso(new Date())); add(n > 3 ? 'warn' : 'ok', `${c.name}: последняя копия ${d}`, n > 3 ? 'Отчёт не закрывали ' + n + ' дн. — свежей копии нет' : 'Копий: ' + L.length + ', всего ' + fB(L.reduce((s, x) => s + (x.size || 0), 0))); }
@@ -624,6 +637,7 @@
   function vCtl() {
     const N = (O.notice && O.notice.v) || {}, V = O.sv && !O.sv.err ? O.sv : null, others = [...new Set(((V && V.sessions) || []).map((x) => x.e).filter((e) => e !== me))];
     return `<div class="cards2 own-ctl">
+      ${vFreeze()}
       <div class="card"><h4>Объявление для всех пользователей</h4><div class="mu">Полоса вверху сайта у всех во всех трёх городках («Проживание» и Enclosement). Например: «Сегодня в 18:00 обновление — сохраните работу».</div>
         ${O.notice && O.notice.err ? `<div class="mu" style="color:var(--rd)">${O.notice.err === 'NOTABLE' ? 'Выполните заново supabase/owner.sql (таблица sys).' : esc(O.notice.err)}</div>` : `
         <textarea id="own-nt" rows="3" style="width:100%;margin:10px 0;font:inherit;padding:8px;border:1px solid var(--bd);border-radius:var(--r);background:var(--sf);color:var(--tx)" placeholder="Текст объявления">${esc(N.text || '')}</textarea>
@@ -637,6 +651,29 @@
       ${vBackup()}
     </div>`;
   }
+  // ── заморозка отчётов (sys 'freeze'): пока проект не согласован — «Закрыть отчёт» и выгрузка отчётов
+  // недоступны во всех трёх городках, рабочий день по календарю. Разморозка: d = сегодня — с этого дня работа.
+  function vFreeze() {
+    const F = O.freeze || {}, v = F.v || {};
+    return `<div class="card own-frz"><h4>Заморозка отчётов</h4>
+      <div class="mu">Пока проект не согласован: во всех трёх городках нельзя закрыть отчёт и выгрузить отчёты ADR и Enclosement, не сохраняются копии и сводки дней. Заселение, Enclosement, брони и ключи работают как обычно.</div>
+      ${F.err ? `<div class="mu" style="color:var(--rd)">${F.err === 'NOTABLE' ? 'Выполните заново supabase/owner.sql (таблица sys).' : esc(F.err)}</div>`
+        : v.on ? `<div style="margin:10px 0"><span class="c y">Отчёты заморожены</span> <span class="mu">с ${fdt(v.at)}${v.by ? ' · ' + esc(v.by) : ''}</span></div>
+          <button class="b p" onclick="ownFreeze(false)">Разморозить и начать работу</button>
+          <div class="mu" style="margin-top:6px">Рабочий день во всех городках станет сегодняшним. Затем в каждом городке: «Проживание» → Данные → загрузить свежий файл ADR.</div>`
+        : `<div style="margin:10px 0"><span class="c g">Отчёты работают</span>${v.at ? ` <span class="mu">разморожены ${fdt(v.at)}</span>` : ''}</div>
+          <button class="b" onclick="ownFreeze(true)">Заморозить отчёты</button>`}</div>`;
+  }
+  window.ownFreeze = async (on) => {
+    if (!confirm(on ? 'Заморозить отчёты во всех трёх городках?\n\n«Закрыть отчёт» и выгрузка отчётов станут недоступны, рабочий день — по календарю. Остальное работает как обычно.'
+      : 'Разморозить отчёты?\n\nРабочий день во всех городках станет сегодняшним. Дальше загрузите свежий файл ADR в каждом городке.')) return;
+    const v = on ? { on: true, at: new Date().toISOString(), by: me } : { on: false, at: new Date().toISOString(), by: me, d: iso(new Date()), from: ((O.freeze && O.freeze.v) || {}).at || '' };
+    const { error } = await sb.from('sys').upsert([{ id: 'freeze', data: v }]);
+    if (error) return toast('Не удалось: ' + (missingT(error) ? 'выполните supabase/owner.sql' : error.message));
+    O.freeze = { v }; CAMPS.forEach((c) => { const D = O.camps[c.id]; if (D && D.kv) D.today = opDay(D); });
+    for (const c of CAMPS) await hist(c, on ? 'Отчёты заморожены' : 'Отчёты разморожены', on ? 'владельцем, до согласования' : 'рабочий день с ' + fdy(v.d));
+    toast(on ? 'Отчёты заморожены во всех городках' : 'Отчёты разморожены · рабочий день ' + fdy(v.d)); draw();
+  };
   window.ownNotice = async (on) => {
     const t = (($('#own-nt') || {}).value || '').trim(), lv = ($('#own-nl') || {}).value || 'info';
     if (on && !t) return toast('Напишите текст объявления');
