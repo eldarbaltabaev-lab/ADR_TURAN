@@ -118,6 +118,8 @@ async function computer(browser, srv, name, vp = { width: 1366, height: 860 }) {
     if (u.includes('exceljs') && EXCELJS) return r.fulfill({ body: EXCELJS, contentType: 'text/javascript' });
     r.fulfill({ body: '', contentType: 'text/javascript' });
   });
+  // запуски ночной копии на GitHub (кабинет владельца): srv.ghRuns — список, иначе «ещё не запускалась»
+  await ctx.route(/api\.github\.com/, (r) => r.fulfill({ status: srv.ghRuns === 404 ? 404 : 200, contentType: 'application/json', body: JSON.stringify({ workflow_runs: Array.isArray(srv.ghRuns) ? srv.ghRuns : [] }) }));
   await ctx.exposeBinding('srv', ({ page }, op) => srv.handle(op, page));
   await ctx.exposeBinding('srvSub', ({ page }) => { srv.subs.add({ page }); });
   await ctx.addInitScript(CLIENT);
