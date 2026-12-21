@@ -1,0 +1,41 @@
+name: Ночная копия базы
+
+# Каждую ночь в 02:30 по Алматы (21:30 UTC) — полная копия базы Supabase вне Supabase.
+# Хранится 30 дней в разделе Artifacts этого запуска, зашифрована паролем BACKUP_PASS (репозиторий публичный —
+# без пароля файл не открыть). Секреты: Settings → Secrets and variables → Actions:
+#   SUPABASE_DB_URL — Supabase → Connect → Session pooler (строка с паролем базы), BACKUP_PASS — придумать и сохранить у себя.
+# Запустить вручную: Actions → «Ночная копия базы» → Run workflow. Результат виден в кабинете владельца.
+on:
+  schedule:
+    - cron: '30 21 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Клиент PostgreSQL 17
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-17
+          echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
+      - name: Копия
+        id: dump
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          BACKUP_PASS: ${{ secrets.BACKUP_PASS }}
+          OUT_DIR: ${{ runner.temp }}
+        run: .github/scripts/backup.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: adr-backup
+          path: ${{ steps.dump.outputs.file }}
+          retention-days: 30
+          if-no-files-found: error

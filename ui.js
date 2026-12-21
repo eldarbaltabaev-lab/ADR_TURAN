@@ -317,8 +317,28 @@ function uiClockDay(d) {
 // Сам по часам рабочий день НЕ меняется: только кнопкой «Закрыть отчёт». Пока отчёт ни разу не закрывали — календарная дата.
 function uiOpDay(d) {
   if (d) return uiClockDay(d);
-  const r = uiRep();
-  return r && r.d ? r.d : uiIso(new Date());
+  const r = uiRep(), f = uiFrz(), cal = uiIso(new Date());
+  if (f && f.on) return cal;                                   // отчёты заморожены — день по календарю
+  if (f && f.d && !(r && r.d && r.d >= f.d)) return f.d > cal ? cal : f.d;   // разморозили — работа с дня разморозки
+  return r && r.d ? r.d : cal;
+}
+// ───────── ЗАМОРОЗКА ОТЧЁТОВ ─────────
+// Владелец в своём кабинете («Управление») замораживает отчёты: таблица sys, строка 'freeze' = { on, at, by, d }.
+// Пока on — «Закрыть отчёт» и выгрузка отчётов ADR/Enclosement недоступны, рабочий день идёт по календарю.
+// При разморозке d = день разморозки: с него начинается рабочий день во всех городках (старые закрытия не мешают).
+// Состояние приходит из облака (sync.js) и запоминается на компьютере (localStorage 'adr-freeze') — чтобы при
+// открытии сайта без связи заморозка тоже действовала.
+window.sbFreeze = (() => { try { return JSON.parse(localStorage.getItem('adr-freeze') || 'null'); } catch (e) { return null; } })();
+function uiFrz() { return (typeof window !== 'undefined' && window.sbFreeze) || null; }
+const uiFrozen = () => { const f = uiFrz(); return !!(f && f.on); };
+// what — что пытались сделать («Закрытие отчёта»); true — заморожено, показано объяснение, действие не выполнять
+function uiFrozenStop(what) {
+  if (!uiFrozen()) return false;
+  const f = uiFrz();
+  uiDialog({ title: 'Отчёты заморожены', ok: 'Понятно', cancel: '',
+    body: `<p><b>${uiEsc(what)}</b> сейчас недоступно: отчёты заморожены владельцем${f.at ? ' с ' + uiHm(f.at) : ''} — проект ещё не согласован.</p>
+      <p class="mu">Проживание, Enclosement, брони и ключи работают как обычно. Когда отчёты разморозят, рабочий день станет сегодняшним — загрузите свежий файл ADR и начинайте работу.</p>` });
+  return true;
 }
 // момент закрытия рабочего дня D — как ISO-строка для сравнения с отметками времени:
 // когда отчёт закрыли кнопкой, иначе D 15:00 по местному времени

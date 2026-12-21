@@ -173,7 +173,8 @@
     if (aNo.length) add('warn', 'Закрепления в несуществующих комнатах: ' + aNo.length, '', aNo.map((a) => ({ html: `<b>${esc(kd(a.key))}</b> · ${esc(nm(a))}`, fix: [del(a, 'assign')] })));
     // рабочий день и импорты
     const lag = days(today, iso(new Date()));
-    if (lag > 1) add('warn', 'Отчёт дня не закрывают ' + lag + ' дн.', 'Рабочий день городка — ' + fdy(today) + '. Его закрывают кнопкой «Закрыть отчёт» на дашборде.');
+    if (frozen()) add('ok', 'Рабочий день: ' + fdy(today) + ' (отчёты заморожены — по календарю)');
+    else if (lag > 1) add('warn', 'Отчёт дня не закрывают ' + lag + ' дн.', 'Рабочий день городка — ' + fdy(today) + '. Его закрывают кнопкой «Закрыть отчёт» на дашборде.');
     else add('ok', 'Рабочий день: ' + fdy(today));
     const imp = D.hist.find((h) => /^Импорт ADR/i.test(h.a || ''));
     if (nR && imp) { const n = days(imp.at.slice(0, 10), iso(new Date())); add(n > 7 ? 'warn' : 'ok', 'Последний импорт ADR: ' + ago(imp.at), esc(String(imp.d || '').slice(0, 140)) + ' — ' + esc(imp.u || '')); }
@@ -226,15 +227,24 @@
     try { const { data, error } = await sb.rpc('owner_server'); if (error) throw error; return data || {}; }
     catch (e) { return { err: missingF(e) ? 'NOFN' : e.message || 'ошибка' }; }
   }
-  async function loadNotice() {
-    try { const { data, error } = await sb.from('sys').select('id,data,updated_at').eq('id', 'notice'); if (error) throw error; return { v: (data && data[0] && data[0].data) || null }; }
+  async function loadSys(id) {
+    try { const { data, error } = await sb.from('sys').select('id,data,updated_at').eq('id', id); if (error) throw error; return { v: (data && data[0] && data[0].data) || null }; }
     catch (e) { return { err: missingT(e) ? 'NOTABLE' : e.message }; }
+  }
+  const loadNotice = () => loadSys('notice'), loadFreeze = () => loadSys('freeze');
+  const frozen = () => !!(O.freeze && O.freeze.v && O.freeze.v.on);
+  function opDay(D) {
+    const r = D.kv.repDay && D.kv.repDay.v, f = O.freeze && O.freeze.v, cal = iso(new Date());
+    if (f && f.on) return cal;
+    if (f && f.d && !(r && r.d && r.d >= f.d)) return f.d > cal ? cal : f.d;
+    return (r && r.d) || cal;
   }
   async function run() {
     if (O.busy) return; O.busy = true; O.err = ''; draw();
     try {
-      const [srv, errs, bk, adm, mem, sv, notice, ...cs] = await Promise.all([loadSrv(), loadErrs(), loadBk(), loadAdm(), loadMem(), loadSv(), loadNotice(), ...CAMPS.map(loadCamp)]);
-      Object.assign(O, { srv, errs, bk, adm, mem, sv, notice });
+      const [srv, errs, bk, adm, mem, sv, notice, night, freeze, ...cs] = await Promise.all([loadSrv(), loadErrs(), loadBk(), loadAdm(), loadMem(), loadSv(), loadNotice(), loadNight(), loadFreeze(), ...CAMPS.map(loadCamp)]);
+      Object.assign(O, { srv, errs, bk, adm, mem, sv, notice, night, freeze });
+      cs.forEach((D) => { if (D && D.kv) D.today = opDay(D); });   // рабочий день — с учётом заморозки (как на сайтах, ui.js uiOpDay)
       if (srv.ping != null) { O.pings.push({ at: new Date().toISOString(), ms: srv.ping }); O.pings = O.pings.slice(-40); } CAMPS.forEach((c, i) => (O.camps[c.id] = cs[i]));
       O.at = new Date().toISOString();
     } catch (e) { O.err = e.message || String(e); }
@@ -261,9 +271,20 @@
     }
     const E = O.errs;
     if (E && E.err === 'NOTABLE') add('warn', 'Журнал ошибок не создан', 'Выполните supabase/owner.sql (таблица errlog) — тогда ошибки со всех компьютеров будут видны здесь');
+    // заморозка отчётов — напоминание на «Обзоре»
+    const FV = O.freeze && O.freeze.v;
+    if (FV && FV.on) add('warn', 'Отчёты заморожены с ' + fdt(FV.at), 'Закрытие отчёта и выгрузка отчётов недоступны во всех городках. Разморозить — «Управление» → «Заморозка отчётов»', [], []);
+    // ночная копия вне Supabase (GitHub): не было удачной больше суток — видно на «Обзоре»
+    const N = O.night;
+    if (N && !N.err) {
+      const ok = (N.runs || []).find((x) => x.conclusion === 'success'), last = (N.runs || [])[0];
+      if (!ok) add('warn', 'Ночной копии базы ещё нет', 'Добавьте секреты SUPABASE_DB_URL и BACKUP_PASS в GitHub (README → «Ночная копия») и запустите её вручную', [], []);
+      else if (Date.now() - Date.parse(ok.created_at) > 36 * 3600e3) add('bad', 'Ночная копия базы не делалась больше суток', 'Последняя удачная: ' + fdt(ok.created_at) + (last && last.conclusion !== 'success' ? ' · последний запуск с ошибкой' : ''));
+      else add('ok', 'Ночная копия базы: ' + fdt(ok.created_at), 'Хранится в GitHub (зашифрована), 30 дней');
+    }
     const B = O.bk;
     if (B && B.err === 'NOTABLE') add('warn', 'Резервных копий нет', 'Выполните supabase/backups.sql');
-    else if (B && B.L) CAMPS.forEach((c) => {
+    else if (B && B.L && !frozen()) CAMPS.forEach((c) => {
       const L = B.L.filter((x) => x.camp === c.id), d = L[0] && L[0].day;
       if (!d) add('warn', `${c.name}: резервных копий нет`, 'Копия сохраняется при «Закрыть отчёт» на дашборде');
       else { const n = days(d, iso(new Date())); add(n > 3 ? 'warn' : 'ok', `${c.name}: последняя копия ${d}`, n > 3 ? 'Отчёт не закрывали ' + n + ' дн. — свежей копии нет' : 'Копий: ' + L.length + ', всего ' + fB(L.reduce((s, x) => s + (x.size || 0), 0))); }
@@ -568,10 +589,55 @@
       <div class="card"><h4>Резервные копии: ${B.length}</h4>${O.bk && O.bk.err ? `<div class="mu">${O.bk.err === 'NOTABLE' ? 'Выполните supabase/backups.sql' : esc(O.bk.err)}</div>` : tbl(['Городок', 'Отчёт за', 'Сохранена', 'Кто', 'Размер', ''], B.map((b) => `<tr><td>${CN(b.camp)}</td><td>${fdy(b.day)}</td><td>${fdt(b.updated_at)}</td><td>${esc(b.created_by || '')}</td><td>${b.size ? fB(b.size) : '<span class="mu">сводка</span>'}</td><td>${b.size ? `<button class="b s g" onclick="ownBkGet('${qa(b.id)}')">Скачать</button>` : ''}</td></tr>`).join(''))}</div>`;
   }
 
+  // ── полная копия базы одним файлом (все таблицы трёх городков и общие) ──
+  // Формат: { kind: 'adr-full', at, by, tables: { имя_таблицы: [{ id, data, updated_at }] } } — так же, как строки в Supabase.
+  // Резервные копии дня (backups) не включаются: это снимки тех же данных, они большие.
+  const SHARED_T = ['msgs', 'rates', 'admins', 'sys'];
+  window.ownDump = async () => {
+    if (O.dump && O.dump.busy) return;
+    O.dump = { busy: true, n: 0, err: '' }; draw();
+    const out = { kind: 'adr-full', at: new Date().toISOString(), by: me, tables: {} }, miss = [];
+    const names = CAMPS.flatMap((c) => TABLES.map((t) => c.prefix + t)).concat(SHARED_T);
+    for (const t of names) {
+      try { out.tables[t] = await fetchAll(t, 'id,data,updated_at'); O.dump.n += out.tables[t].length; }
+      catch (e) { if (missingT(e)) miss.push(t); else { O.dump = { busy: false, err: t + ': ' + (e.message || e) }; draw(); return toast('Копия не скачана: ' + O.dump.err); } }
+      const el = $('#own-dn'); if (el) el.textContent = 'Скачиваю… строк: ' + O.dump.n;
+    }
+    const txt = JSON.stringify(out), a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([txt], { type: 'application/json' }));
+    a.download = 'ADR_full_backup_' + iso(new Date()) + '.json';
+    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    O.dump = { busy: false, at: out.at, n: O.dump.n, size: txt.length, miss };
+    await hist(CAMPS[0], 'Полная копия базы скачана', `строк: ${O.dump.n}, ${fB(txt.length)}`);
+    toast('Копия скачана: ' + fB(txt.length)); draw();
+  };
+  // ночная копия (GitHub Actions, .github/workflows/backup.yml): результат последних запусков — с сайта GitHub
+  const GH_RUNS = 'https://api.github.com/repos/eldarbaltabaev-lab/ADR_TURAN/actions/workflows/backup.yml/runs?per_page=5';
+  async function loadNight() {
+    try { const r = await timeout(fetch(GH_RUNS), 10000); if (r.status === 404) return { err: 'NOFLOW' }; if (!r.ok) return { err: 'GitHub ответил ' + r.status }; const j = await r.json(); return { runs: j.workflow_runs || [] }; }
+    catch (e) { return { err: e.message || String(e) }; }
+  }
+  window.ownNight = async () => { O.night = await loadNight(); draw(); };
+  function vBackup() {
+    const D = O.dump || {}, N = O.night, R = (N && N.runs) || [], last = R[0], ok = R.find((x) => x.conclusion === 'success');
+    const st = (x) => (x.status !== 'completed' ? '<span class="c y">идёт</span>' : x.conclusion === 'success' ? '<span class="c g">готово</span>' : `<span class="c r">ошибка</span>`);
+    const old = ok && Date.now() - Date.parse(ok.created_at) > 36 * 3600e3;
+    return `<div class="card"><h4>Полная копия базы</h4><div class="mu">Все таблицы трёх городков и общие (сообщения, рейтинг, администраторы) — одним файлом на этот компьютер. Не зависит от Supabase: храните у себя.</div>
+        <button class="b p" style="margin-top:10px" ${D.busy ? 'disabled' : ''} onclick="ownDump()">${D.busy ? 'Скачиваю…' : 'Скачать полную копию'}</button>
+        <div class="mu" id="own-dn" style="margin-top:6px">${D.busy ? 'Скачиваю… строк: ' + D.n : D.err ? `<span style="color:var(--rd)">Не скачано: ${esc(D.err)}</span>` : D.at ? `Скачано ${fdt(D.at)}: строк ${D.n}, ${fB(D.size)}${D.miss && D.miss.length ? ` · нет в базе: ${esc(D.miss.join(', '))}` : ''}` : ''}</div>
+        <div class="own-st" style="margin-top:14px">Ночная копия (GitHub, каждую ночь в 02:30)</div>
+        ${!N ? '<div class="mu">Загружаю…</div>' : N.err === 'NOFLOW' ? '<div class="mu">Ночная копия ещё не включена (нет .github/workflows/backup.yml в main).</div>' : N.err ? `<div class="mu" style="color:var(--rd)">Не удалось узнать: ${esc(N.err)}</div>` : !R.length ? '<div class="mu">Ещё ни разу не запускалась.</div>' :
+          `<div class="mu">Последний запуск: ${fdt(last.created_at)} — ${st(last)}${last.conclusion && last.conclusion !== 'success' ? ` · <a href="${esc(last.html_url)}" target="_blank" rel="noopener">что случилось</a>` : ''}.
+           ${ok ? `Последняя удачная: ${fdt(ok.created_at)} — <a href="${esc(ok.html_url)}" target="_blank" rel="noopener">скачать (раздел Artifacts)</a>.` : '<b style="color:var(--rd)">Удачных копий ещё нет.</b>'}
+           ${old ? '<br><b style="color:var(--rd)">⚠ Удачной ночной копии нет больше суток — проверьте.</b>' : ''}</div>`}
+        <button class="b s" style="margin-top:8px" onclick="ownNight()">Проверить</button></div>`;
+  }
+
   // ── «Управление»: объявление для всех, завершить все входы ──
   function vCtl() {
     const N = (O.notice && O.notice.v) || {}, V = O.sv && !O.sv.err ? O.sv : null, others = [...new Set(((V && V.sessions) || []).map((x) => x.e).filter((e) => e !== me))];
     return `<div class="cards2 own-ctl">
+      ${vFreeze()}
       <div class="card"><h4>Объявление для всех пользователей</h4><div class="mu">Полоса вверху сайта у всех во всех трёх городках («Проживание» и Enclosement). Например: «Сегодня в 18:00 обновление — сохраните работу».</div>
         ${O.notice && O.notice.err ? `<div class="mu" style="color:var(--rd)">${O.notice.err === 'NOTABLE' ? 'Выполните заново supabase/owner.sql (таблица sys).' : esc(O.notice.err)}</div>` : `
         <textarea id="own-nt" rows="3" style="width:100%;margin:10px 0;font:inherit;padding:8px;border:1px solid var(--bd);border-radius:var(--r);background:var(--sf);color:var(--tx)" placeholder="Текст объявления">${esc(N.text || '')}</textarea>
@@ -582,8 +648,32 @@
         ${V ? `<button class="b" style="margin-top:10px" ${others.length ? '' : 'disabled'} onclick="ownKickAll()">Завершить входы всех, кроме меня (${others.length})</button>
         <div class="mu" style="margin-top:6px">Каждому придётся войти заново. Несохранённое на их компьютерах не теряется — отправится после входа.</div>` : '<div class="mu">Нужен supabase/owner.sql (функции owner_server, owner_kick).</div>'}
         <div class="own-st">Заблокированы: ${((V && V.banned) || []).length}</div>${((V && V.banned) || []).map((b) => `<div class="own-li"><span><b>${esc(b.e)}</b> до ${fdt(b.until)}</span><button class="b s" onclick="ownBan('${qa(b.e)}',0)">Разблокировать</button></div>`).join('') || '<div class="mu">Никого</div>'}</div>
+      ${vBackup()}
     </div>`;
   }
+  // ── заморозка отчётов (sys 'freeze'): пока проект не согласован — «Закрыть отчёт» и выгрузка отчётов
+  // недоступны во всех трёх городках, рабочий день по календарю. Разморозка: d = сегодня — с этого дня работа.
+  function vFreeze() {
+    const F = O.freeze || {}, v = F.v || {};
+    return `<div class="card own-frz"><h4>Заморозка отчётов</h4>
+      <div class="mu">Пока проект не согласован: во всех трёх городках нельзя закрыть отчёт и выгрузить отчёты ADR и Enclosement, не сохраняются копии и сводки дней. Заселение, Enclosement, брони и ключи работают как обычно.</div>
+      ${F.err ? `<div class="mu" style="color:var(--rd)">${F.err === 'NOTABLE' ? 'Выполните заново supabase/owner.sql (таблица sys).' : esc(F.err)}</div>`
+        : v.on ? `<div style="margin:10px 0"><span class="c y">Отчёты заморожены</span> <span class="mu">с ${fdt(v.at)}${v.by ? ' · ' + esc(v.by) : ''}</span></div>
+          <button class="b p" onclick="ownFreeze(false)">Разморозить и начать работу</button>
+          <div class="mu" style="margin-top:6px">Рабочий день во всех городках станет сегодняшним. Затем в каждом городке: «Проживание» → Данные → загрузить свежий файл ADR.</div>`
+        : `<div style="margin:10px 0"><span class="c g">Отчёты работают</span>${v.at ? ` <span class="mu">разморожены ${fdt(v.at)}</span>` : ''}</div>
+          <button class="b" onclick="ownFreeze(true)">Заморозить отчёты</button>`}</div>`;
+  }
+  window.ownFreeze = async (on) => {
+    if (!confirm(on ? 'Заморозить отчёты во всех трёх городках?\n\n«Закрыть отчёт» и выгрузка отчётов станут недоступны, рабочий день — по календарю. Остальное работает как обычно.'
+      : 'Разморозить отчёты?\n\nРабочий день во всех городках станет сегодняшним. Дальше загрузите свежий файл ADR в каждом городке.')) return;
+    const v = on ? { on: true, at: new Date().toISOString(), by: me } : { on: false, at: new Date().toISOString(), by: me, d: iso(new Date()), from: ((O.freeze && O.freeze.v) || {}).at || '' };
+    const { error } = await sb.from('sys').upsert([{ id: 'freeze', data: v }]);
+    if (error) return toast('Не удалось: ' + (missingT(error) ? 'выполните supabase/owner.sql' : error.message));
+    O.freeze = { v }; CAMPS.forEach((c) => { const D = O.camps[c.id]; if (D && D.kv) D.today = opDay(D); });
+    for (const c of CAMPS) await hist(c, on ? 'Отчёты заморожены' : 'Отчёты разморожены', on ? 'владельцем, до согласования' : 'рабочий день с ' + fdy(v.d));
+    toast(on ? 'Отчёты заморожены во всех городках' : 'Отчёты разморожены · рабочий день ' + fdy(v.d)); draw();
+  };
   window.ownNotice = async (on) => {
     const t = (($('#own-nt') || {}).value || '').trim(), lv = ($('#own-nl') || {}).value || 'info';
     if (on && !t) return toast('Напишите текст объявления');

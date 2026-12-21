@@ -893,11 +893,21 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
     if (!sb || noticeOff) return;
     let v = null;
     try {
-      const { data, error } = await sb.from('sys').select('id,data').eq('id', 'notice');
+      const { data, error } = await sb.from('sys').select('id,data');   // таблица маленькая: объявление и заморозка
       if (error) { if (/relation|does not exist|PGRST205|schema cache/i.test(error.message || '')) noticeOff = true; return; }
-      v = data && data[0] && data[0].data;
+      const row = (id) => ((data || []).find((x) => x.id === id) || {}).data || null;
+      v = row('notice');
+      setFreeze(row('freeze'));
     } catch (e) { return; }
     showNotice(v);
+  }
+  // заморозка отчётов (ui.js → uiFrozen): запоминается на компьютере; изменилась — страница перерисовывается
+  function setFreeze(v) {
+    const s = JSON.stringify(v || null);
+    if (s === JSON.stringify(window.sbFreeze || null)) return;
+    try { localStorage.setItem('adr-freeze', s); } catch (e) { /* хранилище недоступно — действует до перезагрузки */ }
+    window.sbFreeze = v || null;
+    if (typeof window.onFreeze === 'function') try { window.onFreeze(); } catch (e) { console.warn('заморозка отчётов:', e); }
   }
   function showNotice(v) {
     let el = document.getElementById('sys-notice');
