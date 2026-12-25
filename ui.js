@@ -795,11 +795,52 @@ function uiHistAuto(list) {
   return { a: rec.length > 5 ? 'Массовое изменение данных' : 'Изменение данных', d: parts.join('; ') };
 }
 
+// ───────── ИСТОРИЯ ПО КОМНАТАМ: кто заехал, выехал, переселился ─────────
+// sync.js передаёт сюда все правки действия (таблица, номер, было, стало), чем бы они ни были сделаны: кнопкой,
+// в Enclosement, импортом ADR, отменой. К событию истории добавляется:
+//   mv — движения людей [{ t: in | out | mv | adr | del, k — комната, o — куда (для mv), n — ФИО, e — таб. №, c — компания, i, x — заезд и выезд }]
+//   rk — остальные комнаты, которых коснулось действие (бронь, закрепление, состояние, даты)
+// Возвращает true, если событие дополнено.
+function uiHistMv(list) {
+  const ids = window.__histNew || [];
+  if (!ids.length || !list.length) return false;
+  const E = ids.map((id) => (DB.hist || []).find((x) => x.id === id)).filter(Boolean);
+  const EM = E.filter((x) => /засел|высел|пересел|импорт|овертайм|отмена|дубл|восстан/i.test(x.a)), h = EM[0] || E[0];
+  if (!h) return false;
+  const P = (j) => { try { return j == null ? null : JSON.parse(j); } catch (e) { return null; } };
+  const imp = /^(Импорт|Восстановление)/.test(h.a), mv = [], add = [], del = [], rk = new Set();
+  const row = (t, p, k, o) => { const m = { t, k, n: [p.name, p.sur].filter(Boolean).join(' ') }; if (o) m.o = o; if (p.emp) m.e = p.emp; if (p.comp) m.c = p.comp; if (p.in) m.i = p.in; if (p.out) m.x = p.out; return m; };
+  list.forEach(([t, , o, n]) => {
+    const A = P(o), B = P(n);
+    if (t === 'people') {
+      const a = A && !A.gone ? A : null, b = B && !B.gone ? B : null;
+      if (a && b) { if (a.key !== b.key) mv.push(row('mv', b, a.key, b.key)); else rk.add(b.key); }
+      else if (a && B) mv.push(row('out', a, a.key));
+      else if (a) del.push(a);
+      else if (b) add.push(b);
+    } else if (t === 'book' || t === 'assign') [A, B].forEach((x) => x && x.key && rk.add(x.key));
+    else if (t === 'rooms' && A && B) { const s = (x) => JSON.stringify({ ...x, last: 0 }); if (s(A) !== s(B)) rk.add(B.key); }
+  });
+  // импорт даёт людям новые номера записей: удалённый и добавленный — один человек, значит он остался или переехал
+  const by = new Map(), put = (k, p) => { if (k) { if (!by.has(k)) by.set(k, []); by.get(k).push(p); } }, used = new Set();
+  add.forEach((p) => { put('e' + uiEmpN(p.emp), p); put('n' + uiNmK(p), p); });
+  const pair = (p, same) => [...((uiEmpN(p.emp) && by.get('e' + uiEmpN(p.emp))) || []), ...((uiNmK(p) && by.get('n' + uiNmK(p))) || [])].find((x) => !used.has(x) && uiSamePerson(x, p) && (!same || x.key === p.key));
+  const left = del.filter((p) => { const x = pair(p, true); if (x) used.add(x); return !x; });
+  left.forEach((p) => { const x = pair(p); if (x) { used.add(x); mv.push(row('mv', x, p.key, x.key)); } else mv.push(row(imp ? 'adr' : 'del', p, p.key)); });
+  // первая загрузка файла в пустую базу — это не заселения
+  if (!(imp && !del.length && add.length === (DB.people || []).length)) add.forEach((p) => { if (!used.has(p)) mv.push(row('in', p, p.key)); });
+  mv.forEach((m) => { rk.delete(m.k); rk.delete(m.o); });
+  // несколько действий подряд попали в одну сверку — каждое движение к своему событию (по ФИО в тексте)
+  mv.forEach((m) => { const x = (m.n && EM.find((y) => y.d.includes(m.n))) || h; (x.mv = x.mv || []).push(m); });
+  if (!imp && rk.size && rk.size <= 200) h.rk = [...rk];
+  return !!(mv.length || h.rk);
+}
+
 // ───────── Архив истории ─────────
 // Набралось HIST_LIM событий — компьютер, на котором это случилось, предлагает скачать архив (Excel) и начать
 // историю заново. На сайте архивные события больше не показываются (DB.histCut — общий для всех компьютеров);
 // в облаке они остаются (их нельзя удалить) — запасная копия на случай потери файла.
-const HIST_LIM = 300;
+let HIST_LIM = 2000;
 let uiHistCutC = null, uiHistCutS = null;
 function uiHistHidden(h) {
   const c = typeof DB !== 'undefined' && DB && DB.histCut;

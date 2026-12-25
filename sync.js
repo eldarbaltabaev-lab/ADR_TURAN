@@ -259,6 +259,8 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
         if (auto.length && !window.__histMark && window.uiHistAuto) { try { const e = uiHistAuto(auto); if (e) uiLog(e.a, e.d); } catch (x) { console.warn('история', x); } }
         window.__histMark = false;
         // «было → стало» этого действия — для кнопки «Отменить» в истории
+        // кто в какую комнату заехал, выехал, переселился — в событие (вкладка «По комнатам»)
+        if (auto.length && window.uiHistMv) { try { if (uiHistMv(auto)) persistSoon(); } catch (x) { console.warn('история по комнатам', x); } }
         if (auto.length && window.uiUndoKeep) { try { uiUndoKeep(auto); } catch (x) { console.warn('отмена', x); } }
         window.__histNew = [];
       }
@@ -481,9 +483,14 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
   // история: на компьютер — только последние HIST_KEEP событий (since — и все новее отметки)
   async function fetchHist(since) {
     if (since) return fetchRows('hist', 'id,data,updated_at', since);
-    const { data, error } = await sb.from(T('hist')).select('id,data,updated_at').order('updated_at', { ascending: false }).range(0, HIST_KEEP - 1);
-    if (error) throw error;
-    return data || [];
+    const all = [];                                   // сервер отдаёт не больше 1000 строк за раз — читаем частями
+    while (all.length < HIST_KEEP) {
+      const { data, error } = await sb.from(T('hist')).select('id,data,updated_at').order('updated_at', { ascending: false }).range(all.length, Math.min(all.length + 1000, HIST_KEEP) - 1);
+      if (error) throw error;
+      all.push(...(data || []));
+      if (!data || data.length < 1000) break;
+    }
+    return all;
   }
   async function fetchAll(t) {
     if (t === 'hist') { const R = await fetchHist(); delete TS[t]; R.forEach((r) => seen(t, r.updated_at)); return R; }
@@ -942,6 +949,16 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
     const { data, error } = await sb.from(T('hist')).select('id,data').order('updated_at', { ascending: false }).range(from, from + n - 1);
     if (error) throw error;
     return (data || []).map((r) => r.data).filter((h) => h && h.id);
+  };
+  // вся история одной комнаты из облака (и архивная): событие упоминает комнату в тексте (d), в движениях (mv) или в списке комнат (rk).
+  // «_» в шаблоне — любой один знак: в тексте комната бывает и «A1-101», и «A1|101»; лишнее отсеивает script.js
+  window.sbHistRoom = async function (key) {
+    if (!sb || !ready || !avail.hist) return null;
+    const like = '%' + String(key).replace(/[\\%]/g, '').replace('|', '_') + '%', m = new Map();
+    let cut = false;
+    const R = await Promise.all(['d', 'mv', 'rk'].map((f) => sb.from(T('hist')).select('id,data').ilike('data->>' + f, like).order('updated_at', { ascending: false }).range(0, 999)));
+    R.forEach(({ data, error }) => { if (error) throw error; if ((data || []).length >= 1000) cut = true; (data || []).forEach((r) => { if (r.data && r.data.id) m.set(r.data.id, r.data); }); });
+    return { L: [...m.values()], cut };
   };
   window.sbHistCloud = () => !!(sb && ready && avail.hist);
   // пользователи всех городков (списки «Пользователи и доступ») — для выбора получателя сообщения

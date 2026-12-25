@@ -61,7 +61,7 @@ const H = require('./harness'), fs = require('fs');
   H.check('у выбранного — дата и комната: по умолчанию «Остаётся в своей», ниже свободные', t.to && t.opts > 5 && /Остаётся в своей/.test(t.first), JSON.stringify(t));
   t = await p.evaluate(() => { const x = DB.people.find((y) => y.id == S.otSel), o = x.out; $('#ot-to').value = addDays(today(), 0); otGo(S.otSel); return x.out === o; });
   H.check('дата раньше текущего выезда — отказ', t, '');
-  const to1 = await p.evaluate((o) => addDays(o, 3), pr.out);
+  const to1 = await p.evaluate((o) => addDays(o > today() ? o : today(), 3), pr.out);
   await p.evaluate((d) => { $('#ot-to').value = d; otGo(S.otSel); }, to1); await p.waitForTimeout(200);
   t = await p.evaluate((id) => { const x = DB.people.find((y) => y.id == id); return { key: x.key, out: x.out, h: uiHistNow(DB)[0].d }; }, pr.id);
   H.check('комната не выбрана — продлён в своей комнате', t.key === pr.key && t.out === to1 && /в своей комнате/.test(t.h), JSON.stringify(t));
