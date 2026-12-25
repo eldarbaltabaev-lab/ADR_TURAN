@@ -1382,19 +1382,10 @@ const MTABS = [
   ['book', 'Брони'],
   ['assign', 'Закрепления'],
   ['cm', 'Комментарии'],
-  ['hist', 'История'],
 ];
 function setMT(t) {
   S.mt = t;
   if (S.open) openRoom(S.open);
-}
-// история комнаты: последние выехавшие (до 3) с датой выезда
-function roomLast(r) {
-  const L = (r && r.last) || [];
-  if (!L.length) return `<div class="empty" style="padding:30px">${ico('clock')}<div>Пока никто не выезжал из этой комнаты</div><div class="mu" style="margin-top:6px">Здесь будут последние 3 жильца и дата их выезда</div></div>`;
-  const how = (x) => x.how === 'mv' ? `переселён${x.to ? ' в ' + kd(x.to) : ''}` : x.how === 'adr' ? 'нет в новом файле ADR' : 'выселен';
-  return `<div class="mu" style="margin-bottom:8px">Последние жильцы (до 3) и дата выезда</div><div class="tw"><table><thead><tr><th>ФИО</th><th>Таб. № · компания</th><th>Заезд</th><th>Выезд</th></tr></thead><tbody>${L.map((x) =>
-    `<tr><td><b>${esc(nm(x))}</b></td><td class="mu">${[esc(x.emp), esc(x.comp)].filter(Boolean).join(' · ') || '—'}</td><td>${x.in ? fdy(x.in) : '—'}</td><td><b>${fdy(uiLocDay(new Date(x.gone)))}</b><div class="sub">${how(x)}</div></td></tr>`).join('')}</tbody></table></div>`;
 }
 // плашка блокировок во вкладке «Жильцы»: каждая — для кого / до какой даты / причина, «Снять»; для человека — «Заселить»
 function roomBlkBar(r, key, res) {
@@ -1780,13 +1771,12 @@ function openRoom(key, tab) {
   const res = DB.people.filter((p) => p.key == key),
     as = DB.assign.filter((a) => a.key == key),
     nb = bk().filter((b) => b.key == key).length;
-  const cnt = { res: `${res.length}/2`, in: '', book: nb || '', assign: as.length || '', cm: cmOpen(key) || '', hist: (r.last || []).length || '' };
+  const cnt = { res: `${res.length}/2`, in: '', book: nb || '', assign: as.length || '', cm: cmOpen(key) || '' };
   const body =
     S.mt == 'cm' ? roomTabCm(r, key)
     : S.mt == 'in' ? roomTabIn(r, key, res)
     : S.mt == 'book' ? roomTabBook(r, key, res)
     : S.mt == 'assign' ? roomTabAssign(r, key, res, as)
-    : S.mt == 'hist' ? roomLast(r)
     : roomTabRes(r, key, res);
   const nbl = res.length + uiBlk(r);
   const st = (nbl >= 2 ? '<span class="c r">занята</span>' : nbl ? '<span class="c y">1 место свободно</span>' : '<span class="c g">свободна</span>') + (uiBlk(r) ? ` · <span class="c n" title="${esc(uiBlkText(r))}">${ico('lock', 'sm')}${uiBlk(r) > 1 ? uiBlk(r) + ' места заблокированы' : 'место заблокировано'}</span>` : '');
@@ -3796,15 +3786,15 @@ function pData() {
     <button class="b" onclick="fioCheck()">${ico('search', 'sm')}Сверить ФИО</button></div>
   </div>`,
     users: `<div class="cards2">${usersCard()}</div>`,
-    hist: histCard(),
+    hist: histTabs() + (HS.v === 'rooms' ? rhCard() : histCard()),
   }[S.dt];
   $('#main').innerHTML = bar + body;
-  if (S.dt === 'hist') histDraw();
+  if (S.dt === 'hist') { if (HS.v === 'rooms') rhDraw(); else histDraw(); }
 }
 // ───────── ИСТОРИЯ ИЗМЕНЕНИЙ ─────────
 // Всё, что меняется на сайте: кто (имя из «Пользователи и доступ»), когда, что. Записи с этого компьютера и
 // из облака; старше последних 2000 — кнопкой «Показать ещё» (догружаются из облака).
-const HS = { q: '', u: '', from: '', to: '', n: 100, more: [], off: 0, end: false, busy: false };
+const HS = { v: '', q: '', u: '', from: '', to: '', n: 100, more: [], off: 0, end: false, busy: false };
 function histAll() {
   const m = new Map();
   [...uiHistNow(DB), ...HS.more].forEach((h) => { if (h && h.id && !m.has(h.id) && !uiHistHidden(h)) m.set(h.id, h); });
@@ -3817,6 +3807,8 @@ function histList() {
   return histAll().filter((h) => (!HS.u || (h.u || '') === HS.u) && (!HS.from || histDay(h.at) >= HS.from) && (!HS.to || histDay(h.at) <= HS.to) &&
     (!q || [h.a, h.d, userName(h.u || ''), h.u].join(' ').toLowerCase().includes(q)));
 }
+// переключатель внутри «Истории»: все события · по комнатам
+const histTabs = () => `<div class="bar" style="margin-bottom:10px">${[['', 'Все изменения'], ['rooms', 'По комнатам']].map(([k, t]) => `<button class="pill ${HS.v === k ? 'on' : ''}" onclick="HS.v='${k}';pData()">${t}</button>`).join('')}</div>`;
 function histCard() {
   const U = [...new Set([...Object.keys(DB.roles || {}), ...histAll().map((h) => h.u || '')])].sort((a, b) => userName(a).localeCompare(userName(b)));
   return `<h3>История изменений ${uiTip(`Всё, что меняется на сайте: заселение, выселение, переселение, брони, закрепления, Enclosement, импорт файлов, справочники, доступ, комментарии. «Кто» — имя аккаунта из списка «Пользователи и доступ». На ${HIST_LIM} событиях сайт предложит скачать архив в Excel и начать историю заново.`)}</h3>
@@ -3857,6 +3849,128 @@ function histXlsx() {
   const L = histList();
   if (!L.length) return toast('Нет записей');
   uiHistXlsx(L, 'История изменений', `History_${CAMP.name || CAMP.id}_${today()}.xlsx`);
+}
+// ───────── ИСТОРИЯ ПО КОМНАТАМ ─────────
+// «Данные → История → По комнатам»: заселения, выезды, переселения и прочие события с выбором блока и комнаты.
+// Источник — те же события истории: движения людей записаны в них отдельно (h.mv, ui.js → uiHistMv), в старых событиях
+// комната и человек читаются из текста. Комната выбрана — вся её история догружается из облака (и архивная).
+const RH = { b: '', k: '', t: '', q: '', from: '', to: '', n: 100, more: [], off: 0, end: false, busy: false, c: {} };
+const RH_T = { in: ['Заселён', 'g'], out: ['Выселен', 'r'], mv: ['Переселён', 'y'], adr: ['Нет в новом файле ADR', 'r'], del: ['Запись удалена', 'r'] };
+// «A1-101» или «A1|101» в тексте → номер комнаты базы
+let RH_RE = null, RH_SIG = '';
+function rhKeys(txt) {
+  const B = BL(), sig = B.join('\n');
+  if (sig !== RH_SIG) { RH_SIG = sig; RH_RE = B.length ? new RegExp('(?<![\\p{L}\\p{N}.])(' + B.slice().sort((a, b) => b.length - a.length).map((b) => b.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')[|-]([\\p{L}\\p{N}]+)', 'gu') : null; }
+  const out = new Set();
+  if (RH_RE) for (const m of String(txt || '').matchAll(RH_RE)) { const k = m[1] + '|' + m[2]; if (DB.rooms[k]) out.add(k); }
+  return [...out];
+}
+// старое событие (до v102, без h.mv): кто и куда — из текста
+function rhOld(h) {
+  const d = h.d || '', k1 = (x) => rhKeys(x)[0], mk = (t, n, k, o) => (k ? [{ t, k, n: n.trim(), ...(o ? { o } : {}) }] : []);
+  let m;
+  if (/^Заселение по брони \(списком\)/.test(h.a)) return d.replace(/^.*? чел\. — /, '').split(', ').flatMap((x) => { const [n, k] = x.split(' → '); return k ? mk('in', n, k1(k)) : []; });
+  if (/^Заселение( \(|$| по)/.test(h.a) && (m = d.match(/^(.*?) → ([^,]+)/))) return mk('in', m[1], k1(m[2]));
+  if (/^Выселение/.test(h.a) && (m = d.match(/^(.*?) из ([^→]+)/))) return mk('out', m[1], k1(m[2]));
+  if (/^Переселение/.test(h.a) && (m = d.match(/^(.*?): (.+?) → (.+)$/)) && k1(m[3])) return mk('mv', m[1], k1(m[2]), k1(m[3]));
+  if (/^Овертайм/.test(h.a) && (m = d.match(/^(.*?) до .*переселён (.+?) → (.+)$/)) && k1(m[3])) return mk('mv', m[1], k1(m[2]), k1(m[3]));
+  return [];
+}
+// строки таблицы: { at, u, a, d, id, m — движение человека (или нет), k — комнаты }
+function rhRows() {
+  const ev = new Map(), out = [], C = RH.c[RH.k];
+  [...uiHistFix(DB), ...HS.more, ...RH.more, ...((C && C.L) || [])].forEach((h) => { if (h && h.id && !ev.has(h.id)) ev.set(h.id, h); });
+  const seen = new Map();                              // комната + человек → когда выехал: не повторять записи из rooms.last
+  ev.forEach((h) => {
+    const M = Array.isArray(h.mv) && h.mv.length ? h.mv : rhOld(h), has = new Set();
+    M.forEach((m) => {
+      has.add(m.k); if (m.o) has.add(m.o);
+      out.push({ at: h.at, u: h.u, a: h.a, d: h.d, id: h.id, m, k: m.o ? [m.k, m.o] : [m.k] });
+      if (m.t !== 'in') { const s = m.k + '|' + nmK(m.n); if (!seen.has(s)) seen.set(s, []); seen.get(s).push(Date.parse(h.at)); }
+    });
+    const K = [...new Set([...(h.rk || []), ...rhKeys(h.d)])].filter((k) => !has.has(k));
+    if (K.length) out.push({ at: h.at, u: h.u, a: h.a, d: h.d, id: h.id, m: null, k: K });
+  });
+  // выехавшие до появления этой вкладки: до трёх последних жильцов хранились в самой комнате
+  Object.entries(DB.rooms || {}).forEach(([k, r]) => (r.last || []).forEach((x, i) => {
+    const t = Date.parse(x.gone);
+    if (!t || (seen.get(k + '|' + nmK(nm(x))) || []).some((y) => Math.abs(y - t) < 6e5)) return;
+    const mv = x.how === 'mv' && x.to;
+    out.push({ at: x.gone, u: '', a: '', d: '', id: 'l' + k + i, k: mv ? [k, x.to] : [k], m: { t: mv ? 'mv' : x.how === 'adr' ? 'adr' : 'out', k, n: nm(x), e: x.emp, c: x.comp, i: x.in, ...(mv ? { o: x.to } : {}) } });
+  }));
+  return out.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+}
+const rhText = (r) => (r.m ? [(RH_T[r.m.t] || RH_T.del)[0], r.m.n, r.m.e, r.m.c, kd(r.m.k), r.m.o ? kd(r.m.o) : '', r.a] : [r.a, r.d]).filter(Boolean).join(' ') + ' ' + userName(r.u || '');
+function rhList() {
+  const q = RH.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return rhRows().filter((r) => (!RH.k || r.k.includes(RH.k)) && (!RH.b || r.k.some((k) => k.split('|')[0] === RH.b)) &&
+    (!RH.t || (RH.t === 'etc' ? !r.m : r.m && (RH.t === 'out' ? r.m.t !== 'in' && r.m.t !== 'mv' : r.m.t === RH.t))) &&
+    (!RH.from || histDay(r.at) >= RH.from) && (!RH.to || histDay(r.at) <= RH.to) &&
+    (!q.length || ((s) => q.every((w) => s.includes(w)))(rhText(r).toLowerCase())));
+}
+function rhCard() {
+  if (RH.b && !BL().includes(RH.b)) RH.b = RH.k = '';
+  if (RH.k && !DB.rooms[RH.k]) RH.k = '';
+  const R = RH.b ? Object.values(DB.rooms).filter((r) => r.b === RH.b).sort((a, b) => String(a.n).localeCompare(String(b.n), 0, { numeric: true })) : [];
+  return `<h3>История по комнатам ${uiTip('Кто и когда заселился, выехал, переселился, а также брони, закрепления, блокировки и состояние комнаты. Выберите блок и комнату — загрузится вся её история, в том числе та, что уже в архиве.')}</h3>
+  <div class="row hist-f">
+    ${fld('Блок', `<select id="rh-b" onchange="RH.b=this.value;RH.k='';RH.n=100;pData()"><option value="">Все блоки</option>${BL().map((b) => `<option value="${esc(b)}" ${RH.b === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select>`, 'sm')}
+    ${fld('Комната', `<select id="rh-k" ${RH.b ? '' : 'disabled'} onchange="rhPick(this.value)"><option value="">${RH.b ? 'Все комнаты блока' : 'Сначала блок'}</option>${R.map((r) => `<option value="${esc(r.key)}" ${RH.k === r.key ? 'selected' : ''}>${esc(r.n)}</option>`).join('')}</select>`, 'sm')}
+    ${fld('Поиск', `<input id="rh-q" placeholder="ФИО, таб. №, компания…" value="${esc(RH.q)}" oninput="RH.q=this.value;RH.n=100;rhDraw()">`)}
+    ${fld('Событие', `<select id="rh-t" onchange="RH.t=this.value;RH.n=100;rhDraw()">${[['', 'Все'], ['in', 'Заселения'], ['out', 'Выезды'], ['mv', 'Переселения'], ['etc', 'Остальное']].map(([k, t]) => `<option value="${k}" ${RH.t === k ? 'selected' : ''}>${t}</option>`).join('')}</select>`, 'sm')}
+    ${fld('С', `<input type="date" value="${RH.from}" onchange="RH.from=this.value;RH.n=100;rhDraw()">`, 'sm')}
+    ${fld('По', `<input type="date" value="${RH.to}" onchange="RH.to=this.value;RH.n=100;rhDraw()">`, 'sm')}
+    ${uiAdmOnly() ? '' : `<button class="b" style="align-self:flex-end" onclick="rhXlsx()">${ico('down', 'sm')}Скачать в Excel</button>`}</div>
+  <div id="rh-l"></div>`;
+}
+function rhPick(k) { RH.k = k; RH.n = 100; delete RH.c[k]; rhDraw(); }
+// вся история выбранной комнаты — из облака; один запрос на выбор комнаты
+async function rhLoad(k) {
+  const c = (RH.c[k] = { busy: true, L: [] });
+  try { const R = await sbHistRoom(k); if (R) { c.L = R.L; c.cut = R.cut; } } catch (e) { c.err = e.message || String(e); }
+  c.busy = false; rhDraw();
+}
+function rhDraw() {
+  const el = $('#rh-l');
+  if (!el) return;
+  const cloud = window.sbHistCloud && sbHistCloud();
+  if (RH.k && cloud && !RH.c[RH.k]) rhLoad(RH.k);
+  const L = rhList(), C = RH.k && RH.c[RH.k], shown = L.slice(0, RH.n);
+  const more = L.length > RH.n ? `<button class="b" onclick="RH.n+=200;rhDraw()">Показать ещё (${L.length - RH.n})</button>`
+    : !RH.k && cloud && !RH.end ? `<button class="b" ${RH.busy ? 'disabled' : ''} onclick="rhOlder()">${RH.busy ? 'Загрузка…' : 'Показать более ранние'}</button>` : '';
+  const live = RH.k ? DB.people.filter((p) => p.key === RH.k) : [];
+  const head = !RH.k ? '' : `<div class="card tight" style="margin-bottom:10px"><b>${esc(kd(RH.k))}</b> · сейчас ${live.length ? 'живут: ' + live.map((p) => `<b>${esc(nm(p))}</b>${p.in ? ` <span class="mu">с ${fdy(p.in)}</span>` : ''}`).join(', ') : 'никто не живёт'}</div>`;
+  const note = !C ? '' : C.busy ? '<div class="mu" style="margin-bottom:8px">Загружаю всю историю комнаты…</div>'
+    : C.err ? `<div class="mu" style="margin-bottom:8px;color:var(--rd)">Не удалось загрузить старую историю: ${esc(C.err)}. Показано то, что есть на этом компьютере. <a href="#" onclick="rhPick(RH.k);return false">Повторить</a></div>`
+    : C.cut ? '<div class="mu" style="margin-bottom:8px">Событий очень много — показаны последние.</div>' : '';
+  const row = (r) => {
+    const m = r.m, T = m && (RH_T[m.t] || RH_T.del);
+    const what = !m ? `<b>${esc(r.a)}</b>` : `<span class="c ${T[1]}">${T[0]}</span>${r.a ? `<div class="sub">${esc(r.a)}</div>` : ''}`;
+    const room = m ? esc(kd(m.k)) + (m.o ? ' → ' + esc(kd(m.o)) : '') : r.k.slice(0, 6).map((k) => esc(kd(k))).join(', ') + (r.k.length > 6 ? ` и ещё ${r.k.length - 6}` : '');
+    const who = !m ? `<span class="mu">${esc(r.d)}</span>` : `<b>${esc(m.n)}</b>${m.e || m.c ? `<div class="sub">${[m.e, m.c].filter(Boolean).map(esc).join(' · ')}</div>` : ''}`;
+    const dt = m && (m.i || m.x) ? `${m.i ? fdy(m.i) : '—'} — ${m.x ? fdy(m.x) : '—'}` : '';
+    return `<tr><td class="nw">${histT(r.at)}</td><td class="nw"><b>${room}</b></td><td>${what}</td><td class="hist-d">${who}</td><td class="nw">${esc(dt)}</td><td>${histWho(r.u)}</td></tr>`;
+  };
+  el.innerHTML = head + note + (shown.length ? tw(['Когда', 'Комната', 'Событие', 'Кто', 'Заезд — выезд', 'Кто отметил'], shown.map(row).join(''), `<span class="mu">Показано ${shown.length} из ${L.length}</span> ${more}`)
+    : `<div class="mu" style="margin:10px 0">${C && C.busy ? '' : RH.q || RH.t || RH.from || RH.to ? 'Ничего не найдено' : 'Событий пока нет'}</div>${more}`);
+}
+async function rhOlder() {
+  if (RH.busy) return;
+  RH.busy = true; rhDraw();
+  try {
+    if (!RH.off) RH.off = Math.max(0, uiHistFix(DB).length - 100);
+    const R = await sbHistMore(RH.off, 1000);
+    if (!R || R.length < 1000) RH.end = true;
+    RH.off += 1000; RH.more = RH.more.concat(R || []); RH.n += 200;
+  } catch (e) { toast('Не удалось загрузить историю: ' + (e.message || e)); }
+  RH.busy = false; rhDraw();
+}
+function rhXlsx() {
+  const L = rhList();
+  if (!L.length) return toast('Нет записей');
+  const rows = L.map((r) => ({ at: r.at, u: r.u, a: r.m ? (RH_T[r.m.t] || RH_T.del)[0] : r.a, d: r.m ? `${kd(r.m.k)}${r.m.o ? ' → ' + kd(r.m.o) : ''}: ${[r.m.n, r.m.e, r.m.c].filter(Boolean).join(', ')}${r.m.i ? `, заезд ${fdy(r.m.i)}` : ''}${r.m.x ? `, выезд ${fdy(r.m.x)}` : ''}` : r.d }));
+  const w = RH.k ? kd(RH.k) : RH.b || 'все комнаты';
+  uiHistXlsx(rows, 'История по комнатам: ' + w, `Rooms_${CAMP.name || CAMP.id}_${(RH.k ? kd(RH.k) : RH.b || 'all').replace(/[^\wА-Яа-яЁё.-]+/g, '_')}_${today()}.xlsx`);
 }
 // ───────── ДУБЛИ ─────────
 // одинаковые записи: проживающий — та же комната и ФИО; закрепление — комната, ФИО и вахта;

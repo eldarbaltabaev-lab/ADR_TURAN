@@ -153,6 +153,7 @@ const hist = (p) => p.evaluate(() => uiHistFix(DB).map((h) => ({ ...h })));
   H.section('300 событий: архив в Excel и история заново', 'turan');
   const t1 = await H.open(A, 'turan', 'index', 'data'); watch(t1, 'T1'); await H.seedTuran(t1); await H.settle(t1, 400);
   const t2 = await H.open(B, 'turan', 'index', 'data', 'b@test.kz'); watch(t2, 'T2'); await H.settle(t2, 400);
+  await t1.evaluate(() => { HIST_LIM = 300; });                  // на сайте 2000; здесь меньше, чтобы не ждать
   await t1.evaluate(async () => { for (let i = 0; i < 305 && uiHistNow(DB).length < 299; i++) { DB.people[i % DB.people.length].cmt = 'a' + i; save(); await new Promise((r) => setTimeout(r, 30)); } });
   await H.settle(t1, 400); await t1.waitForTimeout(2000);
   const shownEarly = await t1.evaluate(() => document.getElementById('uidlg')?.style.display === 'block');
