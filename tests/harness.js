@@ -10,17 +10,18 @@ const mod = (p) => { try { return fs.readFileSync(require.resolve(p)); } catch (
 const XLSX_JS = mod('xlsx/dist/xlsx.full.min.js');
 const EXCELJS = mod('exceljs/dist/exceljs.min.js');
 
+const LOCAL = /(src|href)="(?!https?:)((?:lib\/)?[a-zA-Z][\w.-]*\.(js|css|png|html))/g;   // свои файлы, включая библиотеки lib/
 // страницы городков (CAMP_ID перед camp.js)
 function makePages() {
   fs.mkdirSync(REPO + '/_t', { recursive: true });
   for (const c of ['turan', 'permanent', 'kerege']) for (const f of ['index', 'enclosement']) {
     const h = fs.readFileSync(`${REPO}/${f}.html`, 'utf8')
       .replace('<script src="camp.js', `<script>window.CAMP_ID='${c}';</script><script src="camp.js`)
-      .replace(/(src|href)="(?!https?:)([a-z]+\.(js|css|png|html))/g, '$1="../$2');
+      .replace(LOCAL, '$1="../$2');
     fs.writeFileSync(`${REPO}/_t/${c}_${f}.html`, h);
   }
   // кабинет владельца
-  fs.writeFileSync(`${REPO}/_t/owner.html`, fs.readFileSync(`${REPO}/owner.html`, 'utf8').replace(/(src|href)="(?!https?:)([a-z]+\.(js|css|png|html))/g, '$1="../$2'));
+  fs.writeFileSync(`${REPO}/_t/owner.html`, fs.readFileSync(`${REPO}/owner.html`, 'utf8').replace(LOCAL, '$1="../$2'));
   for (const [k, f] of Object.entries(FILES)) if (fs.existsSync(f)) fs.copyFileSync(f, REPO + '/_t/' + k + '.xlsx');
 }
 const cleanPages = () => fs.rmSync(REPO + '/_t', { recursive: true, force: true });

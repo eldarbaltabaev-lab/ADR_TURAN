@@ -1,6 +1,14 @@
 // camp.js — настройки городка. Один код на все городки: Туран, Перманент, Кереге.
 // Городок выбирается в index.html / enclosement.html: window.CAMP_ID = 'permanent' перед этим файлом.
 // Без CAMP_ID — Туран.
+// Страницы Перманента и Кереге подключают старую библиотеку Excel (0.18.5, известные уязвимости) со стороннего адреса.
+// Если загружена она — сразу за этим файлом подключаем свою, новую (lib/ на сайте Турана): она её заменяет.
+(function () {
+  const cs = document.currentScript;
+  if (cs && cs.src && window.XLSX && /^0\.(\d|1\d)\./.test(XLSX.version || '') && document.readyState === 'loading') {
+    document.write('<script src="' + cs.src.replace(/[^/?#]*([?#].*)?$/, '') + 'lib/xlsx-0.20.3.full.min.js"><\/script>');
+  }
+})();
 (function () {
   const CAMPS = {
     turan: {

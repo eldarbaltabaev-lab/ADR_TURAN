@@ -593,14 +593,15 @@
   // Формат: { kind: 'adr-full', at, by, tables: { имя_таблицы: [{ id, data, updated_at }] } } — так же, как строки в Supabase.
   // Резервные копии дня (backups) не включаются: это снимки тех же данных, они большие.
   const SHARED_T = ['msgs', 'rates', 'admins', 'sys'];
+  // возвращает скачанную копию (её же использует восстановление) или null, если скачать не удалось
   window.ownDump = async () => {
-    if (O.dump && O.dump.busy) return;
+    if (O.dump && O.dump.busy) return null;
     O.dump = { busy: true, n: 0, err: '' }; draw();
     const out = { kind: 'adr-full', at: new Date().toISOString(), by: me, tables: {} }, miss = [];
     const names = CAMPS.flatMap((c) => TABLES.map((t) => c.prefix + t)).concat(SHARED_T);
     for (const t of names) {
       try { out.tables[t] = await fetchAll(t, 'id,data,updated_at'); O.dump.n += out.tables[t].length; }
-      catch (e) { if (missingT(e)) miss.push(t); else { O.dump = { busy: false, err: t + ': ' + (e.message || e) }; draw(); return toast('Копия не скачана: ' + O.dump.err); } }
+      catch (e) { if (missingT(e)) miss.push(t); else { O.dump = { busy: false, err: t + ': ' + (e.message || e) }; draw(); toast('Копия не скачана: ' + O.dump.err); return null; } }
       const el = $('#own-dn'); if (el) el.textContent = 'Скачиваю… строк: ' + O.dump.n;
     }
     const txt = JSON.stringify(out), a = document.createElement('a');
@@ -610,7 +611,188 @@
     O.dump = { busy: false, at: out.at, n: O.dump.n, size: txt.length, miss };
     await hist(CAMPS[0], 'Полная копия базы скачана', `строк: ${O.dump.n}, ${fB(txt.length)}`);
     toast('Копия скачана: ' + fB(txt.length)); draw();
+    return out;
   };
+
+  // ── восстановление из полной копии (только владелец; пишет функция базы owner_restore) ──
+  // Файл — «Скачать полную копию» или ADR_full_backup_*.json из ночной копии. Порядок: файл → что вернуть → «Сравнить»
+  // (сколько строк изменится) → «Восстановить»: сначала скачивается копия того, что сейчас, затем меняются только
+  // отличающиеся строки. История дополняется, не стирается. Пользователи, права, объявление и заморозка не трогаются.
+  const RS_T = { rooms: 'Комнаты', people: 'Жильцы', assign: 'Закрепления', book: 'Брони', enc: 'Enclosement', kv: 'Справочники и настройки', comments: 'Комментарии', keys: 'Журнал ключей', hist: 'История', msgs: 'Сообщения', rates: 'Рейтинг' };
+  const RS_ID = /['"<>`\\;(){}\n\r&]/;               // такие номера сайт из облака не принимает (sync.js → idBad)
+  const rsBase = (t) => t.replace(/^(permanent|kerege)_/, '');
+  const rsTables = (sel) => CAMPS.filter((c) => sel[c.id]).flatMap((c) => TABLES.map((t) => c.prefix + t)).concat(sel.common ? ['msgs', 'rates'] : []);
+  const rsStab = (v) => (Array.isArray(v) ? '[' + v.map(rsStab).join() + ']' : v && typeof v === 'object' ? '{' + Object.keys(v).sort().map((k) => JSON.stringify(k) + ':' + rsStab(v[k])).join() + '}' : JSON.stringify(v));
+  window.ownRsFile = async (f) => {
+    if (!f) return;
+    O.rs = { name: f.name, busy: 'Читаю файл…' }; draw();
+    const bad = (t) => { O.rs = { err: t }; draw(); };
+    let J; try { J = JSON.parse(await f.text()); } catch (e) { return bad('Это не файл копии: ' + f.name + '. Ночную копию (.gpg) сначала расшифруйте и возьмите из архива ADR_full_backup_….json'); }
+    if (!J || J.kind !== 'adr-full' || !J.tables || typeof J.tables !== 'object') return bad('Это не полная копия базы. Нужен файл ADR_full_backup_….json');
+    for (const [t, L] of Object.entries(J.tables)) {
+      if (!Array.isArray(L)) return bad('Копия повреждена: таблица ' + t);
+      const ids = new Set();
+      for (const r of L) {
+        if (!r || typeof r.id !== 'string' || !r.data || typeof r.data !== 'object') return bad('Копия повреждена: таблица ' + t);
+        if (RS_ID.test(r.id) && RS_T[rsBase(t)]) return bad('В копии недопустимый номер записи: таблица ' + t);
+        if (ids.has(r.id)) return bad('Копия повреждена: повтор номера в таблице ' + t);
+        ids.add(r.id);
+      }
+    }
+    O.rs = { name: f.name, at: J.at, by: J.by, T: J.tables, sel: { turan: true, permanent: true, kerege: true, common: true } }; draw();
+  };
+  window.ownRsSel = (k, on) => { O.rs.sel[k] = on; O.rs.diff = null; draw(); };
+  window.ownRsX = () => { O.rs = null; draw(); };
+  // отличия копии от того, что сейчас в базе: [{ t, put: строки вернуть, chg: из них изменить, del: номера удалить }]
+  function rsDiff(T, cur, names) {
+    const out = [], miss = [];
+    for (const t of names) {
+      if (!T[t]) { if (cur[t]) miss.push(t); continue; }
+      if (!cur[t]) { if (T[t].length) miss.push(t); continue; }
+      const b = rsBase(t), skip = (id) => b === 'kv' && id === 'roles', C = new Map(cur[t].map((r) => [r.id, r])), K = new Set(T[t].map((r) => r.id));
+      const put = T[t].filter((r) => !skip(r.id) && (b === 'hist' ? !C.has(r.id) : !C.has(r.id) || rsStab(C.get(r.id).data) !== rsStab(r.data)));
+      const del = b === 'hist' ? [] : cur[t].filter((r) => !K.has(r.id) && !skip(r.id)).map((r) => r.id);
+      out.push({ t, put, chg: put.filter((r) => C.has(r.id)).length, del, empty: !T[t].length && del.length > 0 });
+    }
+    return { L: out, miss, n: out.reduce((s, x) => s + x.put.length + x.del.length, 0) };
+  }
+  window.ownRsCmp = async () => {
+    const R = O.rs, names = rsTables(R.sel), cur = {};
+    if (!names.length) return toast('Отметьте, что восстановить');
+    R.busy = 'Сравниваю с базой…'; R.err = ''; draw();
+    try { for (const t of names) { try { cur[t] = await fetchAll(t, 'id,data'); } catch (e) { if (!missingT(e)) throw new Error(t + ': ' + (e.message || e)); } } R.diff = rsDiff(R.T, cur, names); }
+    catch (e) { R.err = 'Сравнить не удалось. ' + e.message; }
+    R.busy = ''; draw();
+  };
+  window.ownRsGo = async () => {
+    const R = O.rs, names = rsTables(R.sel);
+    if (!R.diff || R.busy) return;
+    // 1. копия того, что сейчас, — на случай, если восстановили не то; по ней же пересчитываем отличия
+    R.busy = 'Скачиваю копию текущих данных…'; R.err = ''; draw();
+    const now = await window.ownDump();
+    if (!now) { R.busy = ''; R.err = 'Копия текущих данных не скачалась — восстановление не начато.'; return draw(); }
+    const D = (R.diff = rsDiff(R.T, now.tables, names));
+    const where = CAMPS.filter((c) => R.sel[c.id]).map((c) => c.name).concat(R.sel.common ? ['Сообщения и рейтинг'] : []).join(', ');
+    const put = D.L.reduce((s, x) => s + x.put.length, 0), del = D.L.reduce((s, x) => s + x.del.length, 0);
+    if (!D.n) { R.busy = ''; toast('Отличий нет — восстанавливать нечего'); return draw(); }
+    const a = prompt(`Вернуть данные на ${fdt(R.at)}?\n\n${where}\nВернуть или изменить строк: ${put}\nУдалить строк, которых нет в копии: ${del}\n\nВсё, что внесли после этого времени, пропадёт у всех пользователей. Копия текущих данных уже скачана.\n\nДля подтверждения введите: ВОССТАНОВИТЬ`);
+    if (String(a || '').trim().toUpperCase() !== 'ВОССТАНОВИТЬ') { R.busy = ''; R.err = 'Отменено, данные не изменены.'; return draw(); }
+    // 2. открытые сайты 5 секунд отстаивают своё последнее действие (sync.js → MERGE_MS): только что удалённое там
+    // удалилось бы снова. Пережидаем, затем пишем частями: сервер ограничивает время одного запроса
+    R.busy = 'Начинаю через 6 секунд…'; draw();
+    await new Promise((r) => setTimeout(r, 6000));
+    let done = 0;
+    const call = async (t, rows, ids) => {
+      const { error } = await timeout(sb.rpc('owner_restore', { p_table: t, p_rows: rows, p_del: ids }), 60000);
+      if (error) throw new Error(missingF(error) ? 'выполните supabase/owner_mfa_restore.sql в Supabase → SQL Editor' : t + ': ' + error.message);
+      done += rows.length + ids.length;
+      R.busy = `Восстанавливаю… ${done} из ${D.n}`; const el = $('#own-rsn'); if (el) el.textContent = R.busy;
+    };
+    try {
+      for (const x of D.L) {
+        let part = [], size = 0;
+        for (const r of x.put) {
+          const n = JSON.stringify(r).length;
+          if (part.length && (part.length >= 500 || size + n > 8e5)) { await call(x.t, part, []); part = []; size = 0; }
+          part.push({ id: r.id, data: r.data, updated_at: r.updated_at }); size += n;
+        }
+        if (part.length) await call(x.t, part, []);
+        for (let i = 0; i < x.del.length; i += 1000) await call(x.t, [], x.del.slice(i, i + 1000));
+      }
+    } catch (e) {
+      R.busy = ''; R.diff = null;
+      R.err = done ? `Восстановлено не всё: ${done} из ${D.n}. ${e.message}. Нажмите «Сравнить» и «Восстановить» ещё раз — продолжится с того же места.` : 'Данные не изменены: ' + e.message;
+      return draw();
+    }
+    for (const c of CAMPS.filter((x) => R.sel[x.id])) await hist(c, 'Восстановление из полной копии', `данные на ${fdt(R.at)}, файл ${R.name}`);
+    if (R.sel.common && !CAMPS.some((c) => R.sel[c.id])) await hist(CAMPS[0], 'Восстановление из полной копии', `сообщения и рейтинг на ${fdt(R.at)}, файл ${R.name}`);
+    // 3. сверка: в базе действительно то, что в копии? Отличия — это правки, внесённые, пока шло восстановление
+    R.busy = 'Проверяю результат…'; draw();
+    let left = null; const cur = {};
+    try { for (const x of D.L) cur[x.t] = await fetchAll(x.t, 'id,data'); left = rsDiff(R.T, cur, D.L.map((x) => x.t)); } catch (e) { console.warn('восстановление: сверка', e); }
+    if (!left || left.n) {
+      R.busy = ''; R.diff = left; await run();
+      R.err = left ? `Восстановлено строк: ${done}. Но ${left.n} снова отличаются от копии — их изменили, пока шло восстановление (см. таблицу). Если это не нужные правки, нажмите «Восстановить» ещё раз.` : `Восстановлено строк: ${done}, но проверить результат не удалось (нет связи). Нажмите «Сравнить».`;
+      return draw();
+    }
+    O.rs = { ok: `Восстановлено и проверено на ${fdt(R.at)}: ${where}. Строк: ${done}.` };
+    toast('Восстановлено строк: ' + done); await run();
+  };
+  function vRestore() {
+    const R = O.rs || {}, D = R.diff;
+    const nmT = (t) => { const c = CAMPS.find((x) => x.prefix && t.startsWith(x.prefix)); return (t === 'msgs' || t === 'rates' ? 'Общие' : c ? c.name : 'Turan') + ': ' + (RS_T[rsBase(t)] || t); };
+    const L = D ? D.L.filter((x) => x.put.length || x.del.length) : [];
+    return `<div class="card own-rs"><h4>Восстановление из копии</h4><div class="mu">Вернуть данные из файла <b>ADR_full_backup_….json</b> — скачанного здесь или из ночной копии. Доступно только владельцу. Пользователи и их права не меняются, история не стирается.</div>
+      ${R.ok ? `<div style="margin-top:10px"><span class="c g">готово</span> ${esc(R.ok)}</div>` : ''}
+      ${!R.T ? `<label class="b" style="margin-top:10px">Выбрать файл копии<input id="own-rsf" type="file" accept=".json,application/json" style="display:none" onchange="ownRsFile(this.files[0]);this.value=''"></label>`
+        : `<div style="margin-top:10px"><b>Данные на ${fdt(R.at)}</b> <span class="mu">${esc(R.name)}${R.by === 'night' ? ' · ночная копия' : ''}</span></div>
+        <div class="own-rs-sel">${CAMPS.map((c) => [c.id, c.name]).concat([['common', 'Сообщения и рейтинг']]).map(([k, t]) => `<label><input type="checkbox" ${R.sel[k] ? 'checked' : ''} ${R.busy ? 'disabled' : ''} onchange="ownRsSel('${k}',this.checked)">${t}</label>`).join('')}</div>
+        ${D ? (L.length ? tbl(['Что', 'Добавить', 'Изменить', 'Удалить'], L.map((x) => `<tr><td>${nmT(x.t)}${x.empty ? ' <b style="color:var(--rd)">в копии пусто</b>' : ''}</td><td>${x.put.length - x.chg}</td><td>${x.chg}</td><td>${x.del.length}</td></tr>`).join('')) : '<div class="mu">Отличий нет: в базе то же самое, что в копии.</div>') : ''}
+        ${D && D.miss.length ? `<div class="mu" style="color:var(--rd)">Не будут восстановлены (нет в копии или в базе): ${esc(D.miss.join(', '))}</div>` : ''}
+        <div class="own-bar" style="margin-top:10px"><button class="b ${L.length ? '' : 'p'}" ${R.busy ? 'disabled' : ''} onclick="ownRsCmp()">Сравнить</button>
+          ${L.length ? `<button class="b p" ${R.busy ? 'disabled' : ''} onclick="ownRsGo()">Восстановить</button>` : ''}<button class="b" ${R.busy ? 'disabled' : ''} onclick="ownRsX()">Отмена</button></div>`}
+      <div class="mu" id="own-rsn" style="margin-top:6px">${esc(R.busy || '')}</div>${R.err ? `<div style="color:var(--rd);margin-top:6px">${esc(R.err)}</div>` : ''}</div>`;
+  }
+
+  // ── вход по телефону: код из приложения-аутентификатора (Supabase MFA, TOTP) — только для владельца ──
+  // Ключ хранит Supabase (auth.mfa_factors), на сайте и в браузере он не сохраняется.
+  async function loadMfa() {
+    if (!sb.auth.mfa) return { err: 'библиотека без поддержки кода' };
+    try {
+      const { data, error } = await timeout(sb.auth.mfa.listFactors(), 15000); if (error) throw error;
+      let sql = true; const r = await sb.rpc('mfa_ok'); if (r.error && missingF(r.error)) sql = false;
+      return { L: data.totp || [], raw: data.all || [], sql };
+    } catch (e) { return { err: e.message || String(e) }; }
+  }
+  window.ownMfaAdd = async () => {
+    const M = O.mfa || {};
+    M.busy = true; M.msg = ''; draw();
+    try {
+      // незаконченные подключения (закрыли страницу, не введя код) — убираем
+      for (const f of (M.raw || []).filter((x) => x.status !== 'verified')) await sb.auth.mfa.unenroll({ factorId: f.id });
+      const { data, error } = await timeout(sb.auth.mfa.enroll({ factorType: 'totp', issuer: 'ADR', friendlyName: 'Телефон ' + fdt(new Date().toISOString()) }), 15000);
+      if (error) throw error;
+      M.enr = { id: data.id, qr: data.totp.qr_code, key: data.totp.secret };
+    } catch (e) { M.msg = 'Не удалось начать: ' + (e.message || e); }
+    M.busy = false; O.mfa = M; draw(); const c = $('#own-mc'); if (c) c.focus();
+  };
+  window.ownMfaOk = async () => {
+    const M = O.mfa, code = $('#own-mc').value.replace(/\D/g, '');
+    if (code.length !== 6) { $('#own-mm').textContent = 'Код — 6 цифр'; return; }
+    $('#own-mm').textContent = 'Проверяю…';
+    let er = null;
+    try { ({ error: er } = await timeout(sb.auth.mfa.challengeAndVerify({ factorId: M.enr.id, code }), 15000)); } catch (e) { er = e; }
+    if (er) { $('#own-mm').textContent = /invalid/i.test(er.message || '') ? 'Неверный код. Проверьте, что время на телефоне точное, и введите новый.' : er.message; return; }
+    await hist(CAMPS[0], 'Вход по телефону', 'владелец подключил телефон');
+    toast('Телефон подключён'); O.mfa = await loadMfa(); draw();
+  };
+  window.ownMfaX = async () => { const M = O.mfa; try { await sb.auth.mfa.unenroll({ factorId: M.enr.id }); } catch (e) {} O.mfa = await loadMfa(); draw(); };
+  window.ownMfaDel = async (id) => {
+    const last = O.mfa.L.length < 2;
+    if (!confirm(last ? 'Отключить вход по телефону? Для входа снова хватит одного пароля.' : 'Отключить этот телефон? Остальные продолжат работать.')) return;
+    const { error } = await sb.auth.mfa.unenroll({ factorId: decodeURIComponent(id) });
+    if (error) return toast('Не отключено: ' + error.message);
+    await hist(CAMPS[0], 'Вход по телефону', last ? 'владелец отключил телефон' : 'владелец отключил один из телефонов');
+    if (last) try { await sb.auth.refreshSession(); } catch (e) {}
+    toast('Отключено'); O.mfa = await loadMfa(); draw();
+  };
+  function vMfa() {
+    const M = O.mfa;
+    const head = '<h4>Вход по телефону</h4><div class="mu">Кроме пароля — 6 цифр из приложения на вашем телефоне (Google Authenticator, Microsoft Authenticator). Только для вас: у остальных вход не меняется.</div>';
+    if (!M) return `<div class="card own-mfac">${head}<div class="mu">Загружаю…</div></div>`;
+    if (M.enr) return `<div class="card own-mfac">${head}<div class="own-mfa"><img class="own-mfa-qr" id="own-qr" alt="QR-код для приложения"><div>
+        <div>1. Откройте приложение на телефоне → «+» → «Сканировать QR-код».</div>
+        <div style="margin-top:8px">2. Не сканируется — введите ключ вручную: <code>${esc(M.enr.key)}</code></div>
+        <div style="margin-top:8px">3. Запишите этот ключ на бумаге: с ним код можно получить на новом телефоне.</div>
+        <form style="margin-top:12px" onsubmit="event.preventDefault();ownMfaOk()">4. Введите код: <br><input id="own-mc" inputmode="numeric" autocomplete="one-time-code" maxlength="7"> <button class="b p" type="submit">Подключить</button> <button class="b" type="button" onclick="ownMfaX()">Отмена</button><div id="own-mm" class="mu" style="color:var(--rd);margin-top:6px"></div></form></div></div></div>`;
+    return `<div class="card own-mfac">${head}
+      ${M.err ? `<div style="color:var(--rd);margin-top:8px">Не удалось узнать: ${esc(M.err)}</div>` : `
+      <div style="margin:10px 0">${M.L.length ? '<span class="c g">Подключён</span>' : '<span class="c y">Не подключён</span> <span class="mu">для входа хватает пароля</span>'}</div>
+      ${M.L.map((f) => `<div class="own-li"><span>${esc(f.friendly_name || 'Телефон')}</span><button class="b s" onclick="ownMfaDel('${qa(f.id)}')">Отключить</button></div>`).join('')}
+      ${M.sql ? `<button class="b ${M.L.length ? '' : 'p'}" style="margin-top:8px" ${M.busy ? 'disabled' : ''} onclick="ownMfaAdd()">${M.L.length ? 'Добавить запасной телефон' : 'Подключить телефон'}</button>`
+        : '<div style="color:var(--rd)">Сначала выполните <b>supabase/owner_mfa_restore.sql</b> в Supabase → SQL Editor: без него код спрашивал бы только сайт, а база — нет.</div>'}`}
+      ${M.msg ? `<div style="color:var(--rd);margin-top:6px">${esc(M.msg)}</div>` : ''}</div>`;
+  }
   // ночная копия (GitHub Actions, .github/workflows/backup.yml): результат последних запусков — с сайта GitHub
   const GH_RUNS = 'https://api.github.com/repos/eldarbaltabaev-lab/ADR_TURAN/actions/workflows/backup.yml/runs?per_page=5';
   async function loadNight() {
@@ -648,7 +830,9 @@
         ${V ? `<button class="b" style="margin-top:10px" ${others.length ? '' : 'disabled'} onclick="ownKickAll()">Завершить входы всех, кроме меня (${others.length})</button>
         <div class="mu" style="margin-top:6px">Каждому придётся войти заново. Несохранённое на их компьютерах не теряется — отправится после входа.</div>` : '<div class="mu">Нужен supabase/owner.sql (функции owner_server, owner_kick).</div>'}
         <div class="own-st">Заблокированы: ${((V && V.banned) || []).length}</div>${((V && V.banned) || []).map((b) => `<div class="own-li"><span><b>${esc(b.e)}</b> до ${fdt(b.until)}</span><button class="b s" onclick="ownBan('${qa(b.e)}',0)">Разблокировать</button></div>`).join('') || '<div class="mu">Никого</div>'}</div>
+      ${vMfa()}
       ${vBackup()}
+      ${vRestore()}
     </div>`;
   }
   // ── заморозка отчётов (sys 'freeze'): пока проект не согласован — «Закрыть отчёт» и выгрузка отчётов
@@ -723,6 +907,7 @@
       ${view()}`;
     if (O.tab === 'data') { ownDvDraw(); const q = $('#own-q'); if (q && O.dv.q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }
     if (O.tab === 'act') ownActDraw();
+    const qr = $('#own-qr'); if (qr) qr.src = O.mfa.enr.qr;
   }
 
   // ───── вход ─────
@@ -739,16 +924,44 @@
     try { const { data, error } = await timeout(sb.auth.signInWithPassword({ email: e, password: p }), 20000); if (error) throw error; await signedIn(data.user.email); }
     catch (er) { $('#ow-m').textContent = /invalid/i.test(er.message || '') ? 'Неверная почта или пароль' : er.message || 'Ошибка входа'; }
   };
+  async function mfaNeed() {
+    if (!sb.auth.mfa) return false;
+    try { const { data } = await timeout(sb.auth.mfa.getAuthenticatorAssuranceLevel(), 10000); if (data && data.nextLevel === 'aal2' && data.currentLevel !== 'aal2') return true; } catch (e) {}
+    try { const { data, error } = await timeout(sb.rpc('mfa_ok'), 10000); return !error && data === false; } catch (e) { return false; }
+  }
+  function showCode(email) {
+    $('#main').innerHTML = `<form class="card own-login" onsubmit="event.preventDefault();ownCode()"><h4>Код с телефона</h4>
+      <div class="mu" style="margin-bottom:10px">Откройте приложение-аутентификатор и введите 6 цифр для ADR.</div>
+      <label class="lg-f"><span>Код</span><input id="ow-c" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required></label>
+      <button class="b p" type="submit" style="margin-top:10px">Подтвердить</button><div id="ow-m" class="mu" style="margin-top:8px;color:var(--rd)"></div></form>`;
+    $('#ow-c').focus();
+    window.ownCode = async () => {
+      const code = $('#ow-c').value.replace(/\D/g, ''), m = $('#ow-m');
+      if (code.length !== 6) { m.textContent = 'Код — 6 цифр'; return; }
+      m.textContent = 'Проверяю…';
+      try {
+        const { data, error } = await timeout(sb.auth.mfa.listFactors(), 15000); if (error) throw error;
+        let last = null;
+        for (const f of data.totp || []) { const r = await timeout(sb.auth.mfa.challengeAndVerify({ factorId: f.id, code }), 15000); if (!r.error) return signedIn(email); last = r.error; if (!/invalid/i.test(last.message || '')) break; }
+        throw last || new Error('телефон не найден');
+      } catch (e) { m.textContent = /invalid/i.test(e.message || '') ? 'Неверный код. Подождите новый и попробуйте ещё раз.' : 'Код не проверен: ' + (e.message || e); $('#ow-c').value = ''; $('#ow-c').focus(); }
+    };
+  }
   let timer = null;
+  // идёт подключение телефона или восстановление — автообновление не перерисовывает страницу под руками
+  const ownHold = () => !!((O.mfa && O.mfa.enr) || (O.rs && (O.rs.T || O.rs.busy)));
   async function signedIn(email) {
     me = String(email || '').trim().toLowerCase();
     $('#ow-who').innerHTML = `${esc(me)} · <a href="#" onclick="ownLogout();return false">выйти</a>`;
     let ok = false;
     try { const { data, error } = await sb.from('owner').select('id').eq('id', me); ok = !error && (data || []).some((r) => String(r.id).toLowerCase() === me); } catch (e) {}
     if (!ok) { $('#main').innerHTML = `<div class="card own-deny"><h4>Нет доступа</h4><div class="mu">Этот кабинет — только для владельца системы. Вы вошли как ${esc(me)}.</div><button class="b" style="margin-top:10px" onclick="ownLogout()">Выйти</button></div>`; return; }
+    // подключён телефон, а вход пока только по паролю — просим код (без него база владельцу ничего не отдаёт)
+    if (await mfaNeed()) return showCode(email);
     document.body.classList.add('own-in');
+    loadMfa().then((m) => { O.mfa = m; if (O.at) draw(); });
     await run();
-    clearInterval(timer); timer = setInterval(() => { if (O.auto && !document.hidden) run(); }, 120000);
+    clearInterval(timer); timer = setInterval(() => { if (O.auto && !document.hidden && !ownHold()) run(); }, 120000);
   }
   async function start(client, email) {
     sb = client || (window.supabase && window.supabase.createClient(SB_URL, SB_KEY, { auth: { lock: async (n, t, fn) => fn() } }));

@@ -564,12 +564,33 @@ function uiFind(q, text) {
 }
 
 // ───────── ОТЧЁТ ENCLOSEMENT (Excel, оформленный) ─────────
+// Строки листа Excel для импорта: массив массивов, пустая ячейка — ''. Замена XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' }):
+// с версии 0.20 она превращает ячейки с форматом даты в Date (а текст в них — в «Invalid Date»), а импорт ждёт число
+// дней Excel или текст, как было в 0.18.5. Правила здесь — прежние (сверено на всех настоящих файлах и на наших выгрузках, tests/m_unit.js)
+function xlRows(ws) {
+  if (!ws || ws['!ref'] == null) return [];
+  const r = XLSX.utils.decode_range(ws['!ref']), cols = [], out = [];
+  for (let c = r.s.c; c <= r.e.c; c++) cols.push(XLSX.utils.encode_col(c));
+  for (let i = r.s.r; i <= r.e.r; i++) {
+    const row = [];
+    cols.forEach((c, j) => {
+      const x = ws[c + (i + 1)];
+      if (!x || x.t === undefined) row[j] = '';
+      else if (x.t === 'z') { if (x.v == null) row[j] = ''; }      // формула без сохранённого результата — ячейки как нет (не 0!)
+      else if (x.t === 'e') row[j] = x.v === 0 ? null : '';        // ошибка (#Н/Д) — пусто
+      else row[j] = x.v == null ? '' : x.v;
+    });
+    out.push(row);
+  }
+  return out;
+}
 // ExcelJS есть не на всех страницах — подгружаем при первом отчёте
+const UI_BASE = ((document.currentScript && document.currentScript.src) || '').replace(/[^/?#]*([?#].*)?$/, '');   // папка сайта Турана: библиотеки лежат там (lib/)
 function uiNeedExcelJS() {
   if (window.ExcelJS) return Promise.resolve();
   return new Promise((res, rej) => {
     const s = document.createElement('script');
-    s.src = 'https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js';
+    s.src = UI_BASE + 'lib/exceljs-4.4.0.min.js';
     s.onload = res; s.onerror = () => rej(new Error('библиотека ExcelJS не загрузилась (нужен интернет)'));
     document.head.appendChild(s);
   });

@@ -573,6 +573,8 @@ body:not(.adm) #side nav button[data-p="admin"] { display: none }
 #sb-login .lg-f input:focus { outline: none; border-color: #014a84; box-shadow: 0 0 0 3px rgba(1, 74, 132, .15) }
 #sb-login .lg-go { width: 100%; height: 48px; border: 0; border-radius: var(--r); background: #014a84; color: #fff; font: inherit; font-size: 15px; font-weight: 600; letter-spacing: .3px; cursor: pointer; margin-top: 8px }
 #sb-login .lg-go:hover:not(:disabled) { background: #013a69 }
+#sb-login .lg-back { display: block; margin-top: 10px; font-size: 13px; color: #014a84 }
+#sb-login #sb-c { font-size: 22px; letter-spacing: 6px; text-align: center }
 #sb-login .lg-go:disabled { background: #8aa3bd; cursor: default }
 #sb-login .lg-msg { min-height: 20px; margin-top: 12px; font-size: 13px; color: #d64545 }
 #sb-login .lg-ft { position: absolute; bottom: 24px; left: 0; right: 0; text-align: center; color: #8ea6c4; font-size: 13px }
@@ -715,6 +717,10 @@ body.own { display: block; padding: 0 }
 .dup-l { margin-top: 10px; max-height: 360px; overflow: auto; font-size: 13px }
 .dup-g + .dup-g { margin-top: 10px }
 .dup-i { padding: 6px 0; border-bottom: 1px dashed var(--bd) } .dup-i .mu { font-size: 12px }
+.own-mfa-qr { width: 200px; height: 200px; background: #fff; padding: 8px; border: 1px solid var(--bd); border-radius: var(--r) }
+.own-mfa { display: flex; flex-wrap: wrap; gap: 16px; margin: 10px 0 } .own-mfa > div { flex: 1; min-width: 220px } .own-mfa code { word-break: break-all; user-select: all }
+.own-mfa input { width: 150px; height: 40px; font: inherit; font-size: 20px; letter-spacing: 4px; text-align: center; border: 1px solid var(--bd); border-radius: var(--r); background: var(--sf); color: var(--tx) }
+.own-rs-sel { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 10px 0 } .own-rs-sel label { display: flex; gap: 6px; align-items: center }
 .own-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 16px } .own-n { background: var(--rd); color: #fff; border-radius: 9px; padding: 0 6px; font-size: 11px }
 .own-kpi { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 0 0 16px }
 .own-kpi div { background: var(--sf); border: 1px solid var(--bd); border-radius: var(--r); padding: 10px 12px }
