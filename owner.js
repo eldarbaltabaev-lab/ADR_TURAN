@@ -411,7 +411,7 @@
   const CN = (id) => (CAMPS.find((c) => c.id === id) || {}).name || id;
   const ownCamp = (c, e) => !e.del && !(e.vg && e.vg !== c.id);
   const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
-  const roleMap = () => { const R = {}; CAMPS.forEach((c) => { const v = O.camps[c.id] && O.camps[c.id].kv.roles && O.camps[c.id].kv.roles.v; Object.entries(v || {}).forEach(([e, u]) => { const x = (R[e] = R[e] || { name: '', c: {} }); x.c[c.id] = u.role || 'editor'; if (u.name && !x.name) x.name = u.name; }); }); return R; };
+  const roleMap = () => { const R = {}; CAMPS.forEach((c) => { const v = O.camps[c.id] && O.camps[c.id].kv.roles && O.camps[c.id].kv.roles.v; Object.entries(v || {}).forEach(([e, u]) => { const x = (R[e] = R[e] || { name: '', c: {} }); x.c[c.id] = u.all ? 'all' : u.role || 'editor'; if (u.name && !x.name) x.name = u.name; }); }); return R; };
   const uName = (e, R) => (R[e] && R[e].name ? R[e].name : e);
   const top = (L, f, n = 10) => Object.entries(L.reduce((o, x) => { const k = f(x) || '—'; o[k] = (o[k] || 0) + 1; return o; }, {})).sort((a, b) => b[1] - a[1]).slice(0, n);
   const tbl = (head, rowsH, cls = '') => `<div class="own-scroll ${cls}"><table class="own-t"><thead><tr>${head.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rowsH}</tbody></table></div>`;
@@ -530,7 +530,7 @@
   }
 
   function vUsers() {
-    const st = O.stats && !O.stats.err ? O.stats : null, A = (O.adm && O.adm.L) || [], R = roleMap(), RN = { editor: 'полный', viewer: 'просмотр' };
+    const st = O.stats && !O.stats.err ? O.stats : null, A = (O.adm && O.adm.L) || [], R = roleMap(), RN = { editor: 'полный', viewer: 'просмотр', all: 'просмотр всех' };
     const H = actAll(), lastAct = {}; H.forEach((h) => { if (h.u && (!lastAct[h.u] || h.at > lastAct[h.u])) lastAct[h.u] = h.at; });
     const ban = {}; ((O.sv && O.sv.banned) || []).forEach((b) => (ban[b.e] = b.until)); const ses = {}; ((O.sv && O.sv.sessions) || []).forEach((x) => (ses[x.e] = (ses[x.e] || 0) + 1));
     const users = st ? st.users : [...new Set([...Object.keys(R), ...A.map((a) => a.id)])].map((e) => ({ e }));

@@ -490,7 +490,8 @@ const uiBlkFor = (db, who) => { const r = Object.values(db.rooms || {}).find((r)
 // ───────── журнал выдачи ключей (страница «Ключи», DB.keys; таблица keys / permanent_keys / kerege_keys) ─────────
 // Запись: { id, what — какой ключ (например «A1-101» или «Склад»), rk — комната городка, если это ключ от комнаты ('A1|101'), n — штук, emp/name/sur/comp — кому,
 //   key — комната, где человек жил при выдаче (пусто — не жилец), at/u — когда и кто выдал, to — срок (пусто — без срока),
-//   note — примечание, back/bu — когда и кто принял обратно }
+//   note — примечание, back/bu — когда и кто принял обратно, go — при выселении отмечено «не сдал», lost — «потерял»,
+//   adr0 — запись появилась только при выселении (ключ и так был у гостя: инвентаризация его с ресепшн не снимает) }
 // «Выехал и не вернул»: при выдаче жил в городке (key), а теперь не живёт ни в одной комнате, ключ не сдан.
 const uiKeysOn = (db) => (db.keys || []).filter((r) => !r.back);
 // чей ключ: таб. № есть у обоих — по номеру; номер только у одного — разные люди (однофамилец);
@@ -504,7 +505,7 @@ function uiKeyIs(r, p) {
 const uiKeysOf = (db, who) => (who ? uiKeysOn(db).filter((r) => uiKeyIs(r, who)) : []);
 // срок — календарная дата: «до 20.12» значит весь день 20.12, даже если рабочий день уже перешёл на завтра
 const uiKeyLate = (r) => !!(r && !r.back && r.to && r.to < uiIso(new Date()));
-const uiKeyGone = (db, r) => !!(r && !r.back && r.key && !(db.people || []).some((p) => uiKeyIs(r, p)));
+const uiKeyGone = (db, r) => !!(r && !r.back && (r.lost || (r.key && !(db.people || []).some((p) => uiKeyIs(r, p)))));
 const uiKeyWho = (r) => [r.name, r.sur].filter(Boolean).join(' ') || (r.emp ? 'таб. ' + r.emp : '—');
 const uiKeyWhat = (r) => (r.what || 'ключ') + (+r.n > 1 ? ' × ' + r.n : '');
 // проблемные: выехали и не вернули, срок вышел
@@ -514,23 +515,46 @@ function uiKeyChip(db, who) {
   const L = uiKeysOf(db, who);
   return L.length ? `<span class="c r" title="Не сданы: ${uiEsc(L.map(uiKeyWhat).join(', '))}">🔑 не сдал ключ${L.length > 1 ? 'и (' + L.length + ')' : ''}</span>` : '';
 }
-// выселение: у человека есть несданные ключи — спросить. Окно ничего не меняет само: возвращает ответ
-// { ids — отмеченные «сдал», L — все его ключи }, а записывает его uiKeysBack — вместе с выселением.
-// Так отмена (в том числе на втором человеке группового выселения) ничего не оставляет. false — отменено
-async function uiKeysAsk(db, who, act) {
-  const L = uiKeysOf(db, who);
-  if (!L.length) return { ids: [], back: 0, left: 0, L };
+// выселение: окно «Выселить?» с ключами человека. По умолчанию «сдал» — нажать «Выселить» и всё; «не сдал» и «потерял» отмечают,
+// только когда это так. Первым — ключ от его комнаты, даже если в журнал его не записывали. Окно ничего не меняет само, а возвращает ответ:
+// { ids — сданные записи журнала, no — [{ id записи (или пусто — ключ от комнаты, записи ещё нет), st: 'no' | 'lost' }], L — его записи }.
+// Записывают ответ uiKeysBack и uiKeysNo — вместе с выселением, поэтому отмена ничего не оставляет. false — отменено
+const uiKeySt = (id, v) => `<select id="${id}" style="width:auto;min-width:130px">${[['', 'сдал'], ['no', 'не сдал'], ['lost', 'потерял']].map(([k, t]) => `<option value="${k}"${k === (v || '') ? ' selected' : ''}>${t}</option>`).join('')}</select>`;
+async function uiKeysAsk(db, who, act, room) {
+  const L = uiKeysOf(db, who), rk = room || who.key || '', own = rk && !L.some((r) => r.rk === rk);   // ключа от комнаты нет в журнале — отдельной строкой
+  if (!L.length && !own) return { ids: [], no: [], back: 0, left: 0, L };
+  const row = (id, t, sub, v) => `<div style="display:flex;gap:10px;align-items:center;justify-content:space-between"><span><b>${uiEsc(t)}</b>${sub ? ` <span class="mu">${uiEsc(sub)}</span>` : ''}</span>${uiKeySt(id, v)}</div>`;
   const ok = await uiDialog({
-    title: '🔑 Сотрудник не вернул ключи',
-    body: `<p><b>${uiEsc(uiKeyWho(who))}</b>${who.emp ? ' · таб. ' + uiEsc(who.emp) : ''} — ключи по журналу ещё у него:</p>
-      <div style="display:flex;flex-direction:column;gap:6px;margin:8px 0">${L.map((r, i) => `<label class="ck-l" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="kya-${i}" value="1">
-        <span><b>${uiEsc(uiKeyWhat(r))}</b> <span class="mu">выдан ${uiEsc(uiFdy(String(r.at || '').slice(0, 10)))}${r.to ? ' · срок до ' + uiEsc(uiFdy(r.to)) : ''}</span></span></label>`).join('')}</div>
-      <p class="mu" style="margin:0">Отметьте, какие ключи он сдал сейчас. Неотмеченные останутся в журнале как «выехал и не вернул».</p>`,
+    title: (act || 'Выселить') + '?',
+    body: `<p><b>${uiEsc(uiKeyWho(who))}</b>${who.emp ? ' · таб. ' + uiEsc(who.emp) : ''}${rk ? ' · комната ' + uiEsc(rk.replace('|', '-')) : ''}</p>
+      <div class="kya">${own ? row('kya-r', '🔑 Ключ от комнаты', '', '') : ''}${L.map((r, i) => row('kya-' + i, '🔑 ' + uiKeyWhat(r), 'выдан ' + uiFdy(String(r.at || '').slice(0, 10)) + (r.to ? ' · срок до ' + uiFdy(r.to) : ''), r.lost ? 'lost' : r.go ? 'no' : '')).join('')}</div>
+      <p class="mu" style="margin:0">Ключ сдан — менять ничего не нужно. «Не сдал» и «потерял» попадут на страницу «Ключи».</p>`,
     ok: act || 'Выселить', danger: true,
   });
   if (!ok) return false;
-  const V = uiDialog.vals || {}, ids = L.filter((r, i) => V['kya-' + i]).map((r) => r.id);   // галочка «сдал»
-  return { ids, back: ids.length, left: L.length - ids.length, L };
+  const V = uiDialog.vals || {}, ids = L.filter((r, i) => !V['kya-' + i]).map((r) => r.id);
+  const no = L.map((r, i) => ({ id: r.id, st: V['kya-' + i] })).concat(own ? [{ id: '', st: V['kya-r'], rk }] : []).filter((x) => x.st);
+  return { ids, no, back: ids.length, left: no.length, L };
+}
+// «не сдал» / «потерял»: пометить запись журнала, а если её не было — создать на ключ от комнаты (go — отмечено при выселении, lost — потерян).
+// Возвращает, что изменено: add — номера новых записей, was — прежние пометки (для «Отменить» в Enclosement), T — текст для истории
+function uiKeysNo(db, who, k) {
+  const R = { add: [], was: [], T: '' };
+  if (!k || !k.no || !k.no.length) return R;
+  const t = new Date().toISOString(), W = [];
+  k.no.forEach((x) => {
+    let r = x.id !== '' && (db.keys || []).find((y) => y.id == x.id);
+    if (r) { R.was.push({ id: r.id, go: r.go || 0, lost: r.lost || 0, key: r.key || '' }); if (!r.key && who.key) r.key = who.key; }
+    else {
+      const rk = x.rk || who.key;
+      r = { id: newId(), what: String(rk).replace('|', '-'), n: 1, rk, emp: who.emp || '', name: who.name || '', sur: who.sur || '', comp: who.comp || '', key: rk, at: t, u: window.sbEmail || '', adr0: 1 };
+      (db.keys = db.keys || []).push(r); R.add.push(r.id);
+    }
+    r.go = 1; if (x.st === 'lost') r.lost = 1; else delete r.lost;
+    W.push(uiKeyWhat(r) + (r.lost ? ' (потерял)' : ''));
+  });
+  R.T = W.join(', ');
+  return R;
 }
 // записать ответ окна: отмеченные закрыть. Запись ищется заново по номеру — если пока окно было открыто,
 // её обновил другой компьютер, отметка ляжет на свежую запись, а не на устаревшую копию
@@ -540,7 +564,6 @@ function uiKeysBack(db, k, at) {
   return k.ids.map((id) => (db.keys || []).find((r) => r.id == id)).filter((r) => r && !r.back).map((r) => { r.back = t; r.bu = u; return r; });
 }
 const uiKeysBackT = (k) => (k && k.L ? k.L.filter((r) => k.ids.some((id) => id == r.id)).map(uiKeyWhat).join(', ') : '');
-const uiKeysLeftT = (k) => (k && k.L ? k.L.filter((r) => !k.ids.some((id) => id == r.id)).map(uiKeyWhat).join(', ') : '');
 function uiPrep(text) {
   const raw = String(text || '').toLowerCase();
   return { raw, W: raw.split(/[\s,.;:()«»"'\/|-]+/).filter(Boolean).map(uiNrm).filter(Boolean) };
@@ -1077,8 +1100,7 @@ async function uiXPeople(force) {
     const out = [];
     for (const c of CAMP_LIST.filter((x) => x.id !== CAMP.id)) {
       try {
-        const rows = await sbCamp.fetch(c.prefix, 'people');
-        rows.forEach((r) => { const p = r && r.data; if (p && p.key && !p.gone && (p.name || p.sur)) out.push({ ...p, xc: c.id, xt: c.title }); });
+        (await sbCamp.find(c.prefix)).people.forEach((p) => { if (p && p.key && !p.gone && (p.name || p.sur)) out.push({ ...p, xc: c.id, xt: c.title }); });
       } catch (e) { console.warn('Жильцы ' + c.title + ' не загружены:', (e && e.message) || e); }
     }
     XC.L = out; XC.at = Date.now();

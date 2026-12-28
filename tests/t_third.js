@@ -26,7 +26,7 @@ const H = require('./harness'), path = require('path');
   H.check('на карточке комнаты — три жильца и пометка «3-й»', /Serikov/.test(card) && /3-й/.test(card), card);
   await p.screenshot({ path: path.join(__dirname, 'out', 'third_card.png'), clip: { x: 0, y: 0, width: 1366, height: 600 } });
   // выезд одного — отметка снимается
-  await p.evaluate(() => { window.confirm = () => true; checkout(DB.people.find((x) => x.sur === 'Kim').id); }); await H.settle(p, 200);
+  await p.evaluate(() => { window.confirm = () => true; outNow(DB.people.find((x) => x.sur === 'Kim').id); }); await H.settle(p, 200);
   H.check('кто-то выехал — отметка «3-й» снята', await p.evaluate(() => !DB.people.find((x) => x.sur === 'Serikov').third));
   // переселение третьим: Tsoy из 102 в 101 (там 2)
   await p.evaluate(() => { askMove(DB.people.find((x) => x.sur === 'Tsoy'), 'A1|101'); }); await H.settle(p, 200);
@@ -40,7 +40,7 @@ const H = require('./harness'), path = require('path');
   const r = await p.evaluate(() => askMove(DB.people.find((x) => x.sur === 'Omarova'), 'A1|101'));
   H.check('в комнату, где уже трое, переселить нельзя', r === false && (await p.evaluate(() => DB.people.find((x) => x.sur === 'Omarova').key)) === 'A1|102');
   // выезд из комнаты с тремя: остаётся двое — отметки нет ни у кого
-  await p.evaluate(() => { window.confirm = () => true; checkout(DB.people.find((x) => x.sur === 'Abenov').id); }); await H.settle(p, 200);
+  await p.evaluate(() => { window.confirm = () => true; outNow(DB.people.find((x) => x.sur === 'Abenov').id); }); await H.settle(p, 200);
   H.check('после выезда отметки «3-й» в комнате нет', await p.evaluate(() => !DB.people.some((x) => x.key === 'A1|101' && x.third)));
   const sv = srv.dump('people').map((x) => x.data || x);
   H.check('ушло на сервер', sv.some((x) => x.sur === 'Tsoy' && x.key === 'A1|101'));

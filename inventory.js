@@ -536,7 +536,7 @@ const adrKRoom=r=>{const k=r.rk?adrK(r.rk):(()=>{const m=String(r.what||'').toUp
 const adrKWho=r=>[r.name,r.sur].filter(Boolean).join(' ')||(r.emp?'таб. '+r.emp:'—');
 // перенос по журналу ADR: открытые ключи от комнат — с ресепшн к гостю; закрытые и удалённые — обратно
 function adrKeysApply(full){if(!S||!ADRK)return 0;const A=S.ak||(S.ak={});let n=0;
- Object.entries(ADRK).forEach(([id,r])=>{if(r.back||A[id])return;const room=adrKRoom(r),a=room&&S.c[room];if(!a)return;
+ Object.entries(ADRK).forEach(([id,r])=>{if(r.back||r.adr0||A[id])return;const room=adrKRoom(r),a=room&&S.c[room];if(!a)return;
   const q=Math.max(1,+r.n||1),o1=a[1],o0=a[0],d=Math.min(q,o1);a[1]=o1-d;a[0]=Math.min(9,o0+d);
   A[id]={room,d:a[0]-o0,r:o1-a[1],at:new Date().toISOString()};logCnt(room,1,o1,a[1]);logCnt(room,0,o0,a[0]);
   logEv('mv','ADR: выдан '+(r.what||'ключ')+(q>1?' × '+q:'')+' → '+adrKWho(r)+(d<q?' (на ресепшн было '+o1+')':''),room);n++});
@@ -547,7 +547,7 @@ function adrKeysApply(full){if(!S||!ADRK)return 0;const A=S.ak||(S.ak={});let n=
 const adrKOpen=()=>ADRK?Object.entries(ADRK).filter(([,r])=>!r.back).map(([id,r])=>Object.assign({id,room:adrKRoom(r)},r)):[];
 function adrKInfo(){if(!ADRK)return '<p>Журнал ключей ADR ещё не в облаке (supabase/keys.sql).</p>';const n=adrKOpen().length;
  return '<p>Журнал ключей ADR: на руках <b>'+n+'</b>. Выдачи приходят сразу: «Ресепшн» −1, «Гость» +1 в комнате ключа, при возврате — обратно.</p>'}
-function adrKLine(x){const L=adrKOpen().filter(r=>r.room==x.id);return L.length?'<div class="nm adrl"><b class="adrn">🔑 выдан в ADR: '+L.map(r=>esc(adrKWho(r))+(+r.n>1?' × '+r.n:'')).join('; ')+'</b></div>':''}
+function adrKLine(x){const L=adrKOpen().filter(r=>r.room==x.id);return L.length?'<div class="nm adrl"><b class="adrn">🔑 '+L.map(r=>(r.lost?'потерян: ':r.go?'не сдан: ':'выдан в ADR: ')+esc(adrKWho(r))+(+r.n>1?' × '+r.n:'')).join('; ')+'</b></div>':''}
 // строка под номером комнаты: кто живёт и пометки («не взял ключ»)
 function adrLine(x){const L=adrRoom(x);if(!L)return'';if(!L.length)return'<div class="nm adrl">ADR: никто не живёт</div>';
  return '<div class="nm adrl">ADR: '+L.map(p=>(p.nok?'<b class="adrn" title="'+esc(p.c)+'">':'<span title="'+esc(p.c)+'">')+esc(p.n)+(p.c?' · '+esc(p.c):'')+(p.nok?'</b>':'</span>')).join('; ')+(S&&S.c[x.id]&&S.c[x.id][0]!=adrGuests(x)?' <span class="pill wa" title="Гостей с ключом по ADR: живут минус «не взял ключ»">по ADR гостей с ключом: '+adrGuests(x)+'</span>':'')+'</div>'}

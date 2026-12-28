@@ -5,7 +5,7 @@ const maybeDlg = async (p, ok = true) => { await p.waitForTimeout(250); if (awai
 // скачать файл, который сайт отдаёт через <a download>
 async function grab(p, fn, to) { const [d] = await Promise.all([p.waitForEvent('download', { timeout: 20000 }), p.evaluate(fn)]); await d.saveAs(to); return to; }
 (async () => {
-  H.makePages(); const b = await H.launch(); const srv = new H.Server(); const T0 = Date.now();
+  H.NOW = '2026-12-09T10:00:00'; H.makePages(); const b = await H.launch(); const srv = new H.Server(); const T0 = Date.now();
   const live = (t) => srv.dump(t).filter((x) => !x.gone);
   const P = await H.computer(b, srv, 'P1'), K = await H.computer(b, srv, 'K1'), T = await H.computer(b, srv, 'T1');
   const all = [P, K, T];
@@ -17,17 +17,19 @@ async function grab(p, fn, to) { const [d] = await Promise.all([p.waitForEvent('
   const pa = await p.evaluate(() => ({ rooms: Object.keys(DB.rooms).length, people: DB.people.length, assign: DB.assign.length, night: DB.people.filter((x) => x.wk == 'night').length,
     dirtyNames: DB.people.concat(DB.assign).filter((x) => /\d|ночь|день|ключ|\bover\b/i.test(nm(x))).map(nm).slice(0, 5), deptsBad: (DB.depts || []).filter((d) => /(^|[^а-яё])(день|ночь|обучение)($|[^а-яё])/i.test(d)),
     mv: DB.people.filter((x) => x.mv).length, ot: DB.people.filter((x) => x.ot).length, ids: DB.people.map((x) => x.id).concat(DB.assign.map((x) => x.id)) }));
-  check('Импорт: комнаты / жильцы / закрепления', pa.rooms === 818 && pa.people === 891 && pa.assign === 1426, `${pa.rooms} / ${pa.people} / ${pa.assign}, ${Date.now() - t} мс`);
+  check('Импорт: комнаты / жильцы / закрепления', pa.rooms === 818 && pa.people === 889 && pa.assign === 1426, `${pa.rooms} / ${pa.people} / ${pa.assign}, ${Date.now() - t} мс`);
+  // 889 жильцов и 4 брони: четверо в файле за 09.12 заезжают позже этого дня
+  check('Будущие заезды из файла — брони, а не жильцы', (await p.evaluate(() => DB.book.filter((x) => !x.co).length)) === 4);
   check('Ночная смена распознана из пометок', pa.night === 19, pa.night);
   check('Имена без пометок (цифры, ночь, ключ, over)', !pa.dirtyNames.length, pa.dirtyNames);
   check('Департаменты без «день/ночь/обучение»', !pa.deptsBad.length, pa.deptsBad);
   check('Пометки переезда (А8/1) и овертайм распознаны', pa.mv > 0 && pa.ot >= 0, `переезд ${pa.mv}, овертайм ${pa.ot}`);
-  check('Данные ушли на сервер', live("permanent_people").length === 891 && srv.tbl("permanent_assign").size === 1426 && srv.tbl("permanent_rooms").size === 818);
+  check('Данные ушли на сервер', live("permanent_people").length === 889 && srv.tbl("permanent_assign").size === 1426 && srv.tbl("permanent_rooms").size === 818);
   await H.importFile(p, 'importXlsx', 'permanent.xlsx'); await p.waitForTimeout(3500); await S2(p);
   const pb = await p.evaluate(() => DB.people.map((x) => x.id).concat(DB.assign.map((x) => x.id)));
   const same = pb.filter((i) => pa.ids.includes(i)).length;
   check('Повторный импорт сохраняет номера записей', same >= pb.length - 10, `${same} из ${pb.length}`);
-  check('Повторный импорт не плодит записи на сервере', live("permanent_people").length === 891 && srv.tbl("permanent_assign").size === 1426, `${live('permanent_people').length} / ${srv.tbl('permanent_assign').size}`);
+  check('Повторный импорт не плодит записи на сервере', live("permanent_people").length === 889 && srv.tbl("permanent_assign").size === 1426, `${live('permanent_people').length} / ${srv.tbl('permanent_assign').size}`);
   const dupP = await p.evaluate(() => { const d = dupFind(); return { total: d.total, people: d.people.length, assign: d.assign.map(([a]) => nm(a) + ' ' + kd(a.key)) }; });
   check('Поиск дублей: в файле только известный повтор закрепления', dupP.people === 0 && dupP.assign.length <= 1, dupP);
 
@@ -143,7 +145,7 @@ async function grab(p, fn, to) { const [d] = await Promise.all([p.waitForEvent('
   await p.evaluate((id) => cmDel(id), cm.id); await S2(p); check('Комментарий удалён', srv.dump('permanent_comments').length === 0);
   await p.evaluate(() => { const x = DB.people.find((x) => x.emp == '555001'); openRoom(x.key); rate(encodeURIComponent(rk(x)), 2); }); await S2(p);
   check('Оценка звёздами из карточки', srv.dump('rates').find((x) => x.emp == '555001').s === 2);
-  await p.evaluate(() => checkout(DB.people.find((x) => x.emp == '555001').id)); await S2(p);
+  await p.evaluate(() => outNow(DB.people.find((x) => x.emp == '555001').id)); await S2(p);
   check('Выселение', !live('permanent_people').find((x) => x.emp == '555001'));
   check('…профиль (смена/ротация) сохранён после выселения', (await p.evaluate(() => (DB.prof || {})['e:555001']?.rot)) === '28-28');
   await p.evaluate((k) => setDept && ($('#rd') ? 0 : 0), free[3]);

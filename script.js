@@ -892,6 +892,7 @@ function pDashboard0() {
     occ = rooms.reduce((s, r) => s + Math.min(2, (I[r.key] || []).length), 0),
     blkd = rooms.reduce((s, r) => s + Math.max(0, Math.min(uiBlk(r), 2 - (I[r.key] || []).length)), 0),
     blkR = rooms.filter((r) => uiBlk(r)).length, blkP = rooms.reduce((s, r) => s + uiBlkL(r).filter((x) => x.p).length, 0),
+    freeS = rooms.reduce((s, r) => s + (uiSingle(r) ? Math.max(0, 2 - (I[r.key] || []).length - uiBlk(r)) - Math.max(0, 1 - (I[r.key] || []).length - uiBlk(r)) : 0), 0),   // вторые места одноместных
     freeRooms = rooms.filter((r) => !(I[r.key] || []).length).length,
     soon = scopePeople.filter((p) => p.out && diff(p.out) <= 2).length,
     load = places ? Math.round((occ / places) * 100) : 0,
@@ -925,7 +926,7 @@ function pDashboard0() {
   h += `<div class="kpis">
     <div class="kpi a"><div class="l">Загрузка</div><div class="v">${load}%</div><div class="meter ${load >= 95 ? 'f' : load >= 80 ? 'h' : ''}"><i style="width:${load}%"></i></div></div>
     <div class="kpi"><div class="l">Занято мест</div><div class="v">${occ}</div><div class="s">из ${places}</div></div>
-    <div class="kpi g"><div class="l">Свободно мест</div><div class="v">${Math.max(0, places - occ - blkd)}</div><div class="s">пустых комнат: ${freeRooms}${blkd ? ` · заблокировано мест: ${blkd}` : ''}</div></div>
+    <div class="kpi g"><div class="l">Свободно мест</div><div class="v">${Math.max(0, places - occ - blkd)}</div><div class="s">пустых комнат: ${freeRooms}${blkd ? ` · заблокировано мест: ${blkd}` : ''}${freeS ? `<br>без вторых мест одноместных: <b>${Math.max(0, places - occ - blkd - freeS)}</b>` : ''}<br><a href="#" onclick="S.outTab='fc';go('out');return false" style="color:inherit">прогноз на 14 дней →</a></div></div>
     <div class="kpi"${blkR ? ' onclick="blkList()" style="cursor:pointer" title="Список заблокированных мест"' : ''}><div class="l">${ico('lock', 'sm')} Заблокировано комнат</div><div class="v">${blkR}</div><div class="s">${blkR ? `мест: ${blkd}${blkP ? ` · для сотрудников: ${blkP}` : ''} · <a href="#" onclick="event.stopPropagation();blkList();return false" style="color:inherit">список →</a>` : 'нет блокировок'}</div></div>
     <div class="kpi"><div class="l">Комнат</div><div class="v">${rooms.length}</div><div class="s">${filtered ? 'по фильтру' : 'в ' + blocks.length + ' блоках'}</div></div>
     ${kyTile()}
@@ -1919,10 +1920,8 @@ function ext(id, n) {
 async function checkout(id) {
   const p = DB.people.find((p) => p.id == id);
   if (!p) return;
-  // ключи по журналу не сданы — окно с отметками «сдал»; без ключей — обычный вопрос
-  let k = null;
-  if (uiKeysOf(DB, p).length) { k = await uiKeysAsk(DB, p); if (!k) return; }
-  else if (!confirm('Выселить ' + nm(p) + '?')) return;
+  const k = await uiKeysAsk(DB, p);                // окно «Выселить?»: ключ по умолчанию сдан, отмечают только «не сдал» и «потерял»
+  if (!k || !DB.people.includes(p) && !DB.people.some((x) => x.id === p.id)) return;
   uiGone(DB, p);                                   // в архив выселенных — для отчёта за прошедший день
   log('Выселение', `${nm(p)} из ${kd(p.key)}`);    // первым — у него в истории кнопка «Отменить» на всё действие
   kyLogBack(p, k);
@@ -3052,6 +3051,7 @@ async function bkDelSel() { if (await bkCancel(new Set(BS.sel))) pBook(); }
 // «Выехал и не вернул» — при выдаче жил в городке, сейчас не живёт, ключ не сдан: красным на дашборде, в меню и здесь.
 const KY = { f: 'on', q: '' };
 const kyStat = (r) => (r.back ? 'back' : uiKeyGone(DB, r) ? 'gone' : uiKeyLate(r) ? 'late' : 'on');
+const KY_LOST = ['потерял ключ', 'r'];
 const KY_ST = { on: ['на руках', ''], late: ['срок вышел', 'y'], gone: ['выехал — не вернул', 'r'], back: ['возвращён', 'g'] };
 function kyTile() {
   const on = uiKeysOn(DB), gone = on.filter((r) => uiKeyGone(DB, r)).length, late = on.filter((r) => !uiKeyGone(DB, r) && uiKeyLate(r)).length;
@@ -3095,7 +3095,7 @@ function pKeys0() {
   const R = kyRows();
   $('#main').innerHTML =
     (noTbl ? `<div class="card warn" style="margin-bottom:12px;padding:10px 14px">${ico('alert', 'sm')} <b>В облаке нет таблицы журнала ключей</b> — записи сохраняются только на этом компьютере и другим не видны. Администратору: выполнить <code>supabase/keys.sql</code> в Supabase → SQL Editor.</div>` : '') +
-    (gone.length ? `<div class="card ky-alarm">${ico('alert', 'sm')} <b>Выехали и не вернули ключи: ${gone.length}</b> — ${gone.slice(0, 6).map((r) => `${esc(uiKeyWho(r))} (${esc(uiKeyWhat(r))})`).join(', ')}${gone.length > 6 ? '…' : ''}</div>` : '') +
+    (gone.length ? `<div class="card ky-alarm">${ico('alert', 'sm')} <b>Выехали и не вернули ключи: ${gone.length}${gone.some((r) => r.lost) ? `, из них потеряли: ${gone.filter((r) => r.lost).length}` : ''}</b> — ${gone.slice(0, 6).map((r) => `${esc(uiKeyWho(r))} (${esc(uiKeyWhat(r))})`).join(', ')}${gone.length > 6 ? '…' : ''}</div>` : '') +
     (ed ? `<details class="card edit"${S.kyForm !== false ? ' open' : ''} ontoggle="S.kyForm=this.open"><summary class="b p">${ico('plus', 'sm')}Выдать ключ</summary>
       ${nameFinder('ky')}
       <div class="grid2" style="margin-top:8px">${fld('Таб. №', '<input id="ky-e" maxlength="20" placeholder="Таб. № — Enter найдёт" onkeydown="if(event.key===\'Enter\')kyEmp()">')}${fld('Компания', '<input id="ky-c" maxlength="80">')}
@@ -3108,12 +3108,12 @@ function pKeys0() {
       .map(([k, t, c]) => `<button class="pill ro-ok ${KY.f === k ? 'on' : ''}${(k === 'gone' || k === 'late') && c ? ' late' : ''}" onclick="KY.f='${k}';pKeys()">${t} <b>${c}</b></button>`).join('')}
       <input id="ky-q2" class="ro-ok" placeholder="Найти: ФИО, таб. №, ключ…" value="${esc(KY.q)}" oninput="KY.q=this.value;clearTimeout(window.kyT);window.kyT=setTimeout(()=>{pKeys();const i=$('#ky-q2');i.focus();i.setSelectionRange(i.value.length,i.value.length)},250)"></div>` +
     tw(['Ключ', 'Кому', 'Выдан', 'Срок', 'Состояние', ['', 'act']], R.map((r) => {
-      const s0 = kyStat(r), lv = (DB.people || []).find((p) => uiKeyIs(r, p));
+      const s0 = kyStat(r), st = s0 === 'gone' && r.lost ? KY_LOST : KY_ST[s0], lv = (DB.people || []).find((p) => uiKeyIs(r, p));
       return `<tr${s0 === 'gone' ? ' class="ky-gone"' : ''}><td><b>${esc(uiKeyWhat(r))}</b>${r.note ? `<div class="sub">${esc(r.note)}</div>` : ''}</td>
         <td><b>${esc(uiKeyWho(r))}</b><div class="sub">${esc([r.emp && 'таб. ' + r.emp, r.comp].filter(Boolean).join(' · '))}${lv ? ` · живёт ${kd(lv.key)}` : r.key ? ` · жил ${kd(r.key)}` : ''}</div></td>
-        <td>${fdt(r.at)}<div class="sub">${esc(userName(r.u || ''))}</div></td>
+        <td>${r.adr0 ? '<span class="mu">отмечен при выселении</span> ' : ''}${fdt(r.at)}<div class="sub">${esc(userName(r.u || ''))}</div></td>
         <td>${r.to ? esc(fd(r.to)) : '<span class="mu">без срока</span>'}</td>
-        <td><span class="c ${KY_ST[s0][1]}">${KY_ST[s0][0]}</span>${r.back ? `<div class="sub">${fdt(r.back)} · принял ${esc(userName(r.bu || ''))}</div>` : ''}</td>
+        <td><span class="c ${st[1]}">${st[0]}</span>${r.back ? `<div class="sub">${fdt(r.back)} · принял ${esc(userName(r.bu || ''))}</div>` : ''}</td>
         <td class="act">${ed && !r.back ? `<button class="b s p" onclick="kyBack('${qa(r.id)}')">Вернул</button>` : ''}${ed ? `<button class="b s d ic" title="Удалить запись" onclick="kyDel('${qa(r.id)}')">${ico('x', 'sm')}</button>` : ''}</td></tr>`;
     }).join('') || noRows(6, KY.q.trim() ? 'Ничего не найдено' : KY.f === 'gone' ? 'Все выехавшие ключи сдали' : KY.f === 'late' ? 'Просроченных нет' : 'Записей нет'));
 }
@@ -3188,12 +3188,13 @@ async function kyDel(id) {
   log('Запись о ключе удалена', `${uiKeyWhat(r)} — ${uiKeyWho(r)}`);
   save(); refresh();
 }
-// после окна «не вернул ключи» при выселении: в историю — что сдал и что осталось
+// после окна «Выселить?»: сданные ключи закрыть, «не сдал» и «потерял» записать в журнал и в историю
 function kyLogBack(p, k) {
   if (!k) return;
   uiKeysBack(DB, k);
   if (k.back) log('Ключ возвращён', `${uiKeysBackT(k)} ← ${nm(p)} (при выселении)`);
-  if (k.left) { log('Выехал, не вернув ключ', `${nm(p)}: ${uiKeysLeftT(k)}`); toast('⚠ ' + nm(p) + ' выехал, не вернув ключи — запись осталась в журнале «Ключи»'); }
+  const no = uiKeysNo(DB, p, k);
+  if (no.T) { log('Выехал, не вернув ключ', `${nm(p)}: ${no.T}`); toast('⚠ ' + nm(p) + ' выехал, не вернув ключи — запись осталась в журнале «Ключи»'); }
 }
 function pBook() {
   const all = bk(), R = bkRows(), ids = bkIds(R), ed = canEdit();
@@ -3719,12 +3720,60 @@ function asgHere(id) {
   save(); toast('Закреплён за ' + kd(p.key)); listA();
 }
 
+// ───────── ПРОГНОЗ МЕСТ НА 14 ДНЕЙ ─────────
+// Ничего не хранит: каждый раз считается из проживающих, броней, блокировок, состояния комнат и ротации.
+// Свободные места дня = по каждой комнате: сколько в ней живут (одноместная — 1, обычная — 2) минус жильцы, брони и блокировки этого дня.
+// Второе место в одноместной (CAMP.single) свободным не считается никогда. Место занято и в день выезда — освобождается на следующий.
+// Без даты выезда и с прошедшей датой (не выселен) — место занято все дни. Комната в ремонте / неисправна — мест нет; уборка — только сегодня
+const FC_N = 14, roomCap = (r) => (uiSingle(r) ? 1 : 2);
+function fcCalc() {
+  const t = today(), D = Array.from({ length: FC_N }, (_, i) => ({ d: addDays(t, i), out: [], bk: [], rot: [], free: 0, wait: 0, blk: {} }));
+  const by = (L) => { const M = {}; L.forEach((x) => (M[x.key] = M[x.key] || []).push(x)); return M; };
+  const P = by(DB.people), Bk = bk().filter((b) => b.to >= t), B = by(Bk), rooms = Object.values(DB.rooms);
+  let off = 0;
+  rooms.forEach((r) => {
+    const st = uiRoomSt(r), L = P[r.key] || [], Q = B[r.key] || [], H = uiBlkAll(r), dead = !!st && st.s !== 'clean';
+    if (dead) off++;
+    D.forEach((x, i) => {
+      const n = dead || (st && !i) ? 0 : Math.max(0, roomCap(r) - L.filter((p) => !p.out || p.out < t || p.out >= x.d).length - Q.filter((b) => b.from <= x.d && b.to >= x.d).length - H.filter((h) => !h.to || h.to >= x.d).length);
+      x.free += n; x.blk[r.b] = (x.blk[r.b] || 0) + n;
+    });
+  });
+  const ix = (d) => diff(d);
+  DB.people.forEach((p) => { const i = p.out ? ix(p.out) : -1; if (i >= 0 && i < FC_N) D[i].out.push(p); });
+  Bk.forEach((b) => { const i = Math.max(0, ix(b.from)); if (i < FC_N) D[i].bk.push(b); });
+  // ротация: у кого уже есть бронь или место держат именно для него — место учтено выше, второй раз не считаем
+  const has = new Set(Bk.filter((b) => !b.co).map(rotKey)); rooms.forEach((r) => uiBlkL(r).forEach((h) => h.p && has.add(rotKey(h.p))));
+  rotPlan().filter((r) => r.n >= -7 && r.n < FC_N && !has.has(rotKey(r))).forEach((r) => {
+    const i = Math.max(0, r.n), end = i + (uiRotDays(r.rot) || FC_N);
+    D[i].rot.push(r); for (let j = i; j < FC_N && j <= end; j++) D[j].wait++;
+  });
+  D.forEach((x) => (x.left = x.free - x.wait));
+  return { D, off, late: DB.people.filter((p) => p.out && p.out < t).length, no: DB.people.filter((p) => !p.out).length, single: rooms.filter(uiSingle).length };
+}
+const FC_WD = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
+const fcDay = (d) => `${fd(d)}, ${FC_WD[new Date(d + 'T00:00:00').getDay()]}`;
+function fcHtml(F) {
+  const D = F.D, min = D.reduce((a, x) => (x.left < a.left ? x : a), D[0]), sel = D.find((x) => x.d === S.fcD) || null;
+  const chipN = (n) => `<span class="c ${n <= 0 ? 'r' : n <= 10 ? 'y' : 'g'}">${n}</span>`;
+  const num = (L) => (L.length ? `<b>${L.length}</b>` : '<span class="mu">—</span>');
+  const blocks = BL(), who = (t, L, f) => `<div style="flex:1;min-width:220px"><div class="mu" style="margin-bottom:6px">${t}: ${L.length}</div>${L.slice(0, 60).map(f).join('') || '<span class="mu">никого</span>'}${L.length > 60 ? `<div class="mu">и ещё ${L.length - 60}</div>` : ''}</div>`;
+  const li = (key, n, s) => `<div${key ? ` class="k" style="cursor:pointer" onclick="openRoom('${key}')"` : ''}><b>${esc(n)}</b> <span class="mu">${esc(s)}</span></div>`;
+  return `<div class="card fc-top ${min.left < 0 ? 'acc' : ''}" style="margin-bottom:12px"><b>${min.left < 0 ? `Мест не хватит: ${fcDay(min.d)} — на ${-min.left} чел.` : `Меньше всего мест — ${fcDay(min.d)}: останется ${min.left}`}</b>
+      <div class="mu" style="margin-top:6px">${F.single ? `Комнаты блоков B и C (${F.single}) считаются одноместными: второе место свободным не показывается. ` : ''}${F.no ? `Без даты выезда: ${F.no} чел. — их места считаются занятыми. ` : ''}${F.late ? `Дата выезда прошла, но не выселены: ${F.late} чел. — места заняты. ` : ''}${F.off ? `В ремонте и неисправны: ${F.off} комн. — не учитываются.` : ''}</div></div>` +
+    tw(['День', 'Выезжают', 'Заезд по броням', 'Ждём по ротации', 'Свободно мест', 'Останется, если приедут все по ротации'], D.map((x) => `<tr class="k${sel === x ? ' sel' : ''}" onclick="S.fcD=S.fcD==='${x.d}'?'':'${x.d}';pOut()" title="Показать, кто выезжает и заезжает"><td class="nw"><b>${fcDay(x.d)}</b></td><td>${num(x.out)}</td><td>${num(x.bk)}</td><td>${num(x.rot)}</td><td><b>${x.free}</b></td><td>${chipN(x.left)}</td></tr>`).join('')) +
+    (sel ? `<div class="card fc-day" style="margin-top:12px"><h4>${fcDay(sel.d)}</h4><div class="row" style="align-items:flex-start;gap:20px">${who('Выезжают', sel.out, (p) => li(p.key, nm(p), kd(p.key)))}${who('Заезд по броням', sel.bk, (b) => li(b.key, b.co ? b.comp : nm(b), kd(b.key)))}${who('Ждём по ротации', sel.rot, (r) => li('', nm(r), [r.comp, r.rot, r.n < 0 ? rotWhen(r.n) : ''].filter(Boolean).join(' · ')))}</div></div>` : '') +
+    `<h3>Свободные места по блокам</h3><div class="tw"><table class="matrix-table"><thead><tr><th class="sticky-col">Блок</th>${D.map((x) => `<th>${fd(x.d)}</th>`).join('')}</tr></thead><tbody>${blocks.map((b) => `<tr><td class="sticky-col">${esc(b)}</td>${D.map((x) => { const v = x.blk[b] || 0; return `<td class="${v ? '' : 'cell-zero'}">${v || '—'}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>
+    <div class="mu" style="margin-top:10px">Место занято и в день выезда — свободным становится на следующий день. По ротации: дата выезда + дни отдыха, опоздавшие до 7 дней — в сегодняшней строке.</div>`;
+}
+
 // ───────── ВЫЕЗДЫ ─────────
 // две вкладки: «Выезды» — проживающие по дате выезда, «Заезды» — ожидаемые по ротации (дата выезда + дни отдыха)
 function pOut() {
   const R = rotPlan().filter((r) => r.n >= -7 && r.n <= 30);
-  const tab = S.outTab === 'in' ? 'in' : 'out';
-  const bar = `<div class="bar dt-bar">${[['out', 'Выезды', DB.people.length], ['in', 'Заезды', R.length]].map(([k, t, n]) => `<button class="pill ${tab === k ? 'on' : ''}" onclick="S.outTab='${k}';pOut()">${t}${n ? `<span class="n">${n}</span>` : ''}</button>`).join('')}</div>`;
+  const tab = /^(in|fc)$/.test(S.outTab) ? S.outTab : 'out';
+  const bar = `<div class="bar dt-bar">${[['out', 'Выезды', DB.people.length], ['in', 'Заезды', R.length], ['fc', 'Прогноз мест на 14 дней', 0]].map(([k, t, n]) => `<button class="pill ${tab === k ? 'on' : ''}" onclick="S.outTab='${k}';pOut()">${t}${n ? `<span class="n">${n}</span>` : ''}</button>`).join('')}</div>`;
+  if (tab === 'fc') return void ($('#main').innerHTML = bar + fcHtml(fcCalc()));
   if (tab === 'in') {
     $('#main').innerHTML = bar + `<div class="mu" style="margin:0 0 12px">Ожидаемый заезд = дата выезда + дни отдыха по ротации. Показаны ближайшие 30 дней и опоздавшие до 7 дней.</div>` +
       tw(['ФИО', 'Таб. №', 'Компания', 'Ротация', 'Выехал', 'Ожидается'], R.map((r) => `<tr><td><b>${esc(nm(r))}</b>${r.dept ? `<div class="sub">${esc(r.dept)}</div>` : ''}</td><td>${esc(r.emp) || '<span class="mu">—</span>'}</td><td>${esc(r.comp)}</td><td>${esc(r.rot)}</td><td>${fd(r.left)}</td><td>${rotChip(r)}</td></tr>`).join('') || noRows(6, 'Никого: ротация известна только у тех, кому её выбрали при заселении'));
@@ -3782,11 +3831,12 @@ function pData() {
     <div class="mu">${ACT.L.length ? `Эталон: список активных сотрудников (${ACT.L.length}).` : (DB.staff || []).length ? 'Эталон: справочник сотрудников (список активных не загружен).' : 'Сначала загрузите список активных сотрудников или справочник.'}</div>
     <button class="b" onclick="fioCheck()">${ico('search', 'sm')}Сверить ФИО</button></div>
   </div>`,
-    users: `<div class="cards2">${usersCard()}</div>`,
+    users: `<div class="cards2">${usersCard()}${hkCard()}</div>`,
     hist: histTabs() + (HS.v === 'rooms' ? rhCard() : histCard()),
   }[S.dt];
   $('#main').innerHTML = bar + body;
   if (S.dt === 'hist') { if (HS.v === 'rooms') rhDraw(); else histDraw(); }
+  if (S.dt === 'users') hkLoad();
 }
 // ───────── ИСТОРИЯ ИЗМЕНЕНИЙ ─────────
 // Всё, что меняется на сайте: кто (имя из «Пользователи и доступ»), когда, что. Записи с этого компьютера и
@@ -4693,7 +4743,11 @@ function sendMsg() {
 }
 
 // ── пользователи и роли (Данные → Пользователи) ──
-const ROLE_T = { editor: 'Полный доступ', viewer: 'Только просмотр' };
+// в списке: role — 'editor' / 'viewer'. «Просмотр всех трёх городков» — это viewer с отметкой all:
+// пока в базе нет supabase/v108.sql, такая учётная запись получит только просмотр, а не полный доступ
+const ROLE_T = { editor: 'Полный доступ', viewer: 'Только просмотр', all: 'Просмотр всех трёх городков' };
+const roleOf = (u) => (u.all ? 'all' : u.role === 'viewer' ? 'viewer' : 'editor');
+const rolePut = (r) => (r === 'all' ? { role: 'viewer', all: true } : { role: r });
 // администраторы (таблица admins в Supabase) — их видят все, а изменить с сайта не может никто, и сам администратор тоже
 const admList = () => Object.entries((window.sbAdmins && sbAdmins()) || {}).sort((a, b) => a[0].localeCompare(b[0]));
 const isAdm = (e) => admList().some(([x]) => x === e);
@@ -4702,13 +4756,14 @@ const usrCan = () => !admList().length || !!window.sbIsAdmin;
 const USR_NO = 'Пользователей и роли меняет только администратор';
 function usersCard() {
   const R = DB.roles || {}, L = Object.entries(R).filter(([e]) => !isAdm(e)).sort((a, b) => a[0].localeCompare(b[0])), A = admList(), can = usrCan();
-  return `<div class="card edit"><h4>${ico('shield', 'sm')}Пользователи и доступ ${uiTip('Пока список пуст — у всех полный доступ. Когда он заполнен, аккаунты, которых в нём нет, могут только смотреть. «Только просмотр» — видит всё, оставляет комментарии к комнатам и пишет сообщения, но ничего не меняет. Имя из списка показывается в истории изменений («Кто»). Администратор назначается только в Supabase и с сайта не меняется.')}</h4>
+  return `<div class="card edit"><h4>${ico('shield', 'sm')}Пользователи и доступ ${uiTip('Пока список пуст — у всех полный доступ. Когда он заполнен, аккаунты, которых в нём нет, этот городок не видят. «Только просмотр» — видит этот городок, оставляет комментарии к комнатам и пишет сообщения, но ничего не меняет. «Просмотр всех трёх городков» — то же во всех трёх. Имя из списка показывается в истории изменений («Кто»). Администратор назначается только в Supabase и с сайта не меняется.')}</h4>
+    <div class="mu" style="margin-bottom:6px">Каждый видит только те городки, в списках которых он есть.</div>
     <div class="mu">Вы вошли как <b>${esc(me())}</b>${window.sbIsOwner ? ' · владелец' : window.sbIsAdmin ? ' · администратор' : ''}.</div>
     ${A.length ? `<div class="lst" style="margin-top:12px">${A.map(([e, u]) => `<div class="it"><div style="flex:1;min-width:180px"><b>${esc(u.name || e)}</b><div class="mu">${esc(e)}${e === me() ? ' · это вы' : ''}</div></div>
       <span class="adm-lock" title="Меняется только в Supabase">${ico('shield', 'sm')}Администратор</span></div>`).join('')}</div>` : ''}
-    ${L.length ? `<div class="lst" style="margin-top:12px">${L.map(([e, u]) => `<div class="it"><div style="flex:1;min-width:180px"><b>${esc(u.name || e)}</b><div class="mu">${esc(e)}${e === me() ? ' · это вы' : ''}</div></div>
-      ${can ? `<select onchange="usrSet(decodeURIComponent('${qa(e)}'),this.value)" style="width:180px">${Object.entries(ROLE_T).map(([v, t]) => `<option value="${v}" ${u.role === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
-      <button class="b s d ic" title="Убрать" onclick="usrDel(decodeURIComponent('${qa(e)}'))">${ico('x', 'sm')}</button>` : `<span class="mu">${ROLE_T[u.role] || ROLE_T.editor}</span>`}</div>`).join('')}</div>` : ''}
+    ${L.length ? `<div class="lst" style="margin-top:12px">${L.map(([e, u]) => `<div class="it"><div style="flex:1;min-width:130px"><b>${esc(u.name || e)}</b><div class="mu">${esc(e)}${e === me() ? ' · это вы' : ''}</div></div>
+      ${can ? `<select onchange="usrSet(decodeURIComponent('${qa(e)}'),this.value)" style="width:250px">${Object.entries(ROLE_T).map(([v, t]) => `<option value="${v}" ${roleOf(u) === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
+      <button class="b s d ic" title="Убрать" onclick="usrDel(decodeURIComponent('${qa(e)}'))">${ico('x', 'sm')}</button>` : `<span class="mu">${ROLE_T[roleOf(u)]}</span>`}</div>`).join('')}</div>` : ''}
     ${can ? `<div class="grid3" style="margin-top:12px">${fld('Почта аккаунта', '<input id="u-e" type="email" placeholder="admin@example.com">')}${fld('Имя', '<input id="u-n" placeholder="Например, Админ">')}${fld('Доступ', `<select id="u-r">${Object.entries(ROLE_T).map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select>`)}</div>
     <div class="mf"><button class="b p" onclick="usrAdd()">${ico('plus', 'sm')}Добавить</button></div>` : `<div class="mu" style="margin-top:12px">${USR_NO}.</div>`}</div>`;
 }
@@ -4720,13 +4775,13 @@ function usrAdd() {
   const R = (DB.roles = { ...(DB.roles || {}) });
   // первым в список всегда попадает текущий пользователь с полным доступом — чтобы не потерять права (администратору не нужно)
   if (window.sbEmail && !window.sbIsAdmin && !R[window.sbEmail] && e !== window.sbEmail) R[window.sbEmail] = { role: 'editor', name: '' };
-  R[e] = { role: r, name: n };
+  R[e] = { ...rolePut(r), name: n };
   log('Доступ', `${e}: ${ROLE_T[r]}`); save(); pData(); toast('Добавлен: ' + e);
 }
 function usrSet(e, r) {
   if (!usrCan() || isAdm(e)) { toast(isAdm(e) ? 'Доступ администратора на сайте не меняется' : USR_NO); return pData(); }
-  if (e === me() && r === 'viewer' && !confirm('Вы снимаете полный доступ с себя. Продолжить?')) return pData();
-  DB.roles = { ...(DB.roles || {}), [e]: { ...(DB.roles || {})[e], role: r } };
+  if (e === me() && r !== 'editor' && !confirm('Вы снимаете полный доступ с себя. Продолжить?')) return pData();
+  DB.roles = { ...(DB.roles || {}), [e]: { ...rolePut(r), name: ((DB.roles || {})[e] || {}).name || '' } };
   log('Доступ', `${e}: ${ROLE_T[r]}`); save(); pData();
 }
 function usrDel(e) {
@@ -4736,6 +4791,105 @@ function usrDel(e) {
   if (!confirm(self ? `Вы убираете из списка себя (${e}). После этого у вас останется только просмотр, вернуть полный доступ сможет только другой пользователь с полным доступом. Продолжить?` : 'Убрать ' + e + ' из списка?')) return;
   const R = { ...(DB.roles || {}) }; delete R[e]; DB.roles = R;
   log('Доступ', `${e}: убран`); save(); pData();
+}
+
+// ── горничные: приложение «Готовность комнат» (Данные → Пользователи) ──
+// «Новый код» — найти горничную среди жильцов и выдать личный код; в приложении она вводит только его. Имя берётся из ADR.
+// Коды, список и «живёт ли сейчас» хранит и считает база (supabase/v108.sql: hk_admin…), в DB их нет: карточка каждый раз спрашивает базу.
+// HK = { d: ответ базы, err, q: поиск, all: показать и тех, кто не на вахте, pick, f: найденные жильцы }
+const HK = { d: null, err: '', q: '' };
+const hkUrl = () => new URL(UI_BASE + 'maid.html', location.href).href;
+const hkCampT = (prefix) => campT((CAMP_LIST.find((c) => c.prefix === prefix) || {}).id);
+const hkCard = () => (window.sbRole === 'viewer' ? '' : `<div class="card edit" id="hkc">${hkBody()}</div>`);
+function hkBody() {
+  const h = `<h4>${ico('users', 'sm')}Горничные ${uiTip('Приложение «Готовность комнат». Нажмите «Новый код», найдите горничную среди жильцов и продиктуйте ей код: в приложении она вводит только его и выбирает свой блок. Код остаётся за ней навсегда. Сменила телефон — нажмите «Разрешить вход», и тот же код сработает на новом. Профиль работает, пока она живёт в Туране, Перманенте или Кереге: выселили — закрывается, заселили — открывается сам.')}</h4>`;
+  if (!HK.d) return h + `<div class="mu">${HK.err ? esc(HK.err) : 'Загрузка…'}</div>`;
+  return h + `<div class="row" style="margin:8px 0 0"><button class="b p" onclick="hkNew()">${ico('plus', 'sm')}Новый код</button>
+      <input id="hk-q" style="flex:1;min-width:160px" placeholder="Забыла код? Фамилия или номер" value="${esc(HK.q)}" oninput="HK.q=this.value;hkDraw()"></div>
+    <div id="hk-l">${hkList()}</div>`;
+}
+function hkList() {
+  const R = HK.d.rows, on = R.filter((r) => r.on), rest = R.filter((r) => !r.on), q = HK.q.trim(), num = q.replace(/\s/g, '');
+  const item = (r) => `<div class="it"><div style="flex:1;min-width:180px"><b>${esc(r.name)}</b> ${r.off ? '<span class="c r">отключена</span>' : r.on ? '<span class="c g">на вахте</span>' : '<span class="c">нет среди проживающих</span>'}
+      <div class="hk-c">${r.code}</div>
+      <div class="mu">${[r.k ? `живёт: ${esc(hkCampT(r.live))} ${esc(uiXRoom(r.k))}` : '', r.blocks.length ? `${r.on ? 'работает' : 'работала'}: ${r.camp !== r.live || !r.on ? esc(hkCampT(r.camp)) + ' ' : ''}${esc(r.blocks.join(', '))}` : '', r.seen ? 'заходила ' + histT(r.seen) : 'ещё не заходила', r.open ? 'код можно ввести до ' + histT(r.open) : ''].filter(Boolean).join(' · ')}</div></div>
+      <button class="b s ic" title="Скопировать сообщение с кодом" onclick="hkCopy('${r.id}')">${ico('copy', 'sm')}</button>
+      ${r.open || r.off ? '' : `<button class="b s" onclick="hkSet('${r.id}','open')" title="Новый телефон или приложение переустановлено: код снова можно ввести">Разрешить вход</button>`}
+      ${!r.on && !r.off ? `<button class="b s" onclick="hkLink('${r.id}')" title="Живёт в городке, но имя в ADR записано иначе">Привязать</button>` : ''}
+      <button class="b s" onclick="hkSet('${r.id}','${r.off ? 'on' : 'off'}')">${r.off ? 'Включить' : 'Отключить'}</button>
+      <button class="b s d ic" title="Удалить" onclick="hkSet('${r.id}','del')">${ico('x', 'sm')}</button></div>`;
+  // неверные коды: ошибаются часто или кто-то подбирает — ресепшен должен видеть
+  const bad = HK.d.wait || HK.d.bad >= 30 ? `<div class="row" style="margin:12px 0 0"><span class="c ${HK.d.wait ? 'r' : 'y'}">неверных кодов за сутки: ${HK.d.bad}</span>${HK.d.wait ? '<span class="mu" style="flex:1;min-width:160px">Вход по коду на паузе. Кто уже вошёл, работает.</span><button class="b s" onclick="hkFree()">Снять паузу</button>' : ''}</div>` : '';
+  if (!R.length) return bad + '<div class="mu" style="margin-top:12px">Кодов пока нет.</div>';
+  if (q) {                                                     // поиск: по всем, и на вахте, и нет; кириллица = латиница
+    const F = R.map((r) => [/^\d+$/.test(num) ? r.code.includes(num) : uiFind(q, uiPrep(r.name)), r]).filter((x) => x[0]).sort((a, b) => b[0] - a[0]);
+    return F.length ? `<div class="lst" style="margin-top:12px">${F.slice(0, 20).map((x) => item(x[1])).join('')}</div>` : '<div class="mu" style="margin-top:12px">Никого не найдено. Если кода ещё нет, нажмите «Новый код».</div>';
+  }
+  return bad + `<div class="mu" style="margin-top:12px">На вахте: <b>${on.length}</b>${rest.length ? ` · остальные: ${rest.length}` : ''}</div>
+    ${on.length || HK.all ? `<div class="lst" style="margin-top:8px">${on.map(item).join('')}${HK.all ? rest.map(item).join('') : ''}</div>` : ''}
+    ${rest.length ? `<div class="row" style="margin:8px 0 0"><button class="b" onclick="HK.all=!HK.all;hkDraw()">${HK.all ? 'Скрыть остальных' : 'Показать остальных'}</button></div>` : ''}`;
+}
+// список обновляется отдельно от строки поиска: курсор в ней не сбивается
+const hkDraw = () => { const l = $('#hk-l'), e = $('#hkc'); if (l && HK.d) l.innerHTML = hkList(); else if (e) e.innerHTML = hkBody(); };
+async function hkCall(fn, args) {
+  try { HK.d = await sbRpc(fn, args); HK.err = ''; hkDraw(); return HK.d; }
+  catch (e) {
+    const m = String((e && e.message) || e);
+    if (HK.d) toast(m); else HK.err = m === 'NOFN' ? 'Ещё не подключено. Администратору: Supabase → SQL Editor → выполнить supabase/v108.sql.' : /Нет доступа/.test(m) ? 'Список видят те, кто может менять данные городка.' : 'Не загрузилось: ' + m;
+    hkDraw(); return null;
+  }
+}
+const hkLoad = () => { if ($('#hkc') && window.sbRpc) hkCall('hk_admin'); };
+const hkRow = (id) => (HK.d ? HK.d.rows.find((r) => r.id === id) : null);
+async function hkSet(id, act) {
+  const r = hkRow(id); if (!r) return;
+  if (act === 'off' && !(await uiDialog({ title: 'Отключить: ' + esc(r.name) + '?', body: '<p>Она не сможет отмечать комнаты, пока вы не включите её снова.</p>', ok: 'Отключить', danger: true }))) return;
+  if (act === 'del' && !(await uiDialog({ title: 'Удалить: ' + esc(r.name) + '?', body: '<p>Код перестанет действовать, приложение на её телефоне закроется. Так же поступайте, если телефон потерян: удалите и выдайте новый код.</p>', ok: 'Удалить', danger: true }))) return;
+  if (await hkCall('hk_admin_set', { p_id: id, p_act: act })) { log('Горничные', `${r.name}: ${{ off: 'отключена', on: 'включена', del: 'код удалён', open: 'разрешён вход с нового телефона' }[act]}`); save(); if (act === 'open') toast(`Код ${r.code} снова можно ввести`); }
+}
+async function hkFree() { if (await hkCall('hk_admin_set', { p_id: null, p_act: 'free' })) { log('Горничные', 'снята пауза после неверных кодов'); save(); toast('Можно вводить код'); } }
+// «Новый код»: найти среди жильцов → код. У кого он уже есть, тому покажем прежний
+async function hkNew() {
+  const p = await hkPick('Новый код для горничной', 'Найдите её среди жильцов: имя, фамилия или комната. Можно по-русски.', 'Выдать код', '');
+  if (!p) return;
+  const d = await hkCall('hk_admin_add', { p_prefix: p.x, p_person: String(p.id) });
+  if (!d) return;
+  if (!d.was) { log('Горничные', `${p.n}: выдан код`); save(); }   // сам код в историю не пишем: её видит и «просмотр»
+  hkShow(d.id, d.was);
+}
+async function hkShow(id, was) {
+  const r = hkRow(id); if (!r) return;
+  if (await uiDialog({ title: esc(r.name), body: `<p>${was ? 'Код у неё уже есть, его снова можно ввести:' : 'Личный код:'}</p><div class="hk-c big">${r.code}</div><p>Она вводит его в приложении «Готовность комнат» и выбирает свой блок. Забудет — найдите её здесь по фамилии.</p>`, ok: 'Скопировать сообщение', cancel: 'Закрыть' })) hkCopy(id);
+}
+async function hkCopy(id) {
+  const r = hkRow(id); if (!r) return;
+  const t = `Приложение «Готовность комнат».\n${r.name}, ваш код: ${r.code}\nAndroid: установите присланный файл приложения и введите код.\niPhone: откройте ссылку в Safari, добавьте её на экран «Домой» и откройте с экрана: ${hkUrl()}#${r.code}`;
+  try { await navigator.clipboard.writeText(t); toast('Сообщение с кодом скопировано'); }
+  catch (e) { uiDialog({ title: 'Сообщение с кодом', body: `<textarea rows="7" style="width:100%" readonly>${esc(t)}</textarea>`, ok: 'Закрыть', cancel: '' }); }
+}
+// имя в новой записи ADR написано иначе: выбрать, кто это среди жильцов
+async function hkLink(id) {
+  const r = hkRow(id); if (!r) return;
+  const p = await hkPick('Кто это: ' + esc(r.name) + '?', 'Найдите её среди жильцов. Код останется прежним.', 'Привязать', r.name.split(' ').pop());
+  if (p && await hkCall('hk_admin_set', { p_id: id, p_act: 'link', p_prefix: p.x, p_person: String(p.id) })) { log('Горничные', `${r.name}: это ${p.n}, ${p.k}`); save(); toast('Привязана: ' + p.n); }
+}
+// окно выбора жильца трёх городков. Возвращает { id, x: городок, n: имя, k: где живёт } или null
+async function hkPick(title, text, ok, q) {
+  HK.pick = null;
+  const w = uiDialog({ title, body: `<p>${text}</p><input id="hkl" style="width:100%" placeholder="Имя, фамилия или комната" autocomplete="off" oninput="HK.pick=null;hkFind()" onkeydown="if(event.key==='Enter'&&HK.f.length){event.preventDefault();HK.pick=HK.pick||HK.f[0];hkFind();$('#uidlg button[data-v=&quot;1&quot;]').focus()}"><div id="hkl-r" class="nf-r" style="margin-top:8px;max-height:340px;overflow:auto"></div>`, ok });
+  $('#hkl').value = q; $('#hkl').focus(); hkFind();
+  uiXPeople().then(() => $('#hkl') && hkFind());                // жильцы других городков подгружаются отдельно
+  return (await w) ? HK.pick : null;
+}
+function hkFind() {
+  const q = $('#hkl').value.trim(), L = [];
+  if (q.length > 1) [...DB.people.map((p) => [p, CAMP.id]), ...(XC.L || []).map((p) => [p, p.xc])].forEach(([p, c]) => { const sc = uiFind(q, uiPrep([nm(p), uiXRoom(p.key)].join(' '))); if (sc) L.push([sc, /eurasia\s*serv|euss|евразия\s*серв/i.test(p.comp || '') ? 1 : 0, p, c]); });
+  // одинаково подходят — сначала сотрудники EURASIA SERVICE SOLUTIONS
+  HK.f = L.sort((a, b) => b[0] - a[0] || b[1] - a[1]).slice(0, 8).map(([, , p, c]) => { const x = CAMP_LIST.find((z) => z.id === c).prefix; return { id: p.id, x, n: nm(p), k: campT(c) + ' ' + uiXRoom(p.key), comp: p.comp || '', has: HK.d.rows.find((r) => r.live === x && String(r.pid) === String(p.id)) }; });
+  const is = (x) => HK.pick && HK.pick.id === x.id && HK.pick.x === x.x;
+  $('#hkl-r').innerHTML = HK.f.map((x, i) => `<button class="nf-i${is(x) ? ' on' : ''}" onclick="HK.pick=HK.f[${i}];hkFind()"><span><b>${esc(x.n)}</b><br><span class="mu">${esc(x.k)}${x.comp ? ' · ' + esc(x.comp) : ''}</span></span>${x.has ? `<span class="c">код ${x.has.code}</span>` : ''}${is(x) ? '<span class="c g">выбрана</span>' : ''}</button>`).join('')
+    || `<div class="mu">${q.length < 2 ? 'Начните вводить имя или фамилию.' : XC.busy ? 'Ищу в других городках…' : 'Никого не найдено. Код выдаётся тем, кто уже заселён: сначала заселите её.'}</div>`;
+  $('#uidlg button[data-v="1"]').disabled = !HK.pick;
 }
 
 // ───────── АДМИНИСТРАТОР: все городки и сервер (только просмотр) ─────────
@@ -5134,7 +5288,7 @@ function pAdmin() {
     <tr><td>Таблица admins</td><td>${yn(st.adminsOk)}${st.admins.length ? ' · ' + st.admins.map(esc).join(', ') : ''}</td></tr></table>` : '<div class="mu">Сайт работает без облака.</div>';
   const users = `<table class="adm-t"><tr><th>Почта</th><th>Имя</th>${d.camps.map((x) => `<th>${esc(x.c.title)}</th>`).join('')}</tr>
     ${admList().map(([e, u]) => `<tr><td>${esc(e)}</td><td>${esc(u.name || '')}</td><td colspan="${d.camps.length}"><span class="adm-lock">${ico('shield', 'sm')}Администратор во всех городках</span></td></tr>`).join('')}
-    ${[...new Set(d.camps.flatMap((x) => Object.keys(x.roles)))].filter((e) => !isAdm(e)).sort().map((e) => `<tr><td>${esc(e)}</td><td>${esc(d.camps.map((x) => x.roles[e]?.name).find(Boolean) || '')}</td>${d.camps.map((x) => `<td>${x.roles[e] ? ROLE_T[x.roles[e].role] || ROLE_T.editor : `<span class="mu">${Object.keys(x.roles).length ? 'просмотр (нет в списке)' : '—'}</span>`}</td>`).join('')}</tr>`).join('')}</table>`;
+    ${[...new Set(d.camps.flatMap((x) => Object.keys(x.roles)))].filter((e) => !isAdm(e)).sort().map((e) => `<tr><td>${esc(e)}</td><td>${esc(d.camps.map((x) => x.roles[e]?.name).find(Boolean) || '')}</td>${d.camps.map((x) => `<td>${x.roles[e] ? ROLE_T[roleOf(x.roles[e])] : `<span class="mu">${Object.keys(x.roles).length ? 'нет доступа' : '—'}</span>`}</td>`).join('')}</tr>`).join('')}</table>`;
   $('#main').innerHTML = bar + `<div class="adm-g">${d.camps.map(camp).join('')}</div>
     <div class="adm-g"><div class="card"><h4>${ico('db', 'sm')}Сервер: таблицы Supabase ${uiTip('Число строк в каждой таблице каждого городка. «нет» — таблицы нет в базе или к ней нет доступа: выполните SQL из папки supabase/ в Supabase → SQL Editor.')}</h4>${tbl}</div>
     <div class="card"><h4>${ico('clock', 'sm')}Синхронизация этого компьютера</h4>${sync}</div></div>

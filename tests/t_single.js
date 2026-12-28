@@ -47,10 +47,10 @@ const H = require('./harness');
   t = await p.evaluate(() => { openRoom('A1|101', 'in'); return $('#fk').value; });
   H.check('новая форма заселения — комментарий пустой', t === '', t);
   H.check('нет ошибок JS', errs.length === 0, errs.join(' | '));
-  // Перманент: блоки B и C обычные
-  H.section('Перманент — блоки обычные', 'permanent');
+  // Перманент: блоки B и C одноместные, Кереге — пока нет
+  H.section('Перманент — B и C тоже одноместные', 'permanent');
   const q = await H.open(C, 'permanent', 'index', 'dashboard', 'ed@test.kz');
-  t = await q.evaluate(() => uiSingle({ b: 'B1' }) + '|' + uiSingle({ b: 'C2' }));
-  H.check('в Перманенте B/C не одноместные', t === 'false|false', t);
+  t = await q.evaluate(() => uiSingle({ b: 'B1' }) + '|' + uiSingle({ b: 'C2' }) + '|' + uiSingle({ b: 'B1.1' }) + '|' + uiSingle({ b: 'A1' }));
+  H.check('в Перманенте B/C одноместные, A — нет', t === 'true|true|true|false', t);
   console.log(`\nИтого: ${H.R.ok} ok / ${H.R.fail} fail`); await b.close(); process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

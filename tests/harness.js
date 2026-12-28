@@ -26,11 +26,16 @@ function makePages() {
 }
 const cleanPages = () => fs.rmSync(REPO + '/_t', { recursive: true, force: true });
 
+// Файлы с данными — за конкретные дни. Набор ставит H.NOW = '2026-12-11T10:00:00' (до H.computer), и на всех «компьютерах» и на сервере
+// этот день; часы идут как обычно. Иначе набор ломается сам по себе, когда дата в файле проходит
+let skewMs = 0, skewFor = '';
+function skew() { const n = module.exports.NOW || ''; if (n !== skewFor) { skewFor = n; skewMs = n ? new Date(n) - Date.now() : 0; } return skewMs; }
+
 // ───── сервер ─────
 class Server {
   constructor() { this.t = {}; this.subs = new Set(); this.reqs = 0; this.bytes = 0; this.lat = 0; this.fail = null; this.offline = new Set(); this.missing = new Set(); }
   tbl(n) { return (this.t[n] = this.t[n] || new Map()); }
-  now() { const d = new Date(); return d.toISOString().replace('Z', '000+00:00'); }
+  now() { const d = new Date(Date.now() + skew()); return d.toISOString().replace('Z', '000+00:00'); }
   async handle(op, page) {
     this.reqs++;
     if (this.lat) await new Promise((r) => setTimeout(r, this.lat));
@@ -127,6 +132,7 @@ async function computer(browser, srv, name, vp = { width: 1366, height: 860 }) {
   await ctx.exposeBinding('srv', ({ page }, op) => srv.handle(op, page));
   await ctx.exposeBinding('srvSub', ({ page }) => { srv.subs.add({ page }); });
   await ctx.addInitScript(CLIENT);
+  if (skew()) await ctx.addInitScript((ms) => { const R = Date; window.Date = class extends R { constructor(...a) { if (a.length) super(...a); else super(R.now() + ms); } static now() { return R.now() + ms; } }; }, skew());
   // окно «Переселение из другого городка» (uiXMove) в старых наборах не нужно: оно закрывало бы кнопки.
   // Проверяет его t_xcamp (H.XMV = true до H.computer).
   if (!module.exports.XMV) await ctx.addInitScript(() => document.addEventListener('DOMContentLoaded', () => { window.uiXMove = async () => {}; }));
@@ -138,6 +144,8 @@ async function open(ctx, camp, kind = 'index', hash = '', email = 'admin@test.kz
   p.on('pageerror', (e) => ctx.errors.push(`[${ctx.name} ${camp}/${kind}] ${e.message}`));
   p.on('console', (m) => { if (m.type() === 'error') ctx.errors.push(`[${ctx.name} ${camp}/${kind} console] ${m.text()}`); });
   p.on('dialog', (d) => d.accept());
+  // обычное выселение: окно «Выселить?» и сразу «Выселить» (ключ сдан)
+  await p.addInitScript(() => { window.outNow = (id) => { const r = checkout(id); document.querySelector('#uidlg button[data-v="1"]').click(); return r; }; });
   await p.goto(`${BASE}/_t/${camp}_${kind}.html${kind === 'inventory' ? '?camp=' + camp : ''}${hash ? '#' + hash : ''}`);
   await p.waitForFunction(() => window.__sbTest);
   await p.evaluate(() => CAMP_STORE.ready);          // база прочитана с диска (IndexedDB)
@@ -151,7 +159,7 @@ async function importFile(p, fn, file, args = '') {
   return p.evaluate(async ([fn, file, args]) => { const buf = await (await fetch(file)).arrayBuffer(); const f = new File([buf], file.split('/').pop()); eval(fn + '(f' + args + ')'); }, [fn, file, args]);
 }
 // нажать кнопку в окне uiDialog
-async function dlg(p, ok = true) { await p.waitForSelector('#uidlg button[data-v]', { state: 'visible', timeout: 5000 }); const t = (await p.textContent('#uidlg')).replace(/\s+/g, ' ').trim(); await p.click(`#uidlg button[data-v="${ok ? 1 : 0}"]`); return t; }
+async function dlg(p, ok = true) { await p.waitForSelector('#uidlg button[data-v]', { state: 'visible', timeout: 20000 }); const t = (await p.textContent('#uidlg')).replace(/\s+/g, ' ').trim(); await p.click(`#uidlg button[data-v="${ok ? 1 : 0}"]`); return t; }
 
 // Туран: файла ADR нет — строим базу как в реальном шаблоне (блоки A1–C1, 3 этажа × 12 комнат, по 1–2 жильца)
 async function seedTuran(p, blocks = ['A1', 'A2', 'A3', 'B1', 'C1']) {

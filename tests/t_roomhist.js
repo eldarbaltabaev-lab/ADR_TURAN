@@ -7,7 +7,7 @@ const H = require('./harness'), path = require('path');
   await p.evaluate(() => { DB.rooms = {}; ['A1|101', 'A1|102'].forEach((k) => (DB.rooms[k] = { key: k, b: 'A1', n: +k.split('|')[1], f: 1, dept: '' }));
     DB.people = [['Aidar', 'Abenov', '1001'], ['Olga', 'Kim', '1002'], ['Timur', 'Tsoy', '1003'], ['Dana', 'Omarova', '']].map(([name, sur, emp], i) => ({ id: newId(), key: 'A1|101', name, sur, emp, comp: 'KAL', in: '2026-12-0' + (i + 1), out: '2026-12-30' }));
     save(); }); await H.settle(p, 300);
-  const out = (sur) => p.evaluate((s) => { window.confirm = () => true; checkout(DB.people.find((x) => x.sur === s).id); }, sur);
+  const out = (sur) => p.evaluate((s) => { window.confirm = () => true; outNow(DB.people.find((x) => x.sur === s).id); }, sur);
   await out('Abenov'); await H.settle(p, 200);
   let L = await p.evaluate(() => DB.rooms['A1|101'].last);
   H.check('выселение → в истории комнаты: ФИО, таб. №, заезд, дата выезда', L.length === 1 && L[0].sur === 'Abenov' && L[0].emp === '1001' && L[0].in === '2026-12-01' && L[0].gone && L[0].how === 'out', L);

@@ -31,7 +31,7 @@ const hist = (p) => p.evaluate(() => uiHistFix(DB).map((h) => ({ ...h })));
     setOut(P.id, uiAddDays(P.out, 2));
     const okM = askMove(P, free[0]); await new Promise((r) => setTimeout(r, 300)); document.querySelector('#uidlg button[data-v="1"]')?.click(); await okM;
     const Q = DB.people.find((x) => x.id !== P.id);
-    checkout(Q.id);
+    outNow(Q.id);
     await new Promise((r) => setTimeout(r, 150));          // следующее действие человека — отдельно
     // правка без своей записи в истории (например, комментарий жильца в карточке)
     const W = DB.people.find((x) => x.id !== P.id); W.cmt = 'проверка истории'; save();

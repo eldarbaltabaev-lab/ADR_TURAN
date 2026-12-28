@@ -2,7 +2,7 @@
 const H = require('./harness'), fs = require('fs');
 const U = H.DATA;
 (async () => {
-  H.makePages(); fs.copyFileSync(H.DATA + 'ADR_TURAN_11.12.xlsx', H.REPO + '/_t/turan.xlsx');
+  H.NOW = '2026-12-11T10:00:00'; H.makePages(); fs.copyFileSync(H.DATA + 'ADR_TURAN_11.12.xlsx', H.REPO + '/_t/turan.xlsx');
   fs.copyFileSync(H.DATA + 'POB.xlsx', H.REPO + '/_t/pob.xlsx');
   const b = await H.launch(); const srv = new H.Server(); const errs = [];
   const A = await H.computer(b, srv, 'A'), V = await H.computer(b, srv, 'V');

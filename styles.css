@@ -426,6 +426,9 @@ body.ro #md input, body.ro #md select:not(.ro-ok), body.ro .ctl input, body.ro t
 .msgb .n { position: absolute; top: -6px; right: -6px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--r); background: var(--rd); color: #fff; font-size: 11px; font-weight: 700; display: grid; place-items: center; line-height: 1 }
 .cm-t { white-space: pre-wrap; word-break: break-word; font-size: 14px }
 .lst .it.dn { opacity: .55 }
+/* личный код горничной */
+.hk-c { font-size: 17px; font-weight: 600; letter-spacing: 1px; font-variant-numeric: tabular-nums }
+.hk-c.big { font-size: 34px; letter-spacing: 3px; text-align: center; padding: 14px; margin: 4px 0 14px; border: 1px solid var(--bd); border-radius: var(--r) }
 .lst .it.new { background: var(--ac-s) }
 .lst .it.mine { background: #fafbfc }
 .lst a { color: var(--ac); text-decoration: none }
@@ -471,6 +474,7 @@ table.enc td:first-child, table.enc td:nth-child(2) { overflow-wrap: normal; whi
 .nf-i { display: flex; align-items: center; gap: 10px; text-align: left; padding: 8px 10px; border: 1px solid var(--bd, #d0d7de); border-radius: var(--r); background: var(--sf, #fff); cursor: pointer; font: inherit; color: inherit }
 .nf-i > span:first-child { flex: 1; min-width: 0 }
 .nf-i:hover { border-color: var(--ac, #2f6feb) }
+.nf-i.on { border-color: var(--ac); background: var(--ac-s) }
 /* история изменений */
 .hist-f { align-items: flex-end; margin: 10px 0 12px }
 .hist-f .fld { flex: 1 1 200px }
@@ -680,6 +684,7 @@ html[data-theme=dark] img:not(.keep) { filter: brightness(.92) }
 /* Enclosement: отметка «комната готова» рядом с «Приехал» */
 table.enc .ea .ea-in { display: flex; gap: 4px; align-items: center; padding: 0 }
 table.enc .ea .ea-in .b { flex: 1; padding: 0 6px }
+table.enc .ea .ea-in .b.ic { flex: none; padding: 0 }   /* ключ рядом с «Уехал» */
 table.enc .rdy { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border: 1px solid var(--bd); border-radius: 2px; cursor: pointer; flex: none }
 table.enc .rdy.on { background: var(--gr-s, #e9f8f1); border-color: #8fd3b0 }
 table.enc .rdy input { margin: 0; cursor: pointer }
@@ -744,6 +749,7 @@ body.own { display: block; padding: 0 }
 #sys-notice button { margin-left: 10px; background: none; border: 0; color: inherit; cursor: pointer; font-size: 16px; line-height: 1; opacity: .7 }
 
 /* Ключи: выехали и не вернули — красная плашка и строка */
+.kya { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 12px }
 .ky-alarm { margin-bottom: 12px; padding: 10px 14px; border-left: 3px solid var(--rd); color: var(--rd); background: color-mix(in srgb, var(--rd) 8%, var(--sf)) }
 tr.ky-gone td { background: color-mix(in srgb, var(--rd) 7%, transparent) }
 
@@ -766,9 +772,13 @@ html[data-theme=dark] .ctl-i { color: #0e131a }
   body { padding-bottom: 44px }                        /* плашка связи внизу не закрывает последние строки */
 }
 @media (max-width: 640px) {
-  /* Enclosement: таблица прокручивается вбок, колонки не сжимаются до 3 букв */
-  table.enc { table-layout: auto; min-width: 640px }
-  table.enc th:nth-child(4), table.enc td:nth-child(4) { min-width: 170px }   /* ФИО и компания */
+  /* Enclosement: каждая запись — карточка (№, время, ФИО, комната, кнопки друг под другом), вбок ничего не прокручивается */
+  table.enc, table.enc tbody { display: block; width: 100%; min-width: 0 }
+  table.enc thead { display: none }
+  table.enc tr { display: grid; grid-template-columns: 28px 34px 1fr; gap: 6px 8px; padding: 12px; border-bottom: 1px solid var(--bd); align-items: start }
+  table.enc td { display: block; width: auto !important; padding: 0; border: 0; min-width: 0; overflow-wrap: anywhere }
+  table.enc td:nth-child(n+4) { grid-column: 1 / -1 }
+  table.enc td.act .ea { justify-content: flex-start; flex-wrap: wrap }
   /* «Администратор»: широкие таблицы прокручиваются внутри карточки, страница вбок не едет */
   .adm-t { display: block; overflow-x: auto; white-space: nowrap }
   /* «Закрепления»: заголовок сверки с кнопкой переносится */
