@@ -50,12 +50,12 @@ const H = require('./harness');
   // «Отмена» в окне — человек остаётся
   let pr = p.evaluate((id) => checkout(id), pid);
   let t = await H.dlg(p, false); await pr; await H.settle(p, 200);
-  H.check('окно «Сотрудник не вернул ключи» со списком ключей', /не вернул ключи/.test(t) && t.includes(K[0].replace('|', '-')), t.slice(0, 160));
+  H.check('окно «Выселить?» со списком ключей', /^Выселить\?/.test(t) && t.includes(K[0].replace('|', '-')), t.slice(0, 160));
   H.check('«Отмена» — не выселен', await p.evaluate((id) => DB.people.some((x) => x.id === id), pid));
   pr = p.evaluate((id) => checkout(id), pid);
-  await H.dlg(p, true); await pr; await H.settle(p, 300);
+  await p.selectOption('#kya-0', 'no'); await H.dlg(p, true); await pr; await H.settle(p, 300);
   r = await p.evaluate((id) => ({ out: !DB.people.some((x) => x.id === id), st: kyStat(DB.keys.find((x) => x.emp === '771500')), bad: uiKeysBad(DB).length, nb: (document.querySelector('#side nav button[data-p="keys"] .nb') || {}).textContent || '', h: JSON.stringify(DB.hist).includes('Выехал, не вернув ключ') }), pid);
-  H.check('выселен без отметки «сдал» — ключ «выехал — не вернул»', r.out && r.st === 'gone' && r.h, JSON.stringify(r));
+  H.check('отмечено «не сдал» — ключ «выехал — не вернул»', r.out && r.st === 'gone' && r.h, JSON.stringify(r));
   H.check('в меню у «Ключи» красное число', r.nb === '1', r.nb);
   await p.evaluate(() => go('dashboard')); await H.settle(p, 150);
   t = await p.evaluate(() => [...document.querySelectorAll('.kpi')].map((x) => x.textContent).find((x) => /Ключи на руках/.test(x)) || '');
@@ -75,15 +75,38 @@ const H = require('./harness');
   H.check('в списке отправлений пометка «не сдал ключ»', /не сдал ключ/.test(t));
   const eid = await e.evaluate(() => DB.enc.find((x) => x.emp === '771501').id);
   pr = e.evaluate((id) => depart(id), eid);
-  await e.waitForSelector('#uidlg input[type=checkbox]', { state: 'visible' }); await e.check('#kya-0');
   t = await H.dlg(e, true); await pr; await H.settle(e, 300);
   r = await e.evaluate(() => { const x = DB.keys.find((y) => y.emp === '771501'); return { back: !!x.back, out: !DB.people.some((y) => y.emp === '771501'), done: DB.enc.find((y) => y.emp === '771501').done }; });
-  H.check('«Уехал»: окно ключей, галочка «сдал» — ключ возвращён, выселен', /не вернул ключи/.test(t) && r.back && r.out && r.done, JSON.stringify(r));
+  H.check('«Уехал»: окно ключей, по умолчанию «сдал» — ключ возвращён, выселен', /сдал/.test(t) && r.back && r.out && r.done, JSON.stringify(r));
   await e.evaluate((id) => undo(id), eid); await H.settle(e, 300);
   r = await e.evaluate(() => { const x = DB.keys.find((y) => y.emp === '771501'); return { back: !!x.back, in: DB.people.some((y) => y.emp === '771501') }; });
   H.check('«Отменить» отметку «уехал» — жилец вернулся и ключ снова на руках', !r.back && r.in, JSON.stringify(r));
   await e.evaluate((id) => { const x = DB.keys.find((y) => y.emp === '771501'); x.back = new Date().toISOString(); save(); }, eid);   // дальше сценарий — как будто сдал
+  // «Уехал» без записей в журнале — одним нажатием; кнопка с ключом — отметить «потерял»; «Отменить» убирает запись
+  await e.evaluate(() => { const k = Object.keys(DB.rooms).filter((x) => !uiSingle(DB.rooms[x]) && !DB.people.some((y) => y.key === x)); window.K2 = k[0];
+    for (const [i, s] of ['Обычнов', 'Теряев'].entries()) { DB.people.push({ id: newId(), key: k[i], name: 'Тест', sur: s, emp: '77160' + i, comp: 'ТОО Тест', in: today(), out: '' }); DB.enc.push({ id: newId(), type: 'out', date: today(), name: 'Тест', sur: s, emp: '77160' + i, comp: 'ТОО Тест' }); } save(); });
+  await H.settle(e, 300);
+  r = await e.evaluate(async () => { const n = DB.keys.length; await depart(DB.enc.find((y) => y.emp === '771600').id); return !DB.people.some((y) => y.emp === '771600') && DB.keys.length === n; });
+  H.check('«Уехал» без записей о ключах — без окна, ключ считается сданным', r);
+  pr = e.evaluate(() => depart(DB.enc.find((y) => y.emp === '771601').id, true)); await e.selectOption('#kya-r', 'lost'); await H.dlg(e, true); await pr; await H.settle(e, 300);
+  r = await e.evaluate(() => { const x = DB.keys.find((y) => y.emp === '771601'); return x && { lost: x.lost, rk: !!x.rk && x.rk === x.key, gone: uiKeyGone(DB, x) }; });
+  H.check('кнопка с ключом → «потерял»: запись на ключ от комнаты', r && r.lost === 1 && r.rk && r.gone, JSON.stringify(r));
+  await e.evaluate(() => undo(DB.enc.find((y) => y.emp === '771601').id)); await H.settle(e, 300);
+  H.check('«Отменить» — жилец вернулся, запись о ключе убрана', await e.evaluate(() => DB.people.some((y) => y.emp === '771601') && !DB.keys.some((y) => y.emp === '771601')));
+  await e.evaluate(() => { DB.people = DB.people.filter((y) => y.emp !== '771601'); save(); }); await H.settle(e, 300);
   await e.close();
+
+  H.section('Обычное выселение и «потерял»', 'turan');
+  await p.evaluate(() => { const k = Object.keys(DB.rooms).filter((x) => !uiSingle(DB.rooms[x]) && !DB.people.some((y) => y.key === x)); ['Сдавший', 'Потерявший'].forEach((s, i) => DB.people.push({ id: newId(), key: k[i], name: 'Тест', sur: s, emp: '77170' + i, comp: 'ТОО Тест', in: today(), out: '' })); save(); });
+  r = await p.evaluate(async () => { const n = DB.keys.length, x = DB.people.find((y) => y.emp === '771700'); await outNow(x.id); return DB.keys.length === n && !DB.people.some((y) => y.emp === '771700'); });
+  H.check('обычное выселение: одно нажатие, в журнал ключей ничего не пишется', r);
+  pr = p.evaluate(() => checkout(DB.people.find((y) => y.emp === '771701').id)); await p.selectOption('#kya-r', 'lost'); await H.dlg(p, true); await pr; await H.settle(p, 300);
+  await p.evaluate(() => { KY.f = 'gone'; go('keys'); }); await H.settle(p, 100);
+  t = await p.evaluate(() => $('#main').textContent);
+  H.check('«потерял»: виден на странице «Ключи» и в истории', /Потерявший/.test(t) && /потерял ключ/.test(t) && /из них потеряли: 1/.test(t) && await p.evaluate(() => uiHistNow(DB).some((h) => h.a === 'Выехал, не вернув ключ' && /потерял/.test(h.d))), t.slice(0, 200));
+  await p.evaluate(() => { const x = DB.keys.find((y) => y.emp === '771701'); kyBack(encodeURIComponent(x.id)); });
+  H.check('ключ нашёлся: «Вернул» закрывает запись', await p.evaluate(() => { const x = DB.keys.find((y) => y.emp === '771701'); return !!x.back && !uiKeyGone(DB, x); }));
+  await p.evaluate(() => { DB.keys = DB.keys.filter((y) => y.emp !== '771701'); save(); }); await H.settle(p, 200);
 
   H.section('Возврат, срок', 'turan');
   await p.evaluate(() => { DB.keys.push({ id: newId(), what: 'Подсобка', n: 2, name: 'Срочный', sur: 'Просрочкин', at: new Date().toISOString(), to: uiAddDays(today(), -1) }); save(); KY.f = 'all'; go('keys'); });

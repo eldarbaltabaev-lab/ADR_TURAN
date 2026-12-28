@@ -18,7 +18,7 @@ const H = require('./harness');
     DB.prof = DB.prof || {}; DB.prof[uiRk({ emp: '4343' })] = { rot: '14-14', name: 'Живущий', sur: 'Сейчас', emp: '4343', left: '2026-01-01' };
     save();
   });
-  await p.evaluate(() => checkout(90001)); await H.settle(p, 400);
+  await p.evaluate(() => outNow(90001)); await H.settle(p, 400);
   let t = await p.evaluate(() => { const r = DB.prof[uiRk({ emp: '4141' })]; return r && [r.rot, r.left].join('|'); });
   H.check('при выселении в профиле запомнены ротация и день выезда', t === '14-14|' + T, t);
   t = await p.evaluate(() => rotPlan().map((r) => [nm(r), r.d, r.n].join('/')).join(' ; '));

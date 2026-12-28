@@ -18,7 +18,7 @@ let ok=0,bad=0;const check=(n,c,d)=>{H.check(n,c,d);c?ok++:bad++;};
  await p.evaluate(k=>{openRoom(k,'in');$('#fn').value='Вечер';$('#fu').value='Заселён';doIn(k)},free[1]);await H.settle(p,200);
  const ev=await p.evaluate(()=>DB.people.find(x=>x.name=='Вечер'));
  check('Заселённый после 15:00 до закрытия отчёта получает дату заезда 09.12',ev.in==='2026-12-09',ev.in);
- await p.evaluate(id=>checkout(id),vic);await H.settle(p,200);
+ await p.evaluate(id=>outNow(id),vic);await H.settle(p,200);
  const mvP=await p.evaluate(()=>DB.people.find(x=>x.name!='Вечер'&&x.name!='Утро').id);
  const mvFrom=await p.evaluate(id=>DB.people.find(x=>x.id==id).key,mvP);
  await p.evaluate(([id,k])=>{askMove(DB.people.find(x=>x.id==id),k)},[mvP,free[2]]);await H.dlg(p,true);await H.settle(p,300);

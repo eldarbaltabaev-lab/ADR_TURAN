@@ -143,7 +143,7 @@ async function grab(p, fn, to) { const [d] = await Promise.all([p.waitForEvent('
   await p.evaluate((id) => cmDel(id), cm.id); await S2(p); check('Комментарий удалён', srv.dump('permanent_comments').length === 0);
   await p.evaluate(() => { const x = DB.people.find((x) => x.emp == '555001'); openRoom(x.key); rate(encodeURIComponent(rk(x)), 2); }); await S2(p);
   check('Оценка звёздами из карточки', srv.dump('rates').find((x) => x.emp == '555001').s === 2);
-  await p.evaluate(() => checkout(DB.people.find((x) => x.emp == '555001').id)); await S2(p);
+  await p.evaluate(() => outNow(DB.people.find((x) => x.emp == '555001').id)); await S2(p);
   check('Выселение', !live('permanent_people').find((x) => x.emp == '555001'));
   check('…профиль (смена/ротация) сохранён после выселения', (await p.evaluate(() => (DB.prof || {})['e:555001']?.rot)) === '28-28');
   await p.evaluate((k) => setDept && ($('#rd') ? 0 : 0), free[3]);

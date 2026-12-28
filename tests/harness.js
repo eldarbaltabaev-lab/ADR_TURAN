@@ -138,6 +138,8 @@ async function open(ctx, camp, kind = 'index', hash = '', email = 'admin@test.kz
   p.on('pageerror', (e) => ctx.errors.push(`[${ctx.name} ${camp}/${kind}] ${e.message}`));
   p.on('console', (m) => { if (m.type() === 'error') ctx.errors.push(`[${ctx.name} ${camp}/${kind} console] ${m.text()}`); });
   p.on('dialog', (d) => d.accept());
+  // обычное выселение: окно «Выселить?» и сразу «Выселить» (ключ сдан)
+  await p.addInitScript(() => { window.outNow = (id) => { const r = checkout(id); document.querySelector('#uidlg button[data-v="1"]').click(); return r; }; });
   await p.goto(`${BASE}/_t/${camp}_${kind}.html${kind === 'inventory' ? '?camp=' + camp : ''}${hash ? '#' + hash : ''}`);
   await p.waitForFunction(() => window.__sbTest);
   await p.evaluate(() => CAMP_STORE.ready);          // база прочитана с диска (IndexedDB)

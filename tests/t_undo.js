@@ -73,7 +73,7 @@ const addD = (s, n) => { const d = new Date(s + 'T00:00:00Z'); d.setUTCDate(d.ge
   const clickUndo = (pg, re) => pg.evaluate((src) => { const re = new RegExp(src); const tr = [...document.querySelectorAll('#hist-l tr')].find((x) => re.test(x.innerText) && x.querySelector('.undo')); tr.querySelector('.undo').click(); }, re.source);
 
   H.section('Отмена: выселение, переселение, заселение, состояние комнаты', 'permanent');
-  const out = await p.evaluate(() => { const P = DB.people.find((x) => x.name !== 'Второй'); window.confirm = () => true; checkout(P.id); return { id: P.id, n: nm(P), key: P.key }; }); await S2(p);
+  const out = await p.evaluate(() => { const P = DB.people.find((x) => x.name !== 'Второй'); window.confirm = () => true; outNow(P.id); return { id: P.id, n: nm(P), key: P.key }; }); await S2(p);
   await histTab(p);
   H.check('у своего свежего события — кнопка «Отменить»', await undoBtn(p, new RegExp('Выселение[\\s\\S]*' + out.n.split(' ')[0])));
   await clickUndo(p, /Выселение/); t = await H.dlg(p, true); await S2(p);

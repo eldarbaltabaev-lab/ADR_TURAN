@@ -26,6 +26,7 @@
       name: 'PERMANENT', title: 'Permanent Camp', mk: 'P',
       ls: 'permanent3', prefix: 'permanent_',
       sheet: /^[ABC]\d+(\.\d+)?$/i, offs: [0, 15], room: /^\d{1,3}$/,
+      single: /^[BC]/i,      // блоки B и C — одноместные, как в Туране
       floors: false,         // этажей нет: комнаты блока делятся на 2 ровных ряда по номерам
       empCol: null, dateCol: 4, col5: 'Ключ',     // в шаблоне Перманента вместо таб. № — колонка «Ключ» (дата)
       cntCol: 6,             // «Number for total amount control»: 0 — Excel не считает место занятым

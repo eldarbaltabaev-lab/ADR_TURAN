@@ -892,6 +892,7 @@ function pDashboard0() {
     occ = rooms.reduce((s, r) => s + Math.min(2, (I[r.key] || []).length), 0),
     blkd = rooms.reduce((s, r) => s + Math.max(0, Math.min(uiBlk(r), 2 - (I[r.key] || []).length)), 0),
     blkR = rooms.filter((r) => uiBlk(r)).length, blkP = rooms.reduce((s, r) => s + uiBlkL(r).filter((x) => x.p).length, 0),
+    freeS = rooms.reduce((s, r) => s + (uiSingle(r) ? Math.max(0, 2 - (I[r.key] || []).length - uiBlk(r)) - Math.max(0, 1 - (I[r.key] || []).length - uiBlk(r)) : 0), 0),   // вторые места одноместных
     freeRooms = rooms.filter((r) => !(I[r.key] || []).length).length,
     soon = scopePeople.filter((p) => p.out && diff(p.out) <= 2).length,
     load = places ? Math.round((occ / places) * 100) : 0,
@@ -925,7 +926,7 @@ function pDashboard0() {
   h += `<div class="kpis">
     <div class="kpi a"><div class="l">Загрузка</div><div class="v">${load}%</div><div class="meter ${load >= 95 ? 'f' : load >= 80 ? 'h' : ''}"><i style="width:${load}%"></i></div></div>
     <div class="kpi"><div class="l">Занято мест</div><div class="v">${occ}</div><div class="s">из ${places}</div></div>
-    <div class="kpi g"><div class="l">Свободно мест</div><div class="v">${Math.max(0, places - occ - blkd)}</div><div class="s">пустых комнат: ${freeRooms}${blkd ? ` · заблокировано мест: ${blkd}` : ''}</div></div>
+    <div class="kpi g"><div class="l">Свободно мест</div><div class="v">${Math.max(0, places - occ - blkd)}</div><div class="s">пустых комнат: ${freeRooms}${blkd ? ` · заблокировано мест: ${blkd}` : ''}${freeS ? `<br>без вторых мест одноместных: <b>${Math.max(0, places - occ - blkd - freeS)}</b>` : ''}<br><a href="#" onclick="S.outTab='fc';go('out');return false" style="color:inherit">прогноз на 14 дней →</a></div></div>
     <div class="kpi"${blkR ? ' onclick="blkList()" style="cursor:pointer" title="Список заблокированных мест"' : ''}><div class="l">${ico('lock', 'sm')} Заблокировано комнат</div><div class="v">${blkR}</div><div class="s">${blkR ? `мест: ${blkd}${blkP ? ` · для сотрудников: ${blkP}` : ''} · <a href="#" onclick="event.stopPropagation();blkList();return false" style="color:inherit">список →</a>` : 'нет блокировок'}</div></div>
     <div class="kpi"><div class="l">Комнат</div><div class="v">${rooms.length}</div><div class="s">${filtered ? 'по фильтру' : 'в ' + blocks.length + ' блоках'}</div></div>
     ${kyTile()}
@@ -1919,10 +1920,8 @@ function ext(id, n) {
 async function checkout(id) {
   const p = DB.people.find((p) => p.id == id);
   if (!p) return;
-  // ключи по журналу не сданы — окно с отметками «сдал»; без ключей — обычный вопрос
-  let k = null;
-  if (uiKeysOf(DB, p).length) { k = await uiKeysAsk(DB, p); if (!k) return; }
-  else if (!confirm('Выселить ' + nm(p) + '?')) return;
+  const k = await uiKeysAsk(DB, p);                // окно «Выселить?»: ключ по умолчанию сдан, отмечают только «не сдал» и «потерял»
+  if (!k || !DB.people.includes(p) && !DB.people.some((x) => x.id === p.id)) return;
   uiGone(DB, p);                                   // в архив выселенных — для отчёта за прошедший день
   log('Выселение', `${nm(p)} из ${kd(p.key)}`);    // первым — у него в истории кнопка «Отменить» на всё действие
   kyLogBack(p, k);
@@ -3052,6 +3051,7 @@ async function bkDelSel() { if (await bkCancel(new Set(BS.sel))) pBook(); }
 // «Выехал и не вернул» — при выдаче жил в городке, сейчас не живёт, ключ не сдан: красным на дашборде, в меню и здесь.
 const KY = { f: 'on', q: '' };
 const kyStat = (r) => (r.back ? 'back' : uiKeyGone(DB, r) ? 'gone' : uiKeyLate(r) ? 'late' : 'on');
+const KY_LOST = ['потерял ключ', 'r'];
 const KY_ST = { on: ['на руках', ''], late: ['срок вышел', 'y'], gone: ['выехал — не вернул', 'r'], back: ['возвращён', 'g'] };
 function kyTile() {
   const on = uiKeysOn(DB), gone = on.filter((r) => uiKeyGone(DB, r)).length, late = on.filter((r) => !uiKeyGone(DB, r) && uiKeyLate(r)).length;
@@ -3095,7 +3095,7 @@ function pKeys0() {
   const R = kyRows();
   $('#main').innerHTML =
     (noTbl ? `<div class="card warn" style="margin-bottom:12px;padding:10px 14px">${ico('alert', 'sm')} <b>В облаке нет таблицы журнала ключей</b> — записи сохраняются только на этом компьютере и другим не видны. Администратору: выполнить <code>supabase/keys.sql</code> в Supabase → SQL Editor.</div>` : '') +
-    (gone.length ? `<div class="card ky-alarm">${ico('alert', 'sm')} <b>Выехали и не вернули ключи: ${gone.length}</b> — ${gone.slice(0, 6).map((r) => `${esc(uiKeyWho(r))} (${esc(uiKeyWhat(r))})`).join(', ')}${gone.length > 6 ? '…' : ''}</div>` : '') +
+    (gone.length ? `<div class="card ky-alarm">${ico('alert', 'sm')} <b>Выехали и не вернули ключи: ${gone.length}${gone.some((r) => r.lost) ? `, из них потеряли: ${gone.filter((r) => r.lost).length}` : ''}</b> — ${gone.slice(0, 6).map((r) => `${esc(uiKeyWho(r))} (${esc(uiKeyWhat(r))})`).join(', ')}${gone.length > 6 ? '…' : ''}</div>` : '') +
     (ed ? `<details class="card edit"${S.kyForm !== false ? ' open' : ''} ontoggle="S.kyForm=this.open"><summary class="b p">${ico('plus', 'sm')}Выдать ключ</summary>
       ${nameFinder('ky')}
       <div class="grid2" style="margin-top:8px">${fld('Таб. №', '<input id="ky-e" maxlength="20" placeholder="Таб. № — Enter найдёт" onkeydown="if(event.key===\'Enter\')kyEmp()">')}${fld('Компания', '<input id="ky-c" maxlength="80">')}
@@ -3108,12 +3108,12 @@ function pKeys0() {
       .map(([k, t, c]) => `<button class="pill ro-ok ${KY.f === k ? 'on' : ''}${(k === 'gone' || k === 'late') && c ? ' late' : ''}" onclick="KY.f='${k}';pKeys()">${t} <b>${c}</b></button>`).join('')}
       <input id="ky-q2" class="ro-ok" placeholder="Найти: ФИО, таб. №, ключ…" value="${esc(KY.q)}" oninput="KY.q=this.value;clearTimeout(window.kyT);window.kyT=setTimeout(()=>{pKeys();const i=$('#ky-q2');i.focus();i.setSelectionRange(i.value.length,i.value.length)},250)"></div>` +
     tw(['Ключ', 'Кому', 'Выдан', 'Срок', 'Состояние', ['', 'act']], R.map((r) => {
-      const s0 = kyStat(r), lv = (DB.people || []).find((p) => uiKeyIs(r, p));
+      const s0 = kyStat(r), st = s0 === 'gone' && r.lost ? KY_LOST : KY_ST[s0], lv = (DB.people || []).find((p) => uiKeyIs(r, p));
       return `<tr${s0 === 'gone' ? ' class="ky-gone"' : ''}><td><b>${esc(uiKeyWhat(r))}</b>${r.note ? `<div class="sub">${esc(r.note)}</div>` : ''}</td>
         <td><b>${esc(uiKeyWho(r))}</b><div class="sub">${esc([r.emp && 'таб. ' + r.emp, r.comp].filter(Boolean).join(' · '))}${lv ? ` · живёт ${kd(lv.key)}` : r.key ? ` · жил ${kd(r.key)}` : ''}</div></td>
-        <td>${fdt(r.at)}<div class="sub">${esc(userName(r.u || ''))}</div></td>
+        <td>${r.adr0 ? '<span class="mu">отмечен при выселении</span> ' : ''}${fdt(r.at)}<div class="sub">${esc(userName(r.u || ''))}</div></td>
         <td>${r.to ? esc(fd(r.to)) : '<span class="mu">без срока</span>'}</td>
-        <td><span class="c ${KY_ST[s0][1]}">${KY_ST[s0][0]}</span>${r.back ? `<div class="sub">${fdt(r.back)} · принял ${esc(userName(r.bu || ''))}</div>` : ''}</td>
+        <td><span class="c ${st[1]}">${st[0]}</span>${r.back ? `<div class="sub">${fdt(r.back)} · принял ${esc(userName(r.bu || ''))}</div>` : ''}</td>
         <td class="act">${ed && !r.back ? `<button class="b s p" onclick="kyBack('${qa(r.id)}')">Вернул</button>` : ''}${ed ? `<button class="b s d ic" title="Удалить запись" onclick="kyDel('${qa(r.id)}')">${ico('x', 'sm')}</button>` : ''}</td></tr>`;
     }).join('') || noRows(6, KY.q.trim() ? 'Ничего не найдено' : KY.f === 'gone' ? 'Все выехавшие ключи сдали' : KY.f === 'late' ? 'Просроченных нет' : 'Записей нет'));
 }
@@ -3188,12 +3188,13 @@ async function kyDel(id) {
   log('Запись о ключе удалена', `${uiKeyWhat(r)} — ${uiKeyWho(r)}`);
   save(); refresh();
 }
-// после окна «не вернул ключи» при выселении: в историю — что сдал и что осталось
+// после окна «Выселить?»: сданные ключи закрыть, «не сдал» и «потерял» записать в журнал и в историю
 function kyLogBack(p, k) {
   if (!k) return;
   uiKeysBack(DB, k);
   if (k.back) log('Ключ возвращён', `${uiKeysBackT(k)} ← ${nm(p)} (при выселении)`);
-  if (k.left) { log('Выехал, не вернув ключ', `${nm(p)}: ${uiKeysLeftT(k)}`); toast('⚠ ' + nm(p) + ' выехал, не вернув ключи — запись осталась в журнале «Ключи»'); }
+  const no = uiKeysNo(DB, p, k);
+  if (no.T) { log('Выехал, не вернув ключ', `${nm(p)}: ${no.T}`); toast('⚠ ' + nm(p) + ' выехал, не вернув ключи — запись осталась в журнале «Ключи»'); }
 }
 function pBook() {
   const all = bk(), R = bkRows(), ids = bkIds(R), ed = canEdit();
@@ -3719,12 +3720,60 @@ function asgHere(id) {
   save(); toast('Закреплён за ' + kd(p.key)); listA();
 }
 
+// ───────── ПРОГНОЗ МЕСТ НА 14 ДНЕЙ ─────────
+// Ничего не хранит: каждый раз считается из проживающих, броней, блокировок, состояния комнат и ротации.
+// Свободные места дня = по каждой комнате: сколько в ней живут (одноместная — 1, обычная — 2) минус жильцы, брони и блокировки этого дня.
+// Второе место в одноместной (CAMP.single) свободным не считается никогда. Место занято и в день выезда — освобождается на следующий.
+// Без даты выезда и с прошедшей датой (не выселен) — место занято все дни. Комната в ремонте / неисправна — мест нет; уборка — только сегодня
+const FC_N = 14, roomCap = (r) => (uiSingle(r) ? 1 : 2);
+function fcCalc() {
+  const t = today(), D = Array.from({ length: FC_N }, (_, i) => ({ d: addDays(t, i), out: [], bk: [], rot: [], free: 0, wait: 0, blk: {} }));
+  const by = (L) => { const M = {}; L.forEach((x) => (M[x.key] = M[x.key] || []).push(x)); return M; };
+  const P = by(DB.people), Bk = bk().filter((b) => b.to >= t), B = by(Bk), rooms = Object.values(DB.rooms);
+  let off = 0;
+  rooms.forEach((r) => {
+    const st = uiRoomSt(r), L = P[r.key] || [], Q = B[r.key] || [], H = uiBlkAll(r), dead = !!st && st.s !== 'clean';
+    if (dead) off++;
+    D.forEach((x, i) => {
+      const n = dead || (st && !i) ? 0 : Math.max(0, roomCap(r) - L.filter((p) => !p.out || p.out < t || p.out >= x.d).length - Q.filter((b) => b.from <= x.d && b.to >= x.d).length - H.filter((h) => !h.to || h.to >= x.d).length);
+      x.free += n; x.blk[r.b] = (x.blk[r.b] || 0) + n;
+    });
+  });
+  const ix = (d) => diff(d);
+  DB.people.forEach((p) => { const i = p.out ? ix(p.out) : -1; if (i >= 0 && i < FC_N) D[i].out.push(p); });
+  Bk.forEach((b) => { const i = Math.max(0, ix(b.from)); if (i < FC_N) D[i].bk.push(b); });
+  // ротация: у кого уже есть бронь или место держат именно для него — место учтено выше, второй раз не считаем
+  const has = new Set(Bk.filter((b) => !b.co).map(rotKey)); rooms.forEach((r) => uiBlkL(r).forEach((h) => h.p && has.add(rotKey(h.p))));
+  rotPlan().filter((r) => r.n >= -7 && r.n < FC_N && !has.has(rotKey(r))).forEach((r) => {
+    const i = Math.max(0, r.n), end = i + (uiRotDays(r.rot) || FC_N);
+    D[i].rot.push(r); for (let j = i; j < FC_N && j <= end; j++) D[j].wait++;
+  });
+  D.forEach((x) => (x.left = x.free - x.wait));
+  return { D, off, late: DB.people.filter((p) => p.out && p.out < t).length, no: DB.people.filter((p) => !p.out).length, single: rooms.filter(uiSingle).length };
+}
+const FC_WD = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
+const fcDay = (d) => `${fd(d)}, ${FC_WD[new Date(d + 'T00:00:00').getDay()]}`;
+function fcHtml(F) {
+  const D = F.D, min = D.reduce((a, x) => (x.left < a.left ? x : a), D[0]), sel = D.find((x) => x.d === S.fcD) || null;
+  const chipN = (n) => `<span class="c ${n <= 0 ? 'r' : n <= 10 ? 'y' : 'g'}">${n}</span>`;
+  const num = (L) => (L.length ? `<b>${L.length}</b>` : '<span class="mu">—</span>');
+  const blocks = BL(), who = (t, L, f) => `<div style="flex:1;min-width:220px"><div class="mu" style="margin-bottom:6px">${t}: ${L.length}</div>${L.slice(0, 60).map(f).join('') || '<span class="mu">никого</span>'}${L.length > 60 ? `<div class="mu">и ещё ${L.length - 60}</div>` : ''}</div>`;
+  const li = (key, n, s) => `<div${key ? ` class="k" style="cursor:pointer" onclick="openRoom('${key}')"` : ''}><b>${esc(n)}</b> <span class="mu">${esc(s)}</span></div>`;
+  return `<div class="card fc-top ${min.left < 0 ? 'acc' : ''}" style="margin-bottom:12px"><b>${min.left < 0 ? `Мест не хватит: ${fcDay(min.d)} — на ${-min.left} чел.` : `Меньше всего мест — ${fcDay(min.d)}: останется ${min.left}`}</b>
+      <div class="mu" style="margin-top:6px">${F.single ? `Комнаты блоков B и C (${F.single}) считаются одноместными: второе место свободным не показывается. ` : ''}${F.no ? `Без даты выезда: ${F.no} чел. — их места считаются занятыми. ` : ''}${F.late ? `Дата выезда прошла, но не выселены: ${F.late} чел. — места заняты. ` : ''}${F.off ? `В ремонте и неисправны: ${F.off} комн. — не учитываются.` : ''}</div></div>` +
+    tw(['День', 'Выезжают', 'Заезд по броням', 'Ждём по ротации', 'Свободно мест', 'Останется, если приедут все по ротации'], D.map((x) => `<tr class="k${sel === x ? ' sel' : ''}" onclick="S.fcD=S.fcD==='${x.d}'?'':'${x.d}';pOut()" title="Показать, кто выезжает и заезжает"><td class="nw"><b>${fcDay(x.d)}</b></td><td>${num(x.out)}</td><td>${num(x.bk)}</td><td>${num(x.rot)}</td><td><b>${x.free}</b></td><td>${chipN(x.left)}</td></tr>`).join('')) +
+    (sel ? `<div class="card fc-day" style="margin-top:12px"><h4>${fcDay(sel.d)}</h4><div class="row" style="align-items:flex-start;gap:20px">${who('Выезжают', sel.out, (p) => li(p.key, nm(p), kd(p.key)))}${who('Заезд по броням', sel.bk, (b) => li(b.key, b.co ? b.comp : nm(b), kd(b.key)))}${who('Ждём по ротации', sel.rot, (r) => li('', nm(r), [r.comp, r.rot, r.n < 0 ? rotWhen(r.n) : ''].filter(Boolean).join(' · ')))}</div></div>` : '') +
+    `<h3>Свободные места по блокам</h3><div class="tw"><table class="matrix-table"><thead><tr><th class="sticky-col">Блок</th>${D.map((x) => `<th>${fd(x.d)}</th>`).join('')}</tr></thead><tbody>${blocks.map((b) => `<tr><td class="sticky-col">${esc(b)}</td>${D.map((x) => { const v = x.blk[b] || 0; return `<td class="${v ? '' : 'cell-zero'}">${v || '—'}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>
+    <div class="mu" style="margin-top:10px">Место занято и в день выезда — свободным становится на следующий день. По ротации: дата выезда + дни отдыха, опоздавшие до 7 дней — в сегодняшней строке.</div>`;
+}
+
 // ───────── ВЫЕЗДЫ ─────────
 // две вкладки: «Выезды» — проживающие по дате выезда, «Заезды» — ожидаемые по ротации (дата выезда + дни отдыха)
 function pOut() {
   const R = rotPlan().filter((r) => r.n >= -7 && r.n <= 30);
-  const tab = S.outTab === 'in' ? 'in' : 'out';
-  const bar = `<div class="bar dt-bar">${[['out', 'Выезды', DB.people.length], ['in', 'Заезды', R.length]].map(([k, t, n]) => `<button class="pill ${tab === k ? 'on' : ''}" onclick="S.outTab='${k}';pOut()">${t}${n ? `<span class="n">${n}</span>` : ''}</button>`).join('')}</div>`;
+  const tab = /^(in|fc)$/.test(S.outTab) ? S.outTab : 'out';
+  const bar = `<div class="bar dt-bar">${[['out', 'Выезды', DB.people.length], ['in', 'Заезды', R.length], ['fc', 'Прогноз мест на 14 дней', 0]].map(([k, t, n]) => `<button class="pill ${tab === k ? 'on' : ''}" onclick="S.outTab='${k}';pOut()">${t}${n ? `<span class="n">${n}</span>` : ''}</button>`).join('')}</div>`;
+  if (tab === 'fc') return void ($('#main').innerHTML = bar + fcHtml(fcCalc()));
   if (tab === 'in') {
     $('#main').innerHTML = bar + `<div class="mu" style="margin:0 0 12px">Ожидаемый заезд = дата выезда + дни отдыха по ротации. Показаны ближайшие 30 дней и опоздавшие до 7 дней.</div>` +
       tw(['ФИО', 'Таб. №', 'Компания', 'Ротация', 'Выехал', 'Ожидается'], R.map((r) => `<tr><td><b>${esc(nm(r))}</b>${r.dept ? `<div class="sub">${esc(r.dept)}</div>` : ''}</td><td>${esc(r.emp) || '<span class="mu">—</span>'}</td><td>${esc(r.comp)}</td><td>${esc(r.rot)}</td><td>${fd(r.left)}</td><td>${rotChip(r)}</td></tr>`).join('') || noRows(6, 'Никого: ротация известна только у тех, кому её выбрали при заселении'));

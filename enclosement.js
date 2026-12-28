@@ -82,7 +82,7 @@ function row(e) {
   <td><b${cpd(e) ? ` class="cpd" title="Имя уже скопировано${esc(cpWho(e))}"` : ''}>${esc(e.mid ? fio : full(e))}</b>${cpBtn(e)}${e.fd ? ` <span class="c" title="Дата в Travel-календаре — загружено на ${fmtD(e.date)}">в файле ${fmtD(e.fd).slice(0, 5)}</span>` : ''}${e.from && e.from !== CAMP.id ? ` <span class="c" title="Пришла из другого ВГ">из ${esc((CAMP_LIST.find((c) => c.id === e.from) || {}).title || e.from)}</span>` : ''}${e.nf ? ' <span class="c y" title="Нет в ADR и справочнике — написание из файла EUSS, проверьте">нет в ADR</span>' : ''}<div class="sub">${[esc(e.emp), esc(e.comp), e.ru && e.ru !== full(e) ? esc(e.ru) : '', e.out ? 'выезд ' + e.out.split('-').reverse().slice(0, 2).join('.') : ''].filter(Boolean).join(' · ')}</div></td>
   <td>${roomCell(e)}${st || kc ? `<div style="margin-top:4px">${st || ''}${kc ? ' ' + kc : ''}</div>` : ''}</td>
   <td class="act"><div class="ea">${e.done ? `<button class="b s ic" title="Отменить отметку" onclick="undo(${e.id})">${ico('undo', 'sm')}</button>` : isIn ? `<div class="ea-m ea-in"><label class="rdy${e.ready ? ' on' : ''}" title="Комната готова — по отчёту горничных"><input type="checkbox" ${e.ready ? 'checked' : ''} onchange="setReady(${e.id},this.checked)"></label><button class="b s p" onclick="arrive(${e.id})">Приехал</button></div>`
-    : `<button class="b s p ea-m" onclick="depart(${e.id})">Уехал</button>`}
+    : `<button class="b s p ea-m" onclick="depart(${e.id})">Уехал</button><button class="b s g ic" title="Уехал, но ключ не сдал или потерял" onclick="depart(${e.id},true)">${ico('key', 'sm')}</button>`}
   ${e.done ? '' : `<button class="b s g ic" title="Перевести в другой ВГ" onclick="moveCamp(${e.id})">${ico('extlink', 'sm')}</button>`}<button class="b s g ic" title="Редактировать" onclick="editEnc(${e.id})">${ico('edit', 'sm')}</button><button class="b s g ic" title="Удалить" onclick="del(${e.id})">${ico('x', 'sm')}</button></div></td></tr>`;
 }
 // копирование имени в буфер в виде «Имя, Фамилия» (маленькая иконка рядом с именем)
@@ -307,12 +307,15 @@ function residentFor(e) {
   }
   return p || null;
 }
-async function depart(id) {
+// «Уехал» — одним нажатием, ключ считается сданным. Окно выходит, только если за человеком есть записи в журнале ключей
+// или нажата кнопка с ключом (ask) — отметить «не сдал» / «потерял»
+async function depart(id, ask) {
   load();
   const e0 = DB.enc.find((x) => x.id == id), p0 = e0 && residentFor(e0), who = p0 || e0;
-  // ключи по журналу не сданы — окно «не вернул ключи» с отметками «сдал» (ui.js → uiKeysAsk)
+  if (!e0) return;
   let k = null;
-  if (who && uiKeysOf(DB, who).length) { k = await uiKeysAsk(DB, who, 'Отметить «уехал»'); if (!k) return; }
+  if (ask && !p0 && !uiKeysOf(DB, e0).length) return toast('В проживании не найден — запишите ключ на странице «Ключи»');
+  if (ask || uiKeysOf(DB, who).length) { k = await uiKeysAsk(DB, who, 'Отметить «уехал»'); if (!k) return; }
   mut(() => {
     const e = DB.enc.find((x) => x.id == id), p = residentFor(e);
     if (p) {
@@ -320,19 +323,20 @@ async function depart(id) {
       e.snap = p; e.block = b; e.room = r;
       uiGone(DB, p);
       log('Выселение (Enclosement)', `${full(e)} из ${p.key}`);
-      keysLog(e, k);
+      keysLog(e, k, p);
       toast((k && k.left ? '⚠ Уехал, не вернув ключи (запись в журнале «Ключи») · ' : '') + 'Выселен из ' + kd(p.key));
     } else { keysLog(e, k); toast((k && k.left ? '⚠ Уехал, не вернув ключи · ' : '') + 'Отмечен (в проживании не найден)'); }
     e.done = true;
   });
 }
-// ответ окна «не вернул ключи» — в журнал ключей и в историю; какие ключи отмечены «сдал» — в записи (e.kb), чтобы «отменить» вернул их
-function keysLog(e, k) {
+// ответ окна — в журнал ключей и в историю; какие ключи отмечены «сдал» — в записи (e.kb), чтобы «отменить» вернул их
+function keysLog(e, k, p) {
   if (!k) return;
   const got = uiKeysBack(DB, k);
   if (got.length) e.kb = got.map((r) => r.id);
   if (k.back) log('Ключ возвращён', `${uiKeysBackT(k)} ← ${full(e)} (при выезде)`);
-  if (k.left) log('Выехал, не вернув ключ', `${full(e)}: ${uiKeysLeftT(k)}`);
+  const no = uiKeysNo(DB, p || e, k);                // новые записи и прежние пометки — в e.kn, чтобы «Отменить» вернул как было
+  if (no.T) { e.kn = { add: no.add, was: no.was }; log('Выехал, не вернув ключ', `${full(e)}: ${no.T}`); }
 }
 function undo(id) {
   mut(() => {
@@ -342,6 +346,11 @@ function undo(id) {
     kb.forEach((r) => { delete r.back; delete r.bu; });
     if (kb.length) log('Возврат ключа отменён', `${kb.map(uiKeyWhat).join(', ')} — ${full(e)}`);
     delete e.kb;
+    if (e.kn) {
+      DB.keys = (DB.keys || []).filter((r) => !(e.kn.add || []).some((i) => i == r.id));
+      (e.kn.was || []).forEach((w) => { const r = DB.keys.find((x) => x.id == w.id); if (!r) return; ['go', 'lost', 'key'].forEach((f) => { if (w[f]) r[f] = w[f]; else delete r[f]; }); });
+      delete e.kn;
+    }
     if (e.type === 'in' && e.pid) DB.people = DB.people.filter((p) => p.id !== e.pid);
     if (e.type === 'out' && e.snap && !DB.people.some((p) => p.id === e.snap.id)) { uiUngone(DB, e.snap.id); DB.people.push(e.snap); }
     e.done = false; delete e.pid; delete e.snap;

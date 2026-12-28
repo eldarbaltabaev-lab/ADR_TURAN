@@ -57,7 +57,7 @@ async function reopen(ctx) {
     await H.dlg(p, false); r = await pr;
     check('«Отмена» в окне ключей — ничего не отмечено', r === false && !(await p.evaluate(() => DB.keys.find((x) => x.id === 'k-a').back)));
     pr = p.evaluate((id) => uiKeysAsk(DB, DB.people.find((x) => String(x.id) === id)).then((k) => { window.__k = k; return true; }), pid);
-    await p.waitForSelector('#kya-0'); await p.check('#kya-0');
+    await p.waitForSelector('#kya-0');
     await p.evaluate(() => { DB.keys = DB.keys.map((x) => (x.id === 'k-a' ? { ...x, note: 'изменено на другом компьютере' } : x)); });   // запись заменили, пока окно открыто
     await H.dlg(p, true); await pr;
     r = await p.evaluate(() => { const n = uiKeysBack(DB, window.__k).length, x = DB.keys.find((y) => y.id === 'k-a'); return n === 1 && !!x.back && x.note === 'изменено на другом компьютере'; });
