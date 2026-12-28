@@ -229,6 +229,13 @@ revoke all on function public.owner_server() from public, anon;
 grant execute on function public.owner_server() to authenticated;
 
 -- 6б. Управление аккаунтами: завершить все входы, заблокировать / разблокировать. Владельца — нельзя.
+-- сигнал открытым страницам: «проверьте, жив ли ваш вход» (без имён; сайт получает его сразу, sync.js → sysLive)
+create or replace function public.kick_signal() returns void
+language sql security definer set search_path = public as $$
+  insert into public.sys (id, data, updated_at) values ('kick', jsonb_build_object('at', clock_timestamp()), now())
+  on conflict (id) do update set data = excluded.data, updated_at = excluded.updated_at
+$$;
+revoke all on function public.kick_signal() from public, anon, authenticated;
 create or replace function public.owner_kick(p_email text) returns integer
 language plpgsql security definer set search_path = public, auth as $$
 declare uid uuid; n integer := 0; e text := lower(trim(coalesce(p_email, '')));
@@ -239,6 +246,7 @@ begin
   if uid is null then raise exception 'Нет такого аккаунта: %', e; end if;
   delete from auth.sessions where user_id = uid; get diagnostics n = row_count;
   begin delete from auth.refresh_tokens where user_id = uid::text; exception when others then null; end;
+  perform public.kick_signal();
   return n;
 end $$;
 create or replace function public.owner_ban(p_email text, p_days integer) returns text
@@ -256,6 +264,7 @@ begin
   update auth.users set banned_until = now() + make_interval(days => p_days) where id = uid;
   delete from auth.sessions where user_id = uid;
   begin delete from auth.refresh_tokens where user_id = uid::text; exception when others then null; end;
+  perform public.kick_signal();
   return 'banned';
 end $$;
 revoke all on function public.owner_kick(text) from public, anon;
@@ -274,6 +283,11 @@ create policy sys_read on public.sys for select to authenticated using (true);
 create policy sys_ins on public.sys for insert to authenticated with check (public.is_owner());
 create policy sys_upd on public.sys for update to authenticated using (public.is_owner()) with check (public.is_owner());
 create policy sys_del on public.sys for delete to authenticated using (public.is_owner());
+
+-- объявление, заморозка отчётов и «вход завершён» приходят на открытые страницы сразу
+do $$ begin
+  alter publication supabase_realtime add table public.sys;
+exception when duplicate_object then null; end $$;
 
 -- 7. Назначить владельца: впишите почту, с которой входите на сайт (маленькими буквами), и имя
 insert into public.owner (id, data) values ('ВАША_ПОЧТА@example.com', '{"name": "Владелец"}')

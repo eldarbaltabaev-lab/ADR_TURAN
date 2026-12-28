@@ -534,6 +534,7 @@ button.achip { border: 0; cursor: pointer; margin-top: 4px; font: inherit; font-
 
 /* ───── Администратор ───── */
 body:not(.adm) #side nav button[data-p="admin"] { display: none }
+body.ro #side nav button[data-p="inv"] { display: none }   /* номера замков «просмотру» не показываем (и база не отдаёт) */
 .adm-g { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; margin-bottom: 18px }
 .adm-k { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0 }
 .adm-k div { background: var(--bg2, #f6f7f9); border-radius: var(--r); padding: 8px 10px; font-size: 12px; color: var(--mu, #667) }

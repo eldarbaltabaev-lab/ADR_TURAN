@@ -3,7 +3,7 @@
 { kind: 'adr-full', at, by: 'night', tables: { имя: [{id, data, updated_at}] } }. Все таблицы — на один момент времени."""
 import datetime, json, subprocess, sys
 
-NAMES = [p + t for p in ('', 'permanent_', 'kerege_') for t in ('rooms', 'people', 'assign', 'book', 'enc', 'kv', 'comments', 'hist', 'keys')]
+NAMES = [p + t for p in ('', 'permanent_', 'kerege_') for t in ('rooms', 'people', 'assign', 'book', 'enc', 'kv', 'comments', 'hist', 'keys', 'inv')]
 NAMES += ['msgs', 'rates', 'admins', 'sys']
 
 

@@ -8,7 +8,7 @@ function uiErrPush(kind, msg, src) {
     const m = String(msg || '').slice(0, 400), last = L[0];
     if (last && last.m === m && Date.now() - Date.parse(last.at) < 60000) { last.n = (last.n || 1) + 1; last.at = new Date().toISOString(); }
     else {
-      L.unshift({ at: new Date().toISOString(), k: kind, m, s: String(src || '').slice(0, 160), p: document.body?.dataset.page === 'enc' ? 'Enclosement' : (location.hash.slice(1) || 'dashboard') });
+      L.unshift({ at: new Date().toISOString(), k: kind, m, s: String(src || '').slice(0, 160), p: document.body?.dataset.page === 'enc' ? 'Enclosement' : document.body?.dataset.page === 'inv' ? 'Инвентаризация' : (location.hash.slice(1) || 'dashboard') });
       if (window.sbErrSend) window.sbErrSend(L[0]);       // повтор той же ошибки в течение минуты — только счётчик здесь
     }
     localStorage.setItem(UI_ERR_K, JSON.stringify(L.slice(0, 60)));
@@ -95,6 +95,7 @@ const UI_NAV = [
   ['out', 'Выезды', 'out'],
   ['book', 'Брони', 'cal'],
   ['keys', 'Ключи', 'key'],
+  ['inv', 'Инвентаризация ключей', 'check'],   // отдельная страница inventory.html; у «просмотра» скрыта (номера замков)
   [null, 'Инструменты'],
   ['search', 'Поиск мест и овертайм', 'search'],
   ['depts', 'Департаменты', 'tag'],
@@ -106,11 +107,20 @@ const UI_NAV = [
 // Enclosement — отдельный инструмент (импорт прибытий/отправлений), открывается в новой вкладке.
 // Из Enclosement пункты «Проживания» открываются в исходной вкладке, если она ещё открыта.
 function uiNav(p) {
-  const onEnc = document.body.dataset.page === 'enc';
+  const pg = document.body.dataset.page, onEnc = pg === 'enc';
+  // Инвентаризация ключей — страница этого же сайта: вход уже выполнен, городок передаём в адресе. Открывается в этой вкладке
+  if (p === 'inv') {
+    if (pg === 'inv') return;
+    const u = UI_BASE + 'inventory.html?camp=' + CAMP.id;
+    if (onEnc) { const w = window.open(u, CAMP.id + '-main'); if (w) w.focus(); else location.href = u; }
+    else uiLeave(u);
+    return;
+  }
+  if (pg === 'inv' && p !== 'enc') return uiLeave(uiHome() + '#' + p);
   if (p === 'enc') {
     if (onEnc) return;
-    const w = window.open('enclosement.html', CAMP.id + '-enclosement');
-    if (w) w.focus(); else location.href = 'enclosement.html';
+    const u = pg === 'inv' ? uiHome().replace(/[^/]*$/, 'enclosement.html') : 'enclosement.html', w = window.open(u, CAMP.id + '-enclosement');
+    if (w) w.focus(); else location.href = u;
     return;
   }
   if (onEnc || typeof go !== 'function') {
@@ -128,9 +138,23 @@ function uiNav(p) {
   }
   go(p);
 }
+// адрес «Проживания» этого городка: страница инвентаризации у всех городков одна и лежит на сайте Турана
+function uiHome() {
+  const u = location.pathname.replace(/inventory\.html$/, 'index.html');
+  return CAMP.id === 'turan' ? u : u.replace(/\/ADR_TURAN\//i, '/ADR_' + CAMP.name + '/');
+}
+// уйти на другую страницу сайта, дав отправиться в облако тому, что ещё не ушло (не дольше 4 секунд; не успело —
+// правки остаются на этом компьютере и уйдут при следующем открытии, а браузер переспросит)
+async function uiLeave(u) {
+  const t0 = Date.now(), left = () => { const s = window.sbStatus && sbStatus(); return s && s.ready && (s.pushing || s.pending); };
+  if (window.invFlush) await Promise.race([invFlush(), new Promise((r) => setTimeout(r, 4000))]);
+  if (left() && window.sbPush) sbPush();
+  while (left() && Date.now() - t0 < 4000) await new Promise((r) => setTimeout(r, 100));
+  location.href = u;
+}
 // вкладка «Проживания» этого городка, из которой открыт Enclosement (если она ещё открыта)
 function uiMainTab() {
-  try { const o = window.opener; return o && !o.closed && o.CAMP && o.CAMP.id === CAMP.id && o.document.body.dataset.page !== 'enc' ? o : null; } catch (e) { return null; }
+  try { const o = window.opener; return o && !o.closed && o.CAMP && o.CAMP.id === CAMP.id && !/^(enc|inv)$/.test(o.document.body.dataset.page) ? o : null; } catch (e) { return null; }
 }
 
 // имя вкладки «Проживания»: ссылка из Enclosement откроет именно её, а не новую
@@ -149,7 +173,7 @@ if (document.readyState === 'loading') document.addEventListener('DOMContentLoad
 (function renderSide() {
   const el = document.getElementById('side');
   if (!el) return;
-  const cur = document.body.dataset.page === 'enc' ? 'enc' : '';
+  const cur = /^(enc|inv)$/.test(document.body.dataset.page) ? document.body.dataset.page : '';
   el.innerHTML = `<div class="logo"><div class="mk">${CAMP.mk}</div><div class="tx">${CAMP.name} <span>CAMP</span></div></div><nav>` +
     UI_NAV.map(([p, t, i]) => p === null
       ? `<div class="ng">${t}</div>`
