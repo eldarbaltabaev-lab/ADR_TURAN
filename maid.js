@@ -32,23 +32,25 @@
   }
   const errT = (e) => (e.net ? 'Нет связи с интернетом.' : e.nofn ? 'Приложение ещё не подключено к базе. Сообщите администратору.' : 'Ошибка сервера: ' + e.message);
   const keep = (o) => { me = o; put('me', o); };
-  function wipe() { tok = ''; me = null; L = null; at = 0; Q = {}; ['tok', 'me', 'l', 'at', 'q'].forEach((k) => put(k, null)); }
+  // was — прежний ключ: вышла и вошла снова на этом же телефоне — ресепшен не нужен
+  function wipe() { if (tok) put('was', tok); tok = ''; me = null; L = null; at = 0; Q = {}; ['tok', 'me', 'l', 'at', 'q'].forEach((k) => put(k, null)); }
 
   // ───────── вход по личному коду ─────────
-  const digits = (x) => String(x || '').replace(/\D/g, '').slice(0, 6);
+  const digits = (x) => String(x || '').replace(/\D/g, '').slice(0, 4);
   function login(msg) {
     view = 'login';
-    const c = ($('#jc') || {}).value || (/^#(\d{6})$/.exec(location.hash) || [])[1] || '';   // ссылка с ресепшена: maid.html#код
+    const c = ($('#jc') || {}).value || (/^#(\d{4})$/.exec(location.hash) || [])[1] || '';   // ссылка с ресепшена: maid.html#код
     app.innerHTML = `<form class="lg"><h1>Готовность комнат</h1><p>Введите свой код. Его выдаёт ресепшен. Телефон запомнит вас.</p>
-      <label><span>Ваш код</span><input id="jc" class="code" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="000000" required value="${esc(digits(c))}"></label>
+      <label><span>Ваш код</span><input id="jc" class="code" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="0000" required value="${esc(digits(c))}"></label>
       <button id="go">Войти</button>${msg ? `<div class="msg" style="margin:16px 0 0">${esc(msg)}</div>` : ''}<p style="margin-top:20px">Забыли код? Подойдите на ресепшен, его найдут по фамилии.</p></form>`;
     const i = $('#jc');
     $('form').onsubmit = async (ev) => {
       ev.preventDefault();
-      if (digits(i.value).length < 6) return login('В коде 6 цифр. Проверьте, все ли введены.');
+      if (digits(i.value).length < 4) return login('В коде 4 цифры. Проверьте, все ли введены.');
       const b = $('#go'); b.disabled = true; b.textContent = 'Проверяю…';
       try {
-        const o = await rpc('hk_login', { p_code: digits(i.value) });
+        const o = await rpc('hk_login', { p_code: digits(i.value), p_was: get('was', null) });
+        if (o.err === 'used') return login('Для этого телефона код нужно разрешить. Подойдите на ресепшен: там нажмут «Разрешить вход».');
         if (o.err) return login(o.err === 'wait' ? 'Слишком много неверных кодов. Попробуйте через 15 минут или подойдите на ресепшен.' : 'Код не подошёл. Проверьте цифры.');
         tok = o.tok; put('tok', tok);
         if (location.hash) history.replaceState(null, '', location.pathname);

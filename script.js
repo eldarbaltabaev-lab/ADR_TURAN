@@ -4802,7 +4802,7 @@ const hkUrl = () => new URL(UI_BASE + 'maid.html', location.href).href;
 const hkCampT = (prefix) => campT((CAMP_LIST.find((c) => c.prefix === prefix) || {}).id);
 const hkCard = () => (window.sbRole === 'viewer' ? '' : `<div class="card edit" id="hkc">${hkBody()}</div>`);
 function hkBody() {
-  const h = `<h4>${ico('users', 'sm')}Горничные ${uiTip('Приложение «Готовность комнат». Нажмите «Новый код», найдите горничную среди жильцов и продиктуйте ей код: в приложении она вводит только его и выбирает свой блок. Код остаётся за ней навсегда. Профиль работает, пока она живёт в Туране, Перманенте или Кереге: выселили — закрывается, заселили — открывается сам.')}</h4>`;
+  const h = `<h4>${ico('users', 'sm')}Горничные ${uiTip('Приложение «Готовность комнат». Нажмите «Новый код», найдите горничную среди жильцов и продиктуйте ей код: в приложении она вводит только его и выбирает свой блок. Код остаётся за ней навсегда. Сменила телефон — нажмите «Разрешить вход», и тот же код сработает на новом. Профиль работает, пока она живёт в Туране, Перманенте или Кереге: выселили — закрывается, заселили — открывается сам.')}</h4>`;
   if (!HK.d) return h + `<div class="mu">${HK.err ? esc(HK.err) : 'Загрузка…'}</div>`;
   return h + `<div class="row" style="margin:8px 0 0"><button class="b p" onclick="hkNew()">${ico('plus', 'sm')}Новый код</button>
       <input id="hk-q" style="flex:1;min-width:160px" placeholder="Забыла код? Фамилия или номер" value="${esc(HK.q)}" oninput="HK.q=this.value;hkDraw()"></div>
@@ -4812,8 +4812,9 @@ function hkList() {
   const R = HK.d.rows, on = R.filter((r) => r.on), rest = R.filter((r) => !r.on), q = HK.q.trim(), num = q.replace(/\s/g, '');
   const item = (r) => `<div class="it"><div style="flex:1;min-width:180px"><b>${esc(r.name)}</b> ${r.off ? '<span class="c r">отключена</span>' : r.on ? '<span class="c g">на вахте</span>' : '<span class="c">нет среди проживающих</span>'}
       <div class="hk-c">${r.code}</div>
-      <div class="mu">${[r.k ? `живёт: ${esc(hkCampT(r.live))} ${esc(uiXRoom(r.k))}` : '', r.blocks.length ? `${r.on ? 'работает' : 'работала'}: ${r.camp !== r.live || !r.on ? esc(hkCampT(r.camp)) + ' ' : ''}${esc(r.blocks.join(', '))}` : '', r.seen ? 'заходила ' + histT(r.seen) : 'ещё не заходила'].filter(Boolean).join(' · ')}</div></div>
+      <div class="mu">${[r.k ? `живёт: ${esc(hkCampT(r.live))} ${esc(uiXRoom(r.k))}` : '', r.blocks.length ? `${r.on ? 'работает' : 'работала'}: ${r.camp !== r.live || !r.on ? esc(hkCampT(r.camp)) + ' ' : ''}${esc(r.blocks.join(', '))}` : '', r.seen ? 'заходила ' + histT(r.seen) : 'ещё не заходила', r.open ? 'код можно ввести до ' + histT(r.open) : ''].filter(Boolean).join(' · ')}</div></div>
       <button class="b s ic" title="Скопировать сообщение с кодом" onclick="hkCopy('${r.id}')">${ico('copy', 'sm')}</button>
+      ${r.open || r.off ? '' : `<button class="b s" onclick="hkSet('${r.id}','open')" title="Новый телефон или приложение переустановлено: код снова можно ввести">Разрешить вход</button>`}
       ${!r.on && !r.off ? `<button class="b s" onclick="hkLink('${r.id}')" title="Живёт в городке, но имя в ADR записано иначе">Привязать</button>` : ''}
       <button class="b s" onclick="hkSet('${r.id}','${r.off ? 'on' : 'off'}')">${r.off ? 'Включить' : 'Отключить'}</button>
       <button class="b s d ic" title="Удалить" onclick="hkSet('${r.id}','del')">${ico('x', 'sm')}</button></div>`;
@@ -4821,7 +4822,7 @@ function hkList() {
   const bad = HK.d.wait || HK.d.bad >= 30 ? `<div class="row" style="margin:12px 0 0"><span class="c ${HK.d.wait ? 'r' : 'y'}">неверных кодов за сутки: ${HK.d.bad}</span>${HK.d.wait ? '<span class="mu" style="flex:1;min-width:160px">Вход по коду на паузе. Кто уже вошёл, работает.</span><button class="b s" onclick="hkFree()">Снять паузу</button>' : ''}</div>` : '';
   if (!R.length) return bad + '<div class="mu" style="margin-top:12px">Кодов пока нет.</div>';
   if (q) {                                                     // поиск: по всем, и на вахте, и нет; кириллица = латиница
-    const F = R.map((r) => [/^\d{2,}$/.test(num) ? r.code.includes(num) : uiFind(q, uiPrep(r.name)), r]).filter((x) => x[0]).sort((a, b) => b[0] - a[0]);
+    const F = R.map((r) => [/^\d+$/.test(num) ? r.code.includes(num) : uiFind(q, uiPrep(r.name)), r]).filter((x) => x[0]).sort((a, b) => b[0] - a[0]);
     return F.length ? `<div class="lst" style="margin-top:12px">${F.slice(0, 20).map((x) => item(x[1])).join('')}</div>` : '<div class="mu" style="margin-top:12px">Никого не найдено. Если кода ещё нет, нажмите «Новый код».</div>';
   }
   return bad + `<div class="mu" style="margin-top:12px">На вахте: <b>${on.length}</b>${rest.length ? ` · остальные: ${rest.length}` : ''}</div>
@@ -4844,7 +4845,7 @@ async function hkSet(id, act) {
   const r = hkRow(id); if (!r) return;
   if (act === 'off' && !(await uiDialog({ title: 'Отключить: ' + esc(r.name) + '?', body: '<p>Она не сможет отмечать комнаты, пока вы не включите её снова.</p>', ok: 'Отключить', danger: true }))) return;
   if (act === 'del' && !(await uiDialog({ title: 'Удалить: ' + esc(r.name) + '?', body: '<p>Код перестанет действовать, приложение на её телефоне закроется. Так же поступайте, если телефон потерян: удалите и выдайте новый код.</p>', ok: 'Удалить', danger: true }))) return;
-  if (await hkCall('hk_admin_set', { p_id: id, p_act: act })) { log('Горничные', `${r.name}: ${{ off: 'отключена', on: 'включена', del: 'код удалён' }[act]}`); save(); }
+  if (await hkCall('hk_admin_set', { p_id: id, p_act: act })) { log('Горничные', `${r.name}: ${{ off: 'отключена', on: 'включена', del: 'код удалён', open: 'разрешён вход с нового телефона' }[act]}`); save(); if (act === 'open') toast(`Код ${r.code} снова можно ввести`); }
 }
 async function hkFree() { if (await hkCall('hk_admin_set', { p_id: null, p_act: 'free' })) { log('Горничные', 'снята пауза после неверных кодов'); save(); toast('Можно вводить код'); } }
 // «Новый код»: найти среди жильцов → код. У кого он уже есть, тому покажем прежний
@@ -4858,7 +4859,7 @@ async function hkNew() {
 }
 async function hkShow(id, was) {
   const r = hkRow(id); if (!r) return;
-  if (await uiDialog({ title: esc(r.name), body: `<p>${was ? 'Код у неё уже есть:' : 'Личный код:'}</p><div class="hk-c big">${r.code}</div><p>Она вводит его в приложении «Готовность комнат» и выбирает свой блок. Забудет — найдите её здесь по фамилии.</p>`, ok: 'Скопировать сообщение', cancel: 'Закрыть' })) hkCopy(id);
+  if (await uiDialog({ title: esc(r.name), body: `<p>${was ? 'Код у неё уже есть, его снова можно ввести:' : 'Личный код:'}</p><div class="hk-c big">${r.code}</div><p>Она вводит его в приложении «Готовность комнат» и выбирает свой блок. Забудет — найдите её здесь по фамилии.</p>`, ok: 'Скопировать сообщение', cancel: 'Закрыть' })) hkCopy(id);
 }
 async function hkCopy(id) {
   const r = hkRow(id); if (!r) return;

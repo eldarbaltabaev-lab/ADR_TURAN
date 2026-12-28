@@ -165,7 +165,8 @@ drop function if exists public.hk_near(text, text);
 
 create table if not exists public.hk_staff (
   id uuid primary key default gen_random_uuid(),
-  code text not null unique,               -- личный код, 6 цифр
+  code text not null unique,               -- личный код, 4 цифры
+  open timestamptz not null,               -- до этого времени код принимает новый телефон: неделя после выдачи, после входа — ещё час
   name text not null,                      -- имя и фамилия, как в ADR
   alias text[] not null,                   -- она же в общем виде (hk_words); другое написание добавляет «Привязать»
   own boolean not null,                    -- сотрудник EURASIA SERVICE SOLUTIONS: тогда однофамилица из другой компании не подойдёт
@@ -257,20 +258,28 @@ end $$;
 create or replace function public.hk_wait() returns boolean
 language sql stable security definer set search_path = public as $$
   select count(*) >= 150 or count(*) filter (where at > now() - interval '15 minutes') >= 30 from public.hk_try where at > now() - interval '1 day' $$;
--- вход по личному коду. Ответ: { tok } или { err: 'code' | 'wait' }
-create or replace function public.hk_login(p_code text) returns jsonb
+-- похожие коды: отличаются одной цифрой или две соседние переставлены. Таких не выдаём: опечатка не откроет чужой профиль
+create or replace function public.hk_clash(a text, b text) returns boolean
+language sql immutable set search_path = public as $$
+  select (select count(*) from generate_series(1, 4) i where substr(a, i, 1) <> substr(b, i, 1)) < 2
+    or exists (select 1 from generate_series(1, 3) i where overlay(a placing substr(a, i + 1, 1) || substr(a, i, 1) from i for 2) = b) $$;
+-- вход по личному коду. Код из 4 цифр легко угадать, поэтому после входа он закрывается: новый телефон разрешает ресепшен.
+-- p_was — прежний ключ этого же телефона: вышла и вошла снова — разрешение не нужно. Ответ: { tok } или { err: 'code' | 'used' | 'wait' }
+drop function if exists public.hk_login(text);
+create or replace function public.hk_login(p_code text, p_was text default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare t text := replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', ''); i uuid;
+declare t text := replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', ''); s public.hk_staff;
 begin
   perform pg_advisory_xact_lock(hashtext('adr.hk_login'));
   delete from public.hk_try where at < now() - interval '1 day';
   if public.hk_wait() then return jsonb_build_object('err', 'wait'); end if;
-  update public.hk_staff set toks = (toks || public.hk_hash(t))[greatest(1, cardinality(toks) - 3):]      -- не больше пяти телефонов
-    where code = regexp_replace(coalesce(p_code, ''), '\D', '', 'g') returning id into i;
-  if i is null then
+  select * into s from public.hk_staff where code = regexp_replace(coalesce(p_code, ''), '\D', '', 'g');
+  if s.id is null or not (coalesce(s.open > now(), false) or s.toks @> array[public.hk_hash(p_was)]) then
     insert into public.hk_try default values;
-    return jsonb_build_object('err', 'code');
+    return jsonb_build_object('err', case when s.id is null then 'code' else 'used' end);
   end if;
+  update public.hk_staff set toks = (toks || public.hk_hash(t))[greatest(1, cardinality(toks) - 3):],      -- не больше пяти телефонов
+    open = least(open, now() + interval '1 hour') where id = s.id;                                          -- час в запас: оборвалась связь, iPhone открыл вторую копию
   return jsonb_build_object('tok', t);
 end $$;
 
@@ -355,7 +364,7 @@ declare a jsonb;
 begin
   if not public.any_camp_editor() then raise exception 'Нет доступа'; end if;
   with r as materialized (select * from public.hk_people(exists (select 1 from public.hk_staff where not own)))
-  select coalesce(jsonb_agg(jsonb_build_object('id', h.id, 'code', h.code, 'name', h.name, 'off', h.off, 'camp', h.camp, 'blocks', to_jsonb(h.blocks), 'at', h.at, 'seen', h.seen,
+  select coalesce(jsonb_agg(jsonb_build_object('id', h.id, 'code', h.code, 'open', case when h.open > now() then h.open end, 'name', h.name, 'off', h.off, 'camp', h.camp, 'blocks', to_jsonb(h.blocks), 'at', h.at, 'seen', h.seen,
       'on', l.id is not null and not h.off, 'live', l.p, 'pid', l.id, 'k', l.k) order by (l.id is not null and not h.off) desc, h.name), '[]') into a
   from public.hk_staff h left join lateral (select * from r where r.w && string_to_array(array_to_string(h.alias, ' '), ' ') and public.hk_same(h, r.w, r.own)   -- && — быстрый отсев
     order by (r.p is not distinct from h.pcamp and r.id is not distinct from h.pid) desc, r.d desc limit 1) l on true;
@@ -366,10 +375,10 @@ create or replace function public.hk_owner(p_prefix text, p_person text) returns
 language sql stable security definer set search_path = public as $$
   select h.id from public.hk_people(true) x join public.hk_staff h on public.hk_same(h, x.w, x.own), lateral public.hk_find(h) f
   where x.p = p_prefix and x.id = p_person and f.p = x.p and f.id = x.id order by h.at limit 1 $$;
--- выдать личный код жильцу. Код уже есть — вернёт его же (was). Ответ: список и id профиля
+-- выдать личный код жильцу. Код уже есть — вернёт его же (was) и снова разрешит вход. Ответ: список и id профиля
 create or replace function public.hk_admin_add(p_prefix text, p_person text) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare r record; i uuid; c text;
+declare r record; i uuid; c text; n int := 0;
 begin
   if not public.any_camp_editor() then raise exception 'Нет доступа'; end if;
   perform pg_advisory_xact_lock(hashtext('adr.hk_add'));                    -- два ресепшена нажали одновременно
@@ -377,15 +386,22 @@ begin
   if r.id is null then raise exception 'Жилец не найден в базе. Если вы только что его заселили, дождитесь «синхронизировано» и повторите'; end if;
   if cardinality(r.w) < 2 then raise exception 'В «Проживании» нужны и имя, и фамилия'; end if;
   i := public.hk_owner(p_prefix, p_person);
-  if i is not null then return public.hk_admin() || jsonb_build_object('id', i, 'was', true); end if;
+  if i is not null then
+    update public.hk_staff set open = now() + interval '7 days' where id = i;
+    return public.hk_admin() || jsonb_build_object('id', i, 'was', true);
+  end if;
   loop
-    c := (100000 + (('x' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 8))::bit(32)::bigint % 900000))::text;
-    exit when not exists (select 1 from public.hk_staff where code = c);
+    n := n + 1;
+    if n > 5000 then raise exception 'Свободные коды закончились: удалите тех, кто больше не работает'; end if;
+    c := (1000 + (('x' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 8))::bit(32)::bigint % 9000))::text;
+    continue when c ~ '^(\d)\1+$' or c in ('1234', '2345', '3456', '4567', '5678', '6789', '4321', '9876');      -- угадывают первыми
+    -- через 500 неудач (выданы уже сотни кодов) похожие разрешаем, одинаковые — никогда
+    exit when not exists (select 1 from public.hk_staff where code = c or (n <= 500 and public.hk_clash(code, c)));
   end loop;
-  insert into public.hk_staff (code, name, alias, own, pcamp, pid) values (c, r.n, array[array_to_string(r.w, ' ')], r.own, r.p, r.id) returning id into i;
+  insert into public.hk_staff (code, open, name, alias, own, pcamp, pid) values (c, now() + interval '7 days', r.n, array[array_to_string(r.w, ' ')], r.own, r.p, r.id) returning id into i;
   return public.hk_admin() || jsonb_build_object('id', i, 'was', false);
 end $$;
--- off / on — отключить и включить, del — удалить, free — снять паузу после неверных кодов, link — имя в новой записи написано иначе: привязать к жильцу (p_prefix, p_person)
+-- off / on — отключить и включить, del — удалить, open — разрешить вход с нового телефона, free — снять паузу после неверных кодов, link — имя в новой записи написано иначе: привязать к жильцу (p_prefix, p_person)
 create or replace function public.hk_admin_set(p_id uuid, p_act text, p_prefix text default null, p_person text default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare r record;
@@ -393,6 +409,7 @@ begin
   if not public.any_camp_editor() then raise exception 'Нет доступа'; end if;
   if p_act in ('off', 'on') then update public.hk_staff set off = (p_act = 'off') where id = p_id;
   elsif p_act = 'del' then delete from public.hk_staff where id = p_id;
+  elsif p_act = 'open' then update public.hk_staff set open = now() + interval '7 days' where id = p_id;
   elsif p_act = 'free' then delete from public.hk_try where at <= now();
   elsif p_act = 'link' then
     select * into r from public.hk_people(true) x where x.p = p_prefix and x.id = p_person;
@@ -431,7 +448,7 @@ do $$
 declare f text;
 begin
   -- внутренние: снаружи не вызываются
-  foreach f in array array['hk_words(text)', 'hk_people(boolean)', 'hk_same(public.hk_staff, text[], boolean)', 'hk_find(public.hk_staff)', 'hk_hash(text)', 'hk_blocks(text)', 'hk_state(text)', 'hk_owner(text, text)', 'hk_wait()'] loop
+  foreach f in array array['hk_words(text)', 'hk_people(boolean)', 'hk_same(public.hk_staff, text[], boolean)', 'hk_find(public.hk_staff)', 'hk_hash(text)', 'hk_blocks(text)', 'hk_state(text)', 'hk_owner(text, text)', 'hk_wait()', 'hk_clash(text, text)'] loop
     execute 'revoke all on function public.' || f || ' from public, anon, authenticated';
   end loop;
   foreach f in array array['camp_find(text)', 'enc_peek(text, text[])', 'enc_put(text, jsonb)', 'hk_admin()', 'hk_admin_add(text, text)', 'hk_admin_set(uuid, text, text, text)'] loop
@@ -439,7 +456,7 @@ begin
     execute 'grant execute on function public.' || f || ' to authenticated';
   end loop;
   -- приложение горничных работает без учётной записи: вместо неё личный код и ключ телефона
-  foreach f in array array['hk_login(text)', 'hk_me(text)', 'hk_work(text, text, text[])', 'hk_list(text, text[])', 'hk_ready(text, text, text[], boolean)'] loop
+  foreach f in array array['hk_login(text, text)', 'hk_me(text)', 'hk_work(text, text, text[])', 'hk_list(text, text[])', 'hk_ready(text, text, text[], boolean)'] loop
     execute 'revoke all on function public.' || f || ' from public';
     execute 'grant execute on function public.' || f || ' to anon, authenticated';
   end loop;
