@@ -8,7 +8,7 @@ const H=require('./harness');const fs=require('fs');
  const n0=await p.evaluate(()=>DB.staff.length);
  H.section('Добавление вручную');
  await p.evaluate(()=>go('employees'));
- await p.click('text=+ Добавить сотрудника');
+ await p.click('text=+ Добавить сотрудника');await p.waitForFunction(()=>document.activeElement&&/^se_/.test(document.activeElement.id));   // окно само ставит курсор чуть позже — ждём, иначе текст попадёт не в то поле
  await p.fill('#se_n','Erlan');await p.fill('#se_s','Tokpaev');await p.fill('#se_c','ТОО Новый Подрядчик');
  await p.fill('#se_k','а1-101');
  await p.click('#md button.p');await H.settle(p,700);

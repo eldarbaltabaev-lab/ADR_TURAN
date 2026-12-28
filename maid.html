@@ -11,24 +11,24 @@ body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 system-ui,Robot
 button,input,select{font:inherit;color:inherit}
 button{cursor:pointer}
 .top{position:sticky;top:0;z-index:2;background:var(--ac);color:#fff;padding:12px 16px;padding-top:calc(12px + env(safe-area-inset-top))}
-.top .r{display:flex;align-items:center;gap:12px}
+.top .r{display:flex;align-items:center}.top .r button{margin-left:12px}
 .top h1{font-size:19px;margin:0;flex:1;font-weight:600}
 .top button,.top select{background:rgba(255,255,255,.16);color:#fff;border:0;border-radius:8px;min-height:40px;padding:0 14px}
 .top select option{color:#16202e}
-.tabs{display:flex;gap:8px;margin-top:12px}
+.tabs{display:flex;margin-top:12px}.tabs button+button{margin-left:8px}
 .tabs button{flex:1;min-height:44px}
 .tabs button.on{background:#fff;color:#014a84;font-weight:600}
-.pr{display:flex;align-items:center;gap:12px;padding:14px 16px 0}
+.pr{display:flex;align-items:center;padding:14px 16px 0}
 .pr b{font-size:20px}
-.pr i{flex:1;height:8px;border-radius:4px;background:var(--bd);overflow:hidden}
+.pr i{flex:1;margin-left:12px;height:8px;border-radius:4px;background:var(--bd);overflow:hidden}
 .pr i u{display:block;height:100%;background:var(--gr)}
-.fl{display:flex;gap:8px;overflow-x:auto;padding:12px 16px 4px}
-.fl button{flex:none;min-height:40px;padding:0 14px;border:1px solid var(--bd);background:var(--sf);border-radius:20px}
+.fl{display:flex;overflow-x:auto;padding:12px 16px 4px}
+.fl button{flex:none;margin-right:8px;min-height:40px;padding:0 14px;border:1px solid var(--bd);background:var(--sf);border-radius:20px}
 .fl button.on{border-color:var(--ac);color:var(--ac);font-weight:600}
 h2{font-size:15px;color:var(--mu);margin:18px 16px 8px;font-weight:600}
-.c{display:flex;align-items:center;gap:12px;margin:0 16px 10px;padding:12px 12px 12px 16px;background:var(--sf);border:1px solid var(--bd);border-radius:12px}
+.c{display:flex;align-items:center;margin:0 16px 10px;padding:12px 12px 12px 16px;background:var(--sf);border:1px solid var(--bd);border-radius:12px}
 .c .t{flex:1;min-width:0}.c .t b{font-size:22px;display:block}.c .t span{color:var(--mu);font-size:14px}
-.c button{min-width:124px;min-height:56px;border-radius:10px;border:2px solid var(--ac);background:none;color:var(--ac);font-weight:600}
+.c button{flex:none;margin-left:12px;min-width:124px;min-height:56px;border-radius:10px;border:2px solid var(--ac);background:none;color:var(--ac);font-weight:600}
 .c.ok{background:var(--gs);border-color:transparent}
 .c.ok button{border-color:var(--gr);background:var(--gr);color:#fff}
 @media (prefers-color-scheme:dark){.c.ok button{color:#0f151d}}
@@ -44,6 +44,11 @@ h2{font-size:15px;color:var(--mu);margin:18px 16px 8px;font-weight:600}
 .ft{padding:16px;color:var(--mu);font-size:13px;text-align:center;padding-bottom:calc(24px + env(safe-area-inset-bottom))}
 </style></head>
 <body><div id="app"><div class="em">Загрузка…</div></div>
-<script src="lib/supabase-2.121.0.js"></script>
+<script>
+// совсем старый браузер телефона не понимает код страницы: говорим, что обновить (сам этот кусок понимает любой)
+window.onerror = function (m) { var a = document.getElementById('app'); if (/SyntaxError/.test(m) && a && /Загрузка/.test(a.innerHTML)) a.innerHTML = '<div class="em">Телефону нужно обновление.<br><br>Откройте Google Play, найдите «Android System WebView» и «Google Chrome», нажмите «Обновить» и откройте приложение снова.</div>'; };
+</script>
+<!-- та же библиотека, что на сайте, но для старых телефонов: esbuild lib/supabase-2.121.0.js --target=es2018 --minify -->
+<script src="lib/supabase-2.121.0.es2018.js"></script>
 <script src="maid.js?v=106"></script>
 </body></html>

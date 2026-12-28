@@ -6,9 +6,9 @@
   const URL_ = 'https://icvivxzjqegkmyblohxm.supabase.co', KEY = 'sb_publishable_TNIXU5f0j7TTGeeYAjbopQ_55Rt2mq_';
   const NAMES = { '': 'Туран', permanent_: 'Перманент', kerege_: 'Кереге' };
   const $ = (s) => document.querySelector(s), app = $('#app');
-  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';');
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';');
   const iso = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
-  const get = (k, d) => { try { return JSON.parse(localStorage.getItem('hk_' + k)) ?? d; } catch (e) { return d; } };
+  const get = (k, d) => { try { const v = JSON.parse(localStorage.getItem('hk_' + k)); return v == null ? d : v; } catch (e) { return d; } };
   const put = (k, v) => { try { localStorage.setItem('hk_' + k, JSON.stringify(v)); } catch (e) {} };
   let sb = window.__hkSb || null, email = '', camps = [], camp = null, L = null, day = 0, left = false, blk = '', err = '', at = 0, busy = false, again = false, inLogin = false;
   // очередь отметок: { 'городок|номер записи': { on, u: кто } } — переживает закрытие приложения
