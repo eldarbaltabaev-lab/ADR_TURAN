@@ -4854,7 +4854,14 @@ let HK_T = 0;
 const hkSoon = (ms) => { if (!$('#hkc')) return; clearTimeout(HK_T); HK_T = setTimeout(hkLoad, ms); };
 window.onSbSent = () => hkSoon(100);          // выселили или заселили здесь, и это уже в базе (sync.js → doPush)
 window.onSbRaw = () => hkSoon(700);           // то же с другого компьютера, даже если курсор в поле (sync.js → notify)
-// то, что не приходит само по живой связи: спрашиваем, только пока это на экране
+// то же в другом городке (sync.js → sigStart): переспрашиваем базу, но не чаще раза в 2 секунды; поиск по другим городкам — раза в 5
+let XC_T = 0;
+window.onSbCamp = () => {
+  XC.at = 0; XC.g++;                            // жильцы других городков в памяти страницы устарели
+  hkSoon(Math.max(100, 2000 - (Date.now() - HK.at)));
+  if (!XC_T) XC_T = setTimeout(() => { XC_T = 0; if (S.page === 'board' && S.q.trim()) board(); }, Math.max(100, 5000 - (Date.now() - XC.t)));
+};
+// запасная проверка, если сигнал не дошёл: спрашиваем, только пока это на экране
 setInterval(() => {
   if (document.hidden) return;
   hkLoad();

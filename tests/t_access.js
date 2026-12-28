@@ -148,6 +148,20 @@ H.XMV = true;
   delete srv.tbl('permanent_people').get('850').data.gone; const f0 = srv.rpcs.hk_admin; srv.rpcs.hk_admin = () => { throw new Error('network error (test)'); };
   await p.evaluate(() => { TST.length = 0; hkLoad(); }); H.check('связь пропала: в карточке сказано, что список прежний, всплывающих сообщений нет', await card('Нет связи с базой. Список на') && await p.evaluate(() => TST.length === 0));
   srv.rpcs.hk_admin = f0; H.check('связь вернулась — список сам стал свежим', await card('На вахте: 2', 18000) && !/Нет связи/.test(await p.innerText('#hkc')), await p.innerText('#hkc'));
+  // живёт в Перманенте, работает в Туране. У ресепшена Турана нет прав на Перманент, у ресепшена Перманента — на Туран.
+  // Три действия подряд быстрее 4 секунд: запасная проверка раз в 15 секунд так совпасть не может
+  { const D = await comp('D', 'pm@test.kz'), w = await H.open(D, 'permanent', 'index', 'board', 'pm@test.kz'); w.on('pageerror', (e) => errs.push(e.message)); await H.settle(w, 300);
+    srv.tbl('rooms').set('A1|102', { id: 'A1|102', data: { n: 2 }, updated_at: srv.now() });      // без комнат «Проживание» показывает «Данных пока нет», а не поиск
+    const f = await H.open(A, 'turan', 'index', 'board', 'ed@test.kz'); await f.fill('#q', 'Akhmetova'); const found = (y, ms) => f.waitForFunction((y) => /Gulnara Akhmetova/.test(document.querySelector('#main').textContent) === y, y, { timeout: ms }).then(() => true, () => false);
+    H.check('поиск в Туране находит её в Перманенте', await found(true, 8000)); await p.bringToFront(); srv.signals = [];
+    const ms = [], quick = async (re) => { const t = Date.now(), ok = await card(re, 4000); ms.push(ok ? Date.now() - t : '—'); return ok; };
+    await w.evaluate(() => { checkout(850); }); await H.dlg(w); const o1 = await quick('На вахте: 1 · остальные: 1'), gone = await found(false, 8000);
+    await w.evaluate(() => { DB.people.push({ id: 851, name: 'Gulnara', sur: 'Akhmetova', key: 'C1|3', in: today(), comp: 'EURASIA SERVICE SOLUTIONS' }); save(); }); const o2 = await quick('На вахте: 2');
+    await w.evaluate(() => { checkout(851); }); await H.dlg(w); const o3 = await quick('На вахте: 1 · остальные: 1');
+    H.check('выселили, заселили, выселили на сайте Перманента — карточка в Туране меняется сразу', o1 && o2 && o3, ms.join(', ') + ' мс'); console.log('   другой городок через', ms.join(', '), 'мс');
+    H.check('и из поиска в Туране она пропала сама', gone);
+    H.check('в сигнале только название городка, без имён', srv.signals.length > 0 && srv.signals.every((x) => JSON.stringify(x.m.payload) === '{"c":"permanent"}'), JSON.stringify(srv.signals).slice(0, 300));
+    await D.close(); await f.close(); srv.tbl('permanent_people').delete('851'); delete srv.tbl('permanent_people').get('850').data.gone; await p.evaluate(() => hkLoad()); await card('На вахте: 2'); }
   if (await m.$('[data-a=ws]')) { await m.click('[data-a=wb][data-v=A1]'); await m.click('[data-a=wb][data-v=A2]'); await m.click('[data-a=ws]'); await m.waitForSelector('.c'); }
   const bl = hkS(await m.evaluate(() => JSON.parse(localStorage.hk_tok))); await m.click('[data-a=work]'); await has('Где вы сейчас работаете');
   srv.tbl('people').get('802').data.gone = srv.now(); await m.waitForFunction(() => /Профиль закрыт/.test(document.querySelector('#app').innerText), null, { timeout: 14000 }).catch(() => {});

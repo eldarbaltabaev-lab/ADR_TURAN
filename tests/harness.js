@@ -41,6 +41,7 @@ class Server {
     if (this.lat) await new Promise((r) => setTimeout(r, this.lat));
     if ((this.fail && this.fail(op)) || this.offline.has(page.context())) return { data: null, error: { message: 'network error (test)' } };
     if (this.missing.has(op.t)) return { data: null, error: { message: `relation "public.${op.t}" does not exist` } };
+    if (op.k === 'signal') { (this.signals = this.signals || []).push(op); this.broadcast(op.t, [op.m], page, true); return { error: null }; }
     const T = op.k === 'rpc' ? null : this.tbl(op.t);
     if (op.k === 'select') {
       let rows = [...T.values()];
@@ -85,10 +86,10 @@ class Server {
     }
     return { error: { message: 'unknown op' } };
   }
-  broadcast(t, ev, from) {
+  broadcast(t, ev, from, others) {
     if (!ev.length) return;
     for (const s of this.subs) {                 // realtime получают все подписанные, включая отправителя (как в Supabase)
-      if (s.page.isClosed() || s.off || this.offline.has(s.page.context())) continue;
+      if (s.page.isClosed() || s.off || (others && s.page === from) || this.offline.has(s.page.context())) continue;
       s.page.evaluate(([t, ev]) => window.__rtFire && window.__rtFire(t, ev), [t, ev]).catch(() => {});
     }
   }
@@ -113,7 +114,10 @@ const CLIENT = () => {
     };
     return api;
   };
-  window.mockSb = { from: q, rpc: (fn, args) => window.srv({ k: 'rpc', fn, args: args || {} }), removeChannel: () => {}, auth: { signOut: async () => {} }, channel: () => { const ch = { on(ev, f, cb) { window.__rt.push({ t: f.table, cb }); return ch; }, subscribe(cb) { window.srvSub(); cb && cb('SUBSCRIBED'); return ch; } }; return ch; } };
+  window.mockSb = { from: q, rpc: (fn, args) => window.srv({ k: 'rpc', fn, args: args || {} }), removeChannel: () => {}, auth: { signOut: async () => {} }, channel: (topic) => { let pg = false; const ch = {
+      on(ev, f, cb) { if (ev === 'broadcast') window.__rt.push({ t: '~' + topic + '/' + f.event, cb }); else { pg = true; window.__rt.push({ t: f.table, cb }); } return ch; },
+      send(m) { return window.srv({ k: 'signal', t: '~' + topic + '/' + m.event, m: JSON.parse(JSON.stringify(m)) }).then((r) => (r.error ? 'error' : 'ok')); },      // сигнал другим страницам, без записи в базу
+      subscribe(cb) { if (pg) window.srvSub(); cb && cb('SUBSCRIBED'); return ch; } }; return ch; } };
 };
 
 async function launch() { return chromium.launch(); }

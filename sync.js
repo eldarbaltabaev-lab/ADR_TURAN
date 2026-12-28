@@ -330,6 +330,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
       for (let i = 0; i < up.length; i += 400) { const { error } = await sb.from(T(t)).upsert(up.slice(i, i + 400).map(([id, j]) => ({ id, data: JSON.parse(j) })), t === 'hist' ? { onConflict: 'id', ignoreDuplicates: true } : undefined); if (error) throw error; }
       for (let i = 0; i < del.length; i += 200) { const { error } = await sb.from(T(t)).delete().in('id', del.slice(i, i + 200)); if (error) throw error; }
       const at = Date.now();
+      if (t === 'people' || t === 'assign') sigDue = true;      // после отправки — сигнал другим городкам (sigSend)
       up.forEach(([id]) => { const r = RECENT.get(K(t, id)); if (r) r.at = at; });
       del.forEach((id) => { const r = RECENT.get(K(t, id)); if (r) r.at = at; });
     } catch (e) {
@@ -355,7 +356,24 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
       persistSoon(); badge('ok');
       if (window.onSbSent) window.onSbSent();      // своё уже в базе: то, что считает сама база (карточка «Горничные»), можно спросить заново
     } catch (e) { pushFailed = true; badge('err', e.message || String(e)); }
-    finally { pushing = false; }
+    finally { pushing = false; sigSend(); }
+  }
+  // Сигнал «в нашем городке изменились жильцы» страницам других городков: они показывают, кто где живёт (карточка «Горничные»,
+  // поиск), но чужих записей живым обновлением не получают. В сигнале только id городка, без имён и данных: получивший сам
+  // спрашивает базу, и она решает, что ему видно. В базу ничего не пишется. Не дошёл — страница всё равно проверяет раз в 15 секунд.
+  let sigCh = null, sigDue = false;
+  function sigStart() {
+    sigCh = sb.channel('adr-camps').on('broadcast', { event: 'people' }, (m) => {
+      const id = m && m.payload && m.payload.c;
+      if (ready && id !== CAMP.id && CAMP_LIST.some((c) => c.id === id) && window.onSbCamp) window.onSbCamp(id);
+    });
+    sigCh.subscribe((st) => { if (st === 'SUBSCRIBED') sigSend(); });     // изменили раньше, чем подключились
+  }
+  function sigSend() {
+    if (!sigDue || !sigCh) return;
+    sigDue = false;
+    try { Promise.resolve(sigCh.send({ type: 'broadcast', event: 'people', payload: { c: CAMP.id } })).catch((e) => console.warn('sync: сигнал другим городкам', e)); }
+    catch (e) { console.warn('sync: сигнал другим городкам', e); }
   }
   // своё, ещё не дошедшее до облака (для соседней вкладки — при её открытии и при закрытии этой)
   function ownPending() {
@@ -742,6 +760,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
     const first = !subscribed;
     subscribed = true; subT = want;
     if (first && window.actSync) setTimeout(actSync, 0);
+    if (first) sigStart();
     const ch = (chan = sb.channel(CAMP.id + '-sync' + (first ? '' : '-' + Date.now())));
     TABLES.filter((t) => avail[t]).forEach((t) => ch.on('postgres_changes', { event: '*', schema: 'public', table: T(t) }, (p) => onRemote(t, p)));
     // список активных сотрудников, загруженный в другом городке: только его описание (~act:m)
