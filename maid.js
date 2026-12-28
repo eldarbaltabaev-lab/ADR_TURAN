@@ -35,11 +35,26 @@
   // was — прежний ключ: вышла и вошла снова на этом же телефоне — ресепшен не нужен
   function wipe() { if (tok) put('was', tok); tok = ''; me = null; L = null; at = 0; Q = {}; ['tok', 'me', 'l', 'at', 'q'].forEach((k) => put(k, null)); }
 
+  // ───────── айфон: сначала значок на экран «Домой» ─────────
+  // Память Safari и память значка на экране раздельные: код, введённый в Safari, в приложении не действует. Поэтому
+  // в Safari показываем, как поставить значок, а вход — уже в нём. Код из ссылки остаётся в адресе и подставится сам.
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  const inApp = navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
+  const urlCode = () => (/^#(\d{4})$/.exec(location.hash) || [])[1] || '';
+  function guide() {
+    view = 'guide';
+    const c = urlCode();
+    app.innerHTML = `<div class="lg"><h1>Готовность комнат</h1><p>Поставьте приложение на экран айфона. Это нужно один раз.</p>
+      <ol><li>Нажмите «Поделиться»<small>Share, квадрат со стрелкой вверх. Если его не видно, сначала нажмите «•••».</small></li>
+      <li>Выберите «На экран «Домой»», затем «Добавить»<small>Add to Home Screen, Add. Такой строки нет? Откройте эту ссылку в Safari.</small></li>
+      <li>Закройте Safari и откройте «Комнаты» с экрана${c ? `<small>Ваш код:</small><span class="cd">${c}</span>` : '<small>Там введите свой код с ресепшена.</small>'}</li></ol>
+      <button class="alt c" data-a="here">Войти в браузере, без значка</button></div>`;
+  }
   // ───────── вход по личному коду ─────────
   const digits = (x) => String(x || '').replace(/\D/g, '').slice(0, 4);
   function login(msg) {
     view = 'login';
-    const c = ($('#jc') || {}).value || (/^#(\d{4})$/.exec(location.hash) || [])[1] || '';   // ссылка с ресепшена: maid.html#код
+    const c = ($('#jc') || {}).value || urlCode();   // ссылка с ресепшена: maid.html#код
     app.innerHTML = `<form class="lg"><h1>Готовность комнат</h1><p>Введите свой код. Его выдаёт ресепшен. Телефон запомнит вас.</p>
       <label><span>Ваш код</span><input id="jc" class="code" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="0000" required value="${esc(digits(c))}"></label>
       <button id="go">Войти</button>${msg ? `<div class="msg" style="margin:16px 0 0">${esc(msg)}</div>` : ''}<p style="margin-top:20px">Забыли код? Подойдите на ресепшен, его найдут по фамилии.</p></form>`;
@@ -131,7 +146,7 @@
   }
   // какой экран показать: решает ответ базы
   function show() {
-    if (!tok) return login();
+    if (!tok) return ios && !inApp ? guide() : login();
     if (!me) return void (app.innerHTML = `<div class="em">${err ? esc(err) + '<br><br><button data-a="open" style="min-height:48px;padding:0 24px">Повторить</button>' : 'Загрузка…'}</div>`);
     if (!me.on) return closed();
     if (me.ask && me.all) return work();
@@ -155,17 +170,33 @@
     if (old) err = `Отметки старше суток не отправлены: ${old}. Проверьте эти комнаты.`;
   }
   // профиль и список блоков: при открытии и когда база ответила иначе, чем знает телефон
+  let opening = false;
   async function open() {
-    err = '';
+    err = ''; opening = true;
     try {
       const o = await rpc('hk_me', { p_tok: tok });
       if (o.no) { wipe(); return login(GONE); }
       pick = null;
       keep(o); show(); if (o.on && !o.ask) sync();
     } catch (e) { err = errT(e); show(); }
+    finally { opening = false; }
+  }
+  // открыт выбор блока: выселили, переселили или в городке изменились блоки — экран меняется сам
+  async function workSync() {
+    try {
+      const o = await rpc('hk_me', { p_tok: tok });
+      if (view !== 'work' || !pick || $('[data-a=ws]').textContent === 'Сохраняю…') return;     // пока ждали, экран сменился или сохраняют выбор
+      if (o.no) { wipe(); return login(GONE); }
+      const was = me; keep(o);
+      if (!o.on) { pick = null; L = null; put('l', null); return closed(); }
+      if (o.live !== was.live) { pick = null; return work(); }
+      if (JSON.stringify(o.all) !== JSON.stringify(was.all)) work();
+    } catch (e) {}                                             // нет связи: о ней скажет кнопка «Готово»
   }
   async function sync() {
     if (busy) { again = true; return; }
+    if (tok && !me && !document.hidden && !opening) return void open();                  // первый запуск был без связи — повторяем сами
+    if (tok && me && view === 'work') return void workSync();
     if (!tok || !me || (view !== 'list' && view !== 'closed')) return;
     busy = true; again = false;
     try {
@@ -194,6 +225,7 @@
     else if (a === 'day') { day = +v; draw(); }
     else if (a === 'left') { left = !left; draw(); }
     else if (a === 'mine') { mine = !!v; draw(); }
+    else if (a === 'here') login();
     else if (a === 'open') { b.disabled = true; b.textContent = 'Проверяю…'; open(); }
     else if (a === 'work') { if (me.all) { pick = null; work(); } else open(); }
     else if (a === 'wc') { if (pick.camp !== v) pick = { camp: v, b: v === me.camp && !me.ask ? (me.blocks || []).slice() : [] }; work(); }
@@ -205,7 +237,7 @@
       wipe(); login();
     }
   });
-  setInterval(() => { if (!document.hidden) sync(); }, 20000);
+  setInterval(() => { if (!document.hidden) sync(); }, 10000);   // всё обновляется само, пока приложение на экране
   document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
   addEventListener('online', () => sync());
 
