@@ -1,7 +1,7 @@
 // «Готовность комнат» — страница и приложение для горничных. Работает в браузере телефона и внутри APK (папка android/):
 // там эти же файлы лежат в самом приложении, поэтому оно открывается сразу и без загрузки сайта.
-// Почты и пароля нет: один раз — код, имя и фамилия (hk_join), дальше телефон помнит свой ключ (hk_tok).
-// Профиль работает, пока горничная числится жильцом любого из трёх городков; это решает база при каждом запросе (supabase/v107.sql).
+// Почты и пароля нет: один раз — личный код с ресепшена (hk_login), дальше телефон помнит свой ключ (hk_tok).
+// Профиль работает, пока горничная числится жильцом любого из трёх городков; это решает база при каждом запросе (supabase/v108.sql).
 // Приходят только номера комнат к заезду, время и сколько человек в комнате живёт — без имён. Отметка сразу видна в Enclosement.
 // Нет связи — отметка ждёт на телефоне и уходит сама.
 (function () {
@@ -27,46 +27,46 @@
     } catch (e) { throw Object.assign(new Error('Нет связи'), { net: true }); }
     if (r.ok) return d;
     const m = (d && d.message) || 'код ' + r.status;
-    // no — отказ самой базы (правило), а не сбой; nofn — supabase/v107.sql ещё не выполнен
+    // no — отказ самой базы (правило), а не сбой; nofn — supabase/v108.sql ещё не выполнен
     throw Object.assign(new Error(m), { no: d && d.code === 'P0001', nofn: d && d.code === 'PGRST202' });
   }
   const errT = (e) => (e.net ? 'Нет связи с интернетом.' : e.nofn ? 'Приложение ещё не подключено к базе. Сообщите администратору.' : 'Ошибка сервера: ' + e.message);
   const keep = (o) => { me = o; put('me', o); };
   function wipe() { tok = ''; me = null; L = null; at = 0; Q = {}; ['tok', 'me', 'l', 'at', 'q'].forEach((k) => put(k, null)); }
 
-  // ───────── регистрация ─────────
-  function join(msg) {
-    view = 'join';
-    const v = (s, d) => ($(s) || {}).value || d;
-    const c = v('#jc', (/^#(\d{6})$/.exec(location.hash) || [])[1] || ''), n = v('#jn', ''), s = v('#js', '');   // ссылка-приглашение: maid.html#код
-    app.innerHTML = `<form class="lg"><h1>Готовность комнат</h1><p>Заполните один раз. Код спросите на ресепшене.</p>
-      <label><span>Код</span><input id="jc" inputmode="numeric" autocomplete="off" maxlength="9" required value="${esc(c)}"></label>
-      <label><span>Имя</span><input id="jn" autocomplete="given-name" autocapitalize="words" maxlength="40" required value="${esc(n)}"></label>
-      <label><span>Фамилия</span><input id="js" autocomplete="family-name" autocapitalize="words" maxlength="40" required value="${esc(s)}"></label>
-      <button id="go">Продолжить</button>${msg ? `<div class="msg" style="margin:16px 0 0">${esc(msg)}</div>` : ''}</form>`;
+  // ───────── вход по личному коду ─────────
+  const digits = (x) => String(x || '').replace(/\D/g, '').slice(0, 8), split4 = (x) => digits(x).replace(/^(\d{4})(\d)/, '$1 $2');
+  function login(msg) {
+    view = 'login';
+    const c = ($('#jc') || {}).value || (/^#(\d{8})$/.exec(location.hash) || [])[1] || '';   // ссылка с ресепшена: maid.html#код
+    app.innerHTML = `<form class="lg"><h1>Готовность комнат</h1><p>Введите свой код. Его выдаёт ресепшен. Телефон запомнит вас.</p>
+      <label><span>Ваш код</span><input id="jc" class="code" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="0000 0000" required value="${esc(split4(c))}"></label>
+      <button id="go">Войти</button>${msg ? `<div class="msg" style="margin:16px 0 0">${esc(msg)}</div>` : ''}<p style="margin-top:20px">Забыли код? Подойдите на ресепшен, его найдут по фамилии.</p></form>`;
+    const i = $('#jc');
+    i.oninput = () => { if (i.selectionStart === i.value.length) i.value = split4(i.value); };
     $('form').onsubmit = async (ev) => {
       ev.preventDefault();
+      if (digits(i.value).length < 8) return login('В коде 8 цифр. Проверьте, все ли введены.');
       const b = $('#go'); b.disabled = true; b.textContent = 'Проверяю…';
       try {
-        const o = await rpc('hk_join', { p_code: $('#jc').value, p_name: $('#jn').value, p_sur: $('#js').value });
-        if (o.err) return join({ code: 'Код не подошёл. Проверьте цифры.', wait: 'Слишком много неверных кодов. Подождите 15 минут.', name: 'Напишите имя и фамилию полностью, буквами.' }[o.err] || 'Не получилось');
+        const o = await rpc('hk_login', { p_code: digits(i.value) });
+        if (o.err) return login(o.err === 'wait' ? 'Слишком много неверных кодов. Подождите 15 минут.' : 'Код не подошёл. Проверьте цифры.');
         tok = o.tok; put('tok', tok);
         if (location.hash) history.replaceState(null, '', location.pathname);
-      } catch (e) { return join(errT(e)); }
+      } catch (e) { return login(errT(e)); }
       open();
     };
   }
+  const GONE = 'Этот код больше не действует. Новый выдаст ресепшен.';
   // ───────── профиль закрыт: среди проживающих её нет ─────────
   function closed() {
     view = 'closed';
-    const like = me.like || [];
     app.innerHTML = `<div class="lg"><h1>${me.off ? 'Профиль отключён' : 'Профиль закрыт'}</h1>
-      <p>${esc(me.name + ' ' + me.sur)}${me.off ? ', ваш профиль отключил ресепшен.' : ', вас сейчас нет среди проживающих в Туране, Перманенте и Кереге. Когда вас заселят, профиль откроется сам.'}</p>
-      ${like.length ? `<p style="margin-bottom:10px;color:inherit">Это вы, но имя записано иначе?</p>${like.map((x, i) => `<button class="alt" data-a="iam" data-v="${i}">${esc(x.n)}<span>${esc(NAMES[x.p])}, комната ${esc(x.k)}</span></button>`).join('')}` : ''}
-      ${!me.off && !like.length ? '<p>Уже живёте в городке? Подойдите на ресепшен: возможно, ваше имя записано по-другому.</p>' : ''}
+      <p>${esc(me.name)}${me.off ? ', ваш профиль отключил ресепшен.' : ', вас сейчас нет среди проживающих в Туране, Перманенте и Кереге. Когда вас заселят, профиль откроется сам.'}</p>
+      ${me.off ? '' : '<p>Уже живёте в городке? Подойдите на ресепшен.</p>'}
       ${err ? `<div class="msg" style="margin:0 0 16px">${esc(err)}</div>` : ''}
       <button data-a="open">Проверить снова</button>
-      <button class="alt c" data-a="out">Зарегистрировать другого человека</button></div>`;
+      <button class="alt c" data-a="out">Войти с другим кодом</button></div>`;
   }
   // ───────── где работает сейчас ─────────
   function work(msg) {
@@ -74,7 +74,7 @@
     if (!pick) pick = { camp: me.camp, b: (me.blocks || []).slice() };
     const B = ((me.all || {})[pick.camp] || []).slice().sort(nat);
     pick.b = pick.b.filter((x) => B.includes(x));
-    app.innerHTML = `<div class="lg"><h1>Где вы сейчас работаете?</h1><p>${esc(me.name)}, выберите свои блоки. Их можно сменить в любой день.</p>
+    app.innerHTML = `<div class="lg"><h1>Где вы сейчас работаете?</h1><p>${esc(me.name.split(' ')[0])}, выберите свои блоки. Их можно сменить в любой день.</p>
       <div class="ch">${Object.keys(NAMES).map((c) => `<button type="button" data-a="wc" data-v="${c}" class="${c === pick.camp ? 'on' : ''}">${NAMES[c]}</button>`).join('')}</div>
       <div class="ch">${B.map((b) => `<button type="button" data-a="wb" data-v="${esc(b)}" class="${pick.b.includes(b) ? 'on' : ''}" aria-pressed="${pick.b.includes(b)}">${esc(b)}</button>`).join('') || 'В этом городке пока нет блоков'}</div>
       ${msg ? `<div class="msg" style="margin:0 0 16px">${esc(msg)}</div>` : ''}
@@ -85,7 +85,7 @@
     try {
       await flush();                                           // отметки прежнего блока — до смены
       const o = await rpc('hk_work', { p_tok: tok, p_prefix: pick.camp, p_blocks: pick.b });
-      if (o.no) { wipe(); return join('Зарегистрируйтесь заново.'); }
+      if (o.no) { wipe(); return login(GONE); }
       keep(o); L = null; pick = null; mine = true;
       if (o.on && o.ask) return work('Не сохранилось. Выберите блок ещё раз.');
       show(); sync();
@@ -101,7 +101,9 @@
       return Object.assign({}, c, { ok: st.every(Boolean), wait: c.L.some((x) => Q[qk(x.id)]), t: [...new Set(c.L.map((x) => x.time).filter(Boolean))].sort().join(', '), n: c.L.length });
     }).sort((a, b) => nat(a.b, b.b) || nat(a.r, b.r));
   }
+  let shown = '';                                              // что сейчас на экране: ничего не изменилось — не перерисовываем, чтобы не сбить нажатие
   function draw() {
+    if (view !== 'list') shown = '';
     view = 'list';
     const y = scrollY, C = cards(), my = me.blocks || [];
     const V = C.filter((c) => !mine || my.includes(c.b)), done = V.filter((c) => c.ok).length, S = V.filter((c) => !left || !c.ok), wq = Object.keys(Q).length;
@@ -122,12 +124,13 @@
       });
       if (V.length && !S.length) h += `<div class="em">Все комнаты готовы</div>`;
     }
-    h += `<div class="ft">${at ? 'Обновлено в ' + new Date(at).toTimeString().slice(0, 5) + ' · ' : ''}<a href="#" data-a="re">обновить</a><br>${esc(me.name + ' ' + me.sur)} · <a href="#" data-a="out">выйти</a></div>`;
-    app.innerHTML = h; scrollTo(0, y);
+    h += `<div class="ft">${at ? 'Обновлено в ' + new Date(at).toTimeString().slice(0, 5) + ' · ' : ''}<a href="#" data-a="re">обновить</a><br>${esc(me.name)} · <a href="#" data-a="out">выйти</a></div>`;
+    if (h === shown) return;
+    app.innerHTML = shown = h; scrollTo(0, y);
   }
   // какой экран показать: решает ответ базы
   function show() {
-    if (!tok) return join();
+    if (!tok) return login();
     if (!me) return void (app.innerHTML = `<div class="em">${err ? esc(err) + '<br><br><button data-a="open" style="min-height:48px;padding:0 24px">Повторить</button>' : 'Загрузка…'}</div>`);
     if (!me.on) return closed();
     if (me.ask && me.all) return work();
@@ -155,7 +158,7 @@
     err = '';
     try {
       const o = await rpc('hk_me', { p_tok: tok });
-      if (o.no) { wipe(); return join('Зарегистрируйтесь заново.'); }
+      if (o.no) { wipe(); return login(GONE); }
       pick = null;
       keep(o); show(); if (o.on && !o.ask) sync();
     } catch (e) { err = errT(e); show(); }
@@ -169,7 +172,7 @@
       if (me.on) { try { await flush(); } catch (e) { if (!e.no) throw e; } }
       const o = await rpc('hk_list', { p_tok: tok, p_days: [iso(0), iso(1)] });
       if (view !== 'list' && view !== 'closed') return;        // пока ждали, открыли выбор блока
-      if (o.no) { wipe(); return join('Зарегистрируйтесь заново.'); }
+      if (o.no) { wipe(); return login(GONE); }
       if (o.on !== me.on || o.off !== me.off || (o.on && (o.ask || o.camp !== me.camp))) { if (!o.on) { L = null; put('l', null); } return void open(); }   // выселили, заселили, отключили, новая вахта
       if (o.on) { L = o.rooms || []; at = Date.now(); put('l', L); put('at', at); keep(Object.assign({}, me, { blocks: o.blocks })); }
     } catch (e) { err = e.net ? 'Нет связи. Показан последний список.' : errT(e); }
@@ -186,7 +189,7 @@
     const a = b.dataset.a, v = b.dataset.v;
     if (b.tagName === 'A') ev.preventDefault();
     if (a === 'ok') mark(v);
-    else if (a === 're') { b.textContent = 'обновляю…'; sync(); }
+    else if (a === 're') { shown = ''; b.textContent = 'обновляю…'; sync(); }
     else if (a === 'day') { day = +v; draw(); }
     else if (a === 'left') { left = !left; draw(); }
     else if (a === 'mine') { mine = !!v; draw(); }
@@ -195,14 +198,10 @@
     else if (a === 'wc') { if (pick.camp !== v) pick = { camp: v, b: v === me.camp && !me.ask ? (me.blocks || []).slice() : [] }; work(); }
     else if (a === 'wb') { pick.b = pick.b.includes(v) ? pick.b.filter((x) => x !== v) : pick.b.concat(v); work(); }
     else if (a === 'ws') workSave(b);
-    else if (a === 'iam') {
-      const x = (me.like || [])[v]; b.disabled = true;
-      try { const o = await rpc('hk_iam', { p_tok: tok, p_prefix: x.p, p_id: x.id }); pick = null; keep(o); show(); if (o.on && !o.ask) sync(); }
-      catch (e) { err = errT(e); show(); }
-    } else if (a === 'out') {
+    else if (a === 'out') {
       const n = Object.keys(Q).length;
-      if (!confirm((n ? `Не отправлено отметок: ${n}, они пропадут. ` : '') + 'Выйти? Чтобы войти снова, понадобится код с ресепшена.')) return;
-      wipe(); join();
+      if (!confirm((n ? `Не отправлено отметок: ${n}, они пропадут. ` : '') + 'Выйти? Чтобы войти снова, понадобится ваш код.')) return;
+      wipe(); login();
     }
   });
   setInterval(() => { if (!document.hidden) sync(); }, 20000);

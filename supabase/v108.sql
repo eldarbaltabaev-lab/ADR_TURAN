@@ -1,10 +1,10 @@
--- Версия 107. Выполнить ОДИН раз: Supabase → SQL Editor → New query → вставить весь файл → Run. Повторный запуск безопасен.
+-- Версия 108. Выполнить ОДИН раз: Supabase → SQL Editor → New query → вставить весь файл → Run. Повторный запуск безопасен.
 -- Нужны уже выполненные owner.sql, security.sql, owner_mfa_restore.sql, keys.sql и v104.sql. Почту вписывать не нужно.
--- СНАЧАЛА запустите v107_check.sql: он ничего не меняет и показывает, кто какие городки увидит после этого файла.
+-- СНАЧАЛА запустите v108_check.sql: он ничего не меняет и показывает, кто какие городки увидит после этого файла.
 --   Часть 1. Доступ по городкам: каждый видит только тот городок, в списке пользователей которого он есть.
 --            Все три — владелец, администраторы и те, кому дан «Просмотр всех трёх городков».
 --   Часть 2. Работа между городками без доступа к чужой базе: поиск человека и отправка записей Enclosement.
---   Часть 3. Приложение горничных: регистрируются сами по коду, работают, пока живут в одном из городков. Код — внизу, в результате.
+--   Часть 3. Приложение горничных: ресепшен выдаёт личный код («Данные» → «Пользователи» → «Горничные»), профиль работает, пока она живёт в одном из городков.
 
 -- ═════════ Часть 1. Доступ по городкам ═════════
 -- список пользователей городка (kv, id = 'roles'): { почта: { role: 'editor' | 'viewer', all: просмотр всех городков } }
@@ -140,20 +140,35 @@ begin
 end $$;
 
 -- ═════════ Часть 3. Приложение горничных «Готовность комнат» ═════════
--- Учётные записи не нужны: горничная один раз вводит код, имя и фамилию, дальше телефон помнит её ключ (в базе — только его отпечаток).
--- Профиль работает, пока она числится жильцом любого из трёх городков (сотрудники EURASIA SERVICE SOLUTIONS).
--- Выселили — профиль закрыт, заселили снова — открылся сам. Это проверяется при каждом обращении.
+-- Учётные записи не нужны: ресепшен находит горничную среди жильцов и выдаёт ей личный код. Она вводит его один раз,
+-- дальше телефон помнит свой ключ (в базе — только его отпечаток).
+-- Профиль работает, пока она числится жильцом любого из трёх городков. Выселили — закрыт, заселили снова — открылся сам.
+-- Это проверяется при каждом обращении.
+do $$      -- пробные варианты (v106 и v107: общий код и самостоятельная регистрация) на сайт не выходили — убираем
+begin
+  if to_regclass('public.hk_staff') is not null and not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'hk_staff' and column_name = 'code') then
+    drop table public.hk_staff cascade;
+  end if;
+end $$;
+drop table if exists public.hk_code;
 drop function if exists public.hk_list(text, text[]);
 drop function if exists public.hk_ready(text, text[], boolean);
 drop function if exists public.hk_can(text);
 drop function if exists public.hk_camps();
+drop function if exists public.hk_join(text, text, text);
+drop function if exists public.hk_iam(text, text, text);
+drop function if exists public.hk_code_new();
+drop function if exists public.hk_boss();
+drop function if exists public.hk_merge(uuid);
+drop function if exists public.hk_state(text, boolean);
+drop function if exists public.hk_near(text, text);
 
 create table if not exists public.hk_staff (
   id uuid primary key default gen_random_uuid(),
-  name text not null, sur text not null,
-  w text[] not null,                       -- имя и фамилия в общем виде (hk_words)
-  alias text[] not null default '{}',      -- как она записана в ADR, если написание другое: подтвердила сама или привязал ресепшен
-  anyc boolean not null default false,     -- привязал ресепшен: компания может быть любой
+  code text not null unique,               -- личный код, 8 цифр
+  name text not null,                      -- имя и фамилия, как в ADR
+  alias text[] not null,                   -- она же в общем виде (hk_words); другое написание добавляет «Привязать»
+  own boolean not null,                    -- сотрудник EURASIA SERVICE SOLUTIONS: тогда однофамилица из другой компании не подойдёт
   toks text[] not null default '{}',       -- отпечатки ключей её телефонов
   camp text, blocks text[] not null default '{}',   -- где сейчас работает
   lcamp text, din text,                    -- где жила и дата заезда, когда выбирала блок: новая вахта — спросим снова
@@ -161,13 +176,11 @@ create table if not exists public.hk_staff (
   off boolean not null default false,      -- отключена вручную
   at timestamptz not null default now(), seen timestamptz
 );
-create table if not exists public.hk_code (id int primary key default 1 check (id = 1), code text not null, at timestamptz not null default now());
 create table if not exists public.hk_try (at timestamptz not null default now());      -- неверные коды: защита от подбора
-insert into public.hk_code (code) values ((100000 + floor(random() * 900000))::int::text) on conflict (id) do nothing;
 do $$
 declare t text;
 begin
-  foreach t in array array['hk_staff', 'hk_code', 'hk_try'] loop      -- напрямую таблицы закрыты всем, только через функции ниже
+  foreach t in array array['hk_staff', 'hk_try'] loop      -- напрямую таблицы закрыты всем, только через функции ниже
     execute format('alter table public.%I enable row level security', t);
     execute format('revoke all on public.%I from public, anon, authenticated', t);
   end loop;
@@ -183,24 +196,6 @@ language sql immutable set search_path = public as $$
   d as (select regexp_replace(regexp_replace(regexp_replace(s, 'i+', 'i', 'g'), 'i([aeou])', '\1', 'g'), '(.)\1+', '\1', 'g') s from c)
   select coalesce(array_agg(distinct x order by x), '{}') from d, regexp_split_to_table(d.s, '[^a-z]+') x where length(x) > 1 $$;
 
--- отличие в 1 букву (в длинных словах — в 2)
-create or replace function public.hk_near(a text, b text) returns boolean
-language plpgsql immutable set search_path = public as $$
-declare m int := case when length(a) >= 6 then 2 else 1 end; p int[]; c int[]; i int; j int;
-begin
-  if a = b then return true; end if;
-  if abs(length(a) - length(b)) > m then return false; end if;
-  p := array(select generate_series(0, length(b)));
-  for i in 1..length(a) loop
-    c := array[i];
-    for j in 1..length(b) loop
-      c := c || least(p[j + 1] + 1, c[j] + 1, p[j] + case when substr(a, i, 1) = substr(b, j, 1) then 0 else 1 end);
-    end loop;
-    p := c;
-  end loop;
-  return p[length(b) + 1] <= m;
-end $$;
-
 -- кто сейчас живёт в трёх городках: own — сотрудник EURASIA SERVICE SOLUTIONS; p_all — все компании
 create or replace function public.hk_people(p_all boolean) returns table (p text, id text, n text, w text[], k text, d text, own boolean)
 language sql stable security definer set search_path = public as $$
@@ -209,10 +204,10 @@ language sql stable security definer set search_path = public as $$
       select '' p, id, data from public.people union all select 'permanent_', id, data from public.permanent_people union all select 'kerege_', id, data from public.kerege_people) y
     where y.data->>'gone' is null and coalesce(y.data->>'key', '') <> '') x
   where x.own or p_all $$;
--- это один и тот же человек: все слова совпали (лишнее отчество не мешает) или написание из ADR подтверждено раньше
+-- это она: все слова имени совпали, лишнее отчество не мешает
 create or replace function public.hk_same(s public.hk_staff, w text[], own boolean) returns boolean
 language sql immutable set search_path = public as $$
-  select (own or s.anyc) and cardinality(w) >= 2 and ((not s.anyc and (w @> s.w or s.w @> w)) or array_to_string(w, ' ') = any(s.alias)) $$;
+  select (own or not s.own) and cardinality(w) >= 2 and exists (select 1 from unnest(s.alias) a where w @> string_to_array(a, ' ') or string_to_array(a, ' ') @> w) $$;
 -- где она сейчас живёт (пусто — нигде). Сначала смотрим её прежнюю запись: телефоны спрашивают часто, а жильцов тысячи
 create or replace function public.hk_find(s public.hk_staff) returns table (p text, id text, n text, w text[], k text, d text, own boolean)
 language plpgsql stable security definer set search_path = public as $$
@@ -226,7 +221,7 @@ begin
       return;
     end if;
   end if;
-  return query select r.* from public.hk_people(s.anyc) r where public.hk_same(s, r.w, r.own) order by r.d desc limit 1;
+  return query select r.* from public.hk_people(not s.own) r where public.hk_same(s, r.w, r.own) order by r.d desc limit 1;
 end $$;
 
 create or replace function public.hk_hash(p_tok text) returns text
@@ -240,91 +235,47 @@ begin
   return a;
 end $$;
 
--- два профиля одного жильца (зарегистрировалась на новом телефоне и написала имя иначе) — в один, отключённый остаётся отключённым
-create or replace function public.hk_merge(p_id uuid) returns void
+-- что показать на телефоне
+create or replace function public.hk_state(p_tok text) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare s public.hk_staff; o public.hk_staff; r record;
-begin
-  select * into s from public.hk_staff where id = p_id;
-  select * into r from public.hk_find(s);
-  if r.id is null then return; end if;
-  update public.hk_staff set pcamp = r.p, pid = r.id where id = s.id;
-  select * into o from public.hk_staff where id <> s.id and pcamp = r.p and pid = r.id order by at limit 1;
-  if o.id is null then return; end if;
-  update public.hk_staff set toks = (o.toks || s.toks)[greatest(1, cardinality(o.toks || s.toks) - 4):], alias = o.alias || array_to_string(r.w, ' '), off = o.off or s.off where id = o.id;
-  delete from public.hk_staff where id = s.id;
-end $$;
-
--- что показать на телефоне. p_like — подсказать похожих, если среди проживающих её нет
-create or replace function public.hk_state(p_tok text, p_like boolean) returns jsonb
-language plpgsql security definer set search_path = public as $$
-declare s public.hk_staff; r record; o jsonb; l jsonb := '[]';
+declare s public.hk_staff; r record; o jsonb;
 begin
   select * into s from public.hk_staff where toks @> array[public.hk_hash(p_tok)];
   if s.id is null then return jsonb_build_object('no', true); end if;
-  o := jsonb_build_object('name', s.name, 'sur', s.sur, 'off', s.off, 'on', false);
+  o := jsonb_build_object('name', s.name, 'off', s.off, 'on', false);
   if s.seen is null or s.seen < now() - interval '1 minute' then update public.hk_staff set seen = now() where id = s.id; end if;
   if s.off then return o; end if;
   select * into r from public.hk_find(s);
-  if r.id is null then
-    if p_like then
-      select coalesce(jsonb_agg(jsonb_build_object('p', q.p, 'id', q.id, 'n', q.n, 'k', replace(q.k, '|', '-'))), '[]') into l from (
-        select x.* from public.hk_people(false) x
-        where cardinality(x.w) >= 2 and (select count(*) from unnest(s.w) a where exists (select 1 from unnest(x.w) b where public.hk_near(a, b) or (length(a) >= 4 and left(a, 4) = left(b, 4)))) >= 2
-        order by x.n limit 5) q;
-    end if;
-    return o || jsonb_build_object('like', l);
-  end if;
+  if r.id is null then return o; end if;
   if s.pid is distinct from r.id or s.pcamp is distinct from r.p then update public.hk_staff set pcamp = r.p, pid = r.id where id = s.id; end if;
   return o || jsonb_build_object('on', true, 'live', r.p, 'camp', case when s.lcamp is distinct from r.p then r.p else coalesce(s.camp, r.p) end,
     'blocks', case when s.lcamp is distinct from r.p then '[]' else to_jsonb(s.blocks) end,      -- другой городок: блоки там свои, выбирает заново
     'ask', cardinality(s.blocks) = 0 or s.lcamp is distinct from r.p or s.din is distinct from r.d);
 end $$;
 
--- регистрация. Ответ: { tok } или { err: 'code' | 'wait' | 'name' }
-create or replace function public.hk_join(p_code text, p_name text, p_sur text) returns jsonb
+-- вход по личному коду. Ответ: { tok } или { err: 'code' | 'wait' }
+create or replace function public.hk_login(p_code text) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare n text := left(regexp_replace(trim(coalesce(p_name, '')), '\s+', ' ', 'g'), 40); f text := left(regexp_replace(trim(coalesce(p_sur, '')), '\s+', ' ', 'g'), 40);
-  t text := replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', ''); k text[]; i uuid;
+declare t text := replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', ''); i uuid;
 begin
-  perform pg_advisory_xact_lock(hashtext('adr.hk_join'));
+  perform pg_advisory_xact_lock(hashtext('adr.hk_login'));
   delete from public.hk_try where at < now() - interval '1 day';
   if (select count(*) from public.hk_try where at > now() - interval '15 minutes') >= 30 then return jsonb_build_object('err', 'wait'); end if;
-  if regexp_replace(coalesce(p_code, ''), '\D', '', 'g') is distinct from (select code from public.hk_code) then
+  update public.hk_staff set toks = (toks || public.hk_hash(t))[greatest(1, cardinality(toks) - 3):]      -- не больше пяти телефонов
+    where code = regexp_replace(coalesce(p_code, ''), '\D', '', 'g') returning id into i;
+  if i is null then
     insert into public.hk_try default values;
     return jsonb_build_object('err', 'code');
   end if;
-  n := upper(left(n, 1)) || substr(n, 2); f := upper(left(f, 1)) || substr(f, 2);
-  k := public.hk_words(n || ' ' || f);
-  if cardinality(public.hk_words(n)) = 0 or cardinality(public.hk_words(f)) = 0 or cardinality(k) < 2 then return jsonb_build_object('err', 'name'); end if;
-  select id into i from public.hk_staff where w = k order by at limit 1;               -- тот же человек на новом телефоне
-  if i is null then
-    insert into public.hk_staff (name, sur, w, toks) values (n, f, k, array[public.hk_hash(t)]) returning id into i;
-  else
-    update public.hk_staff set toks = (toks || public.hk_hash(t))[greatest(1, cardinality(toks) - 3):] where id = i;
-  end if;
-  perform public.hk_merge(i);
   return jsonb_build_object('tok', t);
 end $$;
 
 create or replace function public.hk_me(p_tok text) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare o jsonb := public.hk_state(p_tok, true);
+declare o jsonb := public.hk_state(p_tok);
 begin
   if o->>'on' = 'true' then o := o || jsonb_build_object('all', jsonb_build_object('', public.hk_blocks(''), 'permanent_', public.hk_blocks('permanent_'), 'kerege_', public.hk_blocks('kerege_'))); end if;
   return o;
-end $$;
-
--- «Это я»: в ADR имя написано иначе. Принимаются только похожие — те, что сама база и предложила
-create or replace function public.hk_iam(p_tok text, p_prefix text, p_id text) returns jsonb
-language plpgsql security definer set search_path = public as $$
-declare o jsonb := public.hk_state(p_tok, true); i uuid;
-begin
-  if not exists (select 1 from jsonb_array_elements(coalesce(o->'like', '[]')) x where x->>'p' = p_prefix and x->>'id' = p_id) then return public.hk_me(p_tok); end if;
-  update public.hk_staff s set alias = s.alias || array_to_string(r.w, ' ') from public.hk_people(false) r
-    where s.toks @> array[public.hk_hash(p_tok)] and r.p = p_prefix and r.id = p_id returning s.id into i;
-  perform public.hk_merge(i);
-  return public.hk_me(p_tok);
 end $$;
 
 -- где работает сейчас: городок и блоки
@@ -342,7 +293,7 @@ begin
     h := 'h' || (extract(epoch from clock_timestamp()) * 1000000)::bigint || floor(random() * 1000)::int;
     perform set_config('adr.hk', '1', true);
     execute format('insert into public.%I (id, data) values ($1, $2)', p_prefix || 'hist') using h, jsonb_build_object('id', h,
-      'at', to_char(clock_timestamp() at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'u', s.name || ' ' || s.sur, 'a', 'Горничная: блок', 'd', s.name || ' ' || s.sur || ' · ' || array_to_string(b, ', '));
+      'at', to_char(clock_timestamp() at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'u', s.name, 'a', 'Горничная: блок', 'd', s.name || ' · ' || array_to_string(b, ', '));
     perform set_config('adr.hk', '', true);
   end if;
   return public.hk_me(p_tok);
@@ -351,7 +302,7 @@ end $$;
 -- комнаты к заезду в её городке на указанные дни: без имён, таб. № и компаний
 create or replace function public.hk_list(p_tok text, p_days text[]) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare o jsonb := public.hk_state(p_tok, false); a jsonb; c text := o->>'camp';
+declare o jsonb := public.hk_state(p_tok); a jsonb; c text := o->>'camp';
 begin
   if coalesce(o->>'on', '') <> 'true' then return o; end if;
   if coalesce(array_length(p_days, 1), 0) > 7 then raise exception 'Слишком много дней'; end if;
@@ -371,7 +322,7 @@ end $$;
 -- отметка «комната готова»: меняет только её, пишет в историю городка, кто и когда. Возвращает, сколько записей изменено
 create or replace function public.hk_ready(p_tok text, p_prefix text, p_ids text[], p_on boolean) returns integer
 language plpgsql security definer set search_path = public as $$
-declare n integer := 0; i text; d jsonb; h text; o jsonb := public.hk_state(p_tok, false); me text := concat_ws(' ', o->>'name', o->>'sur');
+declare n integer := 0; i text; d jsonb; h text; o jsonb := public.hk_state(p_tok); me text := o->>'name';
   t text := to_char(clock_timestamp() at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"');
 begin
   perform public.camp_roles(p_prefix);
@@ -394,21 +345,43 @@ begin
 end $$;
 
 -- ── для сайта: «Данные» → «Пользователи» → «Горничные» (те, кто может менять данные хотя бы одного городка) ──
-create or replace function public.hk_boss() returns boolean            -- новый код — администратор: он один на три городка
-language sql stable security definer set search_path = public as $$ select public.is_admin() or (not exists (select 1 from public.admins) and public.any_camp_editor()) $$;
 create or replace function public.hk_admin() returns jsonb
 language plpgsql stable security definer set search_path = public as $$
 declare a jsonb;
 begin
   if not public.any_camp_editor() then raise exception 'Нет доступа'; end if;
-  with r as materialized (select * from public.hk_people(exists (select 1 from public.hk_staff where anyc)))
-  select coalesce(jsonb_agg(jsonb_build_object('id', h.id, 'name', h.name, 'sur', h.sur, 'off', h.off, 'camp', h.camp, 'blocks', to_jsonb(h.blocks), 'at', h.at, 'seen', h.seen,
-      'on', l.id is not null and not h.off, 'live', l.p, 'k', l.k, 'n', l.n) order by (l.id is not null and not h.off) desc, h.sur, h.name), '[]') into a
-  from public.hk_staff h left join lateral (select * from r where public.hk_same(h, r.w, r.own)
+  with r as materialized (select * from public.hk_people(exists (select 1 from public.hk_staff where not own)))
+  select coalesce(jsonb_agg(jsonb_build_object('id', h.id, 'code', h.code, 'name', h.name, 'off', h.off, 'camp', h.camp, 'blocks', to_jsonb(h.blocks), 'at', h.at, 'seen', h.seen,
+      'on', l.id is not null and not h.off, 'live', l.p, 'pid', l.id, 'k', l.k) order by (l.id is not null and not h.off) desc, h.name), '[]') into a
+  from public.hk_staff h left join lateral (select * from r where r.w && string_to_array(array_to_string(h.alias, ' '), ' ') and public.hk_same(h, r.w, r.own)   -- && — быстрый отсев
     order by (r.p is not distinct from h.pcamp and r.id is not distinct from h.pid) desc, r.d desc limit 1) l on true;
-  return jsonb_build_object('code', (select code from public.hk_code), 'boss', public.hk_boss(), 'rows', a);
+  return jsonb_build_object('rows', a);
 end $$;
--- off / on — отключить и включить, del — удалить, link — привязать к жильцу (p_prefix, p_person)
+-- чей это уже код: профиль, который сейчас открыт у этого жильца (пусто — кода нет)
+create or replace function public.hk_owner(p_prefix text, p_person text) returns uuid
+language sql stable security definer set search_path = public as $$
+  select h.id from public.hk_people(true) x join public.hk_staff h on public.hk_same(h, x.w, x.own), lateral public.hk_find(h) f
+  where x.p = p_prefix and x.id = p_person and f.p = x.p and f.id = x.id order by h.at limit 1 $$;
+-- выдать личный код жильцу. Код уже есть — вернёт его же (was). Ответ: список и id профиля
+create or replace function public.hk_admin_add(p_prefix text, p_person text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare r record; i uuid; c text;
+begin
+  if not public.any_camp_editor() then raise exception 'Нет доступа'; end if;
+  perform pg_advisory_xact_lock(hashtext('adr.hk_add'));                    -- два ресепшена нажали одновременно
+  select * into r from public.hk_people(true) x where x.p = p_prefix and x.id = p_person;
+  if r.id is null then raise exception 'Жилец не найден в базе. Если вы только что его заселили, дождитесь «синхронизировано» и повторите'; end if;
+  if cardinality(r.w) < 2 then raise exception 'В «Проживании» нужны и имя, и фамилия'; end if;
+  i := public.hk_owner(p_prefix, p_person);
+  if i is not null then return public.hk_admin() || jsonb_build_object('id', i, 'was', true); end if;
+  loop
+    c := (10000000 + (('x' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 8))::bit(32)::bigint % 90000000))::text;
+    exit when not exists (select 1 from public.hk_staff where code = c);
+  end loop;
+  insert into public.hk_staff (code, name, alias, own, pcamp, pid) values (c, r.n, array[array_to_string(r.w, ' ')], r.own, r.p, r.id) returning id into i;
+  return public.hk_admin() || jsonb_build_object('id', i, 'was', false);
+end $$;
+-- off / on — отключить и включить, del — удалить, link — имя в новой записи написано иначе: привязать к жильцу (p_prefix, p_person)
 create or replace function public.hk_admin_set(p_id uuid, p_act text, p_prefix text default null, p_person text default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare r record;
@@ -418,17 +391,10 @@ begin
   elsif p_act = 'del' then delete from public.hk_staff where id = p_id;
   elsif p_act = 'link' then
     select * into r from public.hk_people(true) x where x.p = p_prefix and x.id = p_person;
-    if r.id is null then raise exception 'Жилец не найден'; end if;
-    update public.hk_staff set alias = array[array_to_string(r.w, ' ')], anyc = not r.own, pcamp = r.p, pid = r.id where id = p_id;
+    if r.id is null then raise exception 'Жилец не найден в базе. Если вы только что его заселили, дождитесь «синхронизировано» и повторите'; end if;
+    if public.hk_owner(p_prefix, p_person) <> p_id then raise exception 'У этого человека уже есть свой код'; end if;
+    update public.hk_staff set alias = alias || array_to_string(r.w, ' '), own = own and r.own, pcamp = r.p, pid = r.id where id = p_id;
   else raise exception 'Неизвестное действие'; end if;
-  return public.hk_admin();
-end $$;
-create or replace function public.hk_code_new() returns jsonb
-language plpgsql security definer set search_path = public as $$
-begin
-  if not public.hk_boss() then raise exception 'Новый код создаёт администратор'; end if;
-  update public.hk_code set code = (100000 + floor(random() * 900000))::int::text, at = now() where id = 1;
-  delete from public.hk_try where at <= now();
   return public.hk_admin();
 end $$;
 
@@ -460,26 +426,25 @@ do $$
 declare f text;
 begin
   -- внутренние: снаружи не вызываются
-  foreach f in array array['hk_words(text)', 'hk_near(text, text)', 'hk_people(boolean)', 'hk_same(public.hk_staff, text[], boolean)', 'hk_find(public.hk_staff)', 'hk_hash(text)', 'hk_blocks(text)', 'hk_merge(uuid)', 'hk_state(text, boolean)', 'hk_boss()'] loop
+  foreach f in array array['hk_words(text)', 'hk_people(boolean)', 'hk_same(public.hk_staff, text[], boolean)', 'hk_find(public.hk_staff)', 'hk_hash(text)', 'hk_blocks(text)', 'hk_state(text)', 'hk_owner(text, text)'] loop
     execute 'revoke all on function public.' || f || ' from public, anon, authenticated';
   end loop;
-  foreach f in array array['camp_find(text)', 'enc_peek(text, text[])', 'enc_put(text, jsonb)', 'hk_admin()', 'hk_admin_set(uuid, text, text, text)', 'hk_code_new()'] loop
+  foreach f in array array['camp_find(text)', 'enc_peek(text, text[])', 'enc_put(text, jsonb)', 'hk_admin()', 'hk_admin_add(text, text)', 'hk_admin_set(uuid, text, text, text)'] loop
     execute 'revoke all on function public.' || f || ' from public, anon';
     execute 'grant execute on function public.' || f || ' to authenticated';
   end loop;
-  -- приложение горничных работает без учётной записи: вместо неё код при регистрации и ключ телефона
-  foreach f in array array['hk_join(text, text, text)', 'hk_me(text)', 'hk_iam(text, text, text)', 'hk_work(text, text, text[])', 'hk_list(text, text[])', 'hk_ready(text, text, text[], boolean)'] loop
+  -- приложение горничных работает без учётной записи: вместо неё личный код и ключ телефона
+  foreach f in array array['hk_login(text)', 'hk_me(text)', 'hk_work(text, text, text[])', 'hk_list(text, text[])', 'hk_ready(text, text, text[], boolean)'] loop
     execute 'revoke all on function public.' || f || ' from public';
     execute 'grant execute on function public.' || f || ' to anon, authenticated';
   end loop;
 end $$;
 notify pgrst, 'reload schema';
 
--- Проверка: кто что видит теперь. Первая строка — код для горничных (он же на сайте: «Данные» → «Пользователи» → «Горничные»)
-select * from (select 'Код для горничных: ' || code as "Почта", '' as "Туран", '' as "Перманент", '' as "Кереге" from public.hk_code
-union all select lower(u.email),
+-- Проверка: кто что видит теперь.
+select lower(u.email) as "Почта",
   case public.camp_access_of(u.email, '', a.x) when 'full' then 'полный' when 'view' then 'просмотр' else '—' end as "Туран",
   case public.camp_access_of(u.email, 'permanent_', a.x) when 'full' then 'полный' when 'view' then 'просмотр' else '—' end as "Перманент",
   case public.camp_access_of(u.email, 'kerege_', a.x) when 'full' then 'полный' when 'view' then 'просмотр' else '—' end as "Кереге"
 from auth.users u cross join lateral (select exists (select 1 from public.owner where id = lower(u.email)) or exists (select 1 from public.admins where id = lower(u.email)) as x) a
-where u.email is not null) t order by "Почта" !~ '^Код', 1;
+where u.email is not null order by 1;

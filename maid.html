@@ -42,8 +42,8 @@ h2{font-size:15px;color:var(--mu);margin:18px 16px 8px;font-weight:600}
 .lg input{width:100%;height:52px;border:1px solid var(--bd);border-radius:10px;background:var(--sf);padding:0 14px}
 .lg button{width:100%;height:54px;border:0;border-radius:10px;background:var(--ac);color:#fff;font-weight:600}
 .lg button:disabled{opacity:.6}
+.lg input.code{height:64px;font-size:28px;letter-spacing:2px;text-align:center}
 .lg button.alt{height:auto;min-height:54px;margin-bottom:10px;padding:10px 14px;background:var(--sf);color:var(--tx);border:1px solid var(--bd);text-align:left}
-.lg button.alt span{display:block;font-weight:400;font-size:14px;color:var(--mu)}
 .lg button.alt.c{display:block;margin:12px 0 0;text-align:center;font-weight:400}
 .lg .ch{margin:0 -8px 20px 0;color:var(--mu)}
 .lg .ch button{width:auto;height:48px;min-width:64px;margin:0 8px 8px 0;padding:0 16px;background:var(--sf);color:var(--tx);border:1px solid var(--bd);font-weight:400}
@@ -56,5 +56,5 @@ h2{font-size:15px;color:var(--mu);margin:18px 16px 8px;font-weight:600}
 // совсем старый браузер телефона не понимает код страницы: говорим, что обновить (сам этот кусок понимает любой)
 window.onerror = function (m) { var a = document.getElementById('app'); if (/SyntaxError/.test(m) && a && /Загрузка/.test(a.innerHTML)) a.innerHTML = '<div class="em">Телефону нужно обновление.<br><br>Откройте Google Play, найдите «Android System WebView» и «Google Chrome», нажмите «Обновить» и откройте приложение снова.</div>'; };
 </script>
-<script src="maid.js?v=107"></script>
+<script src="maid.js?v=108"></script>
 </body></html>

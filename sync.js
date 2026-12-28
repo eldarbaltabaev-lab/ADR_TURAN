@@ -60,8 +60,8 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
       admins = A; adminsOk = true;
     } catch (e) { admins = {}; adminsOk = false; }   // таблицы ещё нет — администратора нет, всё как раньше
   }
-  // ───────── доступ к городку (supabase/v107.sql) ─────────
-  // Решает база: camp_access → full / view / none. '' — файла v107.sql ещё нет, всё как раньше
+  // ───────── доступ к городку (supabase/v108.sql) ─────────
+  // Решает база: camp_access → full / view / none. '' — файла v108.sql ещё нет, всё как раньше
   let acc = '', denied = false;
   async function campAccess(prefix) {
     try { const { data, error } = await withTimeout(sb.rpc('camp_access', { p_prefix: prefix }), 10000); return !error && /^(full|view|none)$/.test(data) ? data : ''; } catch (e) { return ''; }
@@ -902,12 +902,12 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
   const noFn = (e) => /could not find the function|schema cache|PGRST202|does not exist/i.test((e && (e.message || e.code)) || '');
   window.sbCamp = {
     ok: () => !!sb && ready,
-    // кто живёт и закреплён в другом городке: только ФИО, таб. №, компания, комната (supabase/v107.sql → camp_find)
+    // кто живёт и закреплён в другом городке: только ФИО, таб. №, компания, комната (supabase/v108.sql → camp_find)
     find: async (prefix) => {
       const { data, error } = await sb.rpc('camp_find', { p_prefix: prefix });
       if (!error) return data;
       if (!noFn(error)) throw error;
-      const [people, assign] = await Promise.all(['people', 'assign'].map((t) => window.sbCamp.fetch(prefix, t).then((R) => R.map((x) => x.data).filter((d) => d && !d.gone))));   // v107.sql ещё не выполнен
+      const [people, assign] = await Promise.all(['people', 'assign'].map((t) => window.sbCamp.fetch(prefix, t).then((R) => R.map((x) => x.data).filter((d) => d && !d.gone))));   // v108.sql ещё не выполнен
       return { people, assign };
     },
     // Enclosement другого городка: записи нужных дней и отправка туда
