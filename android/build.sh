@@ -6,8 +6,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=$(realpath -m "${1:?куда сохранить apk}"); T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 V=$(grep -o 'maid.js?v=[0-9]*' maid.html | grep -o '[0-9]*$')          # версия приложения = версия сайта
-mkdir -p "$T/assets/lib" "$T/cls" "$T/dex" "$T/gen"
-cp maid.html maid.js "$T/assets/"; cp $(grep -o 'lib/[^"]*\.js' maid.html | sort -u | grep es2018) "$T/assets/lib/"
+mkdir -p "$T/assets" "$T/cls" "$T/dex" "$T/gen"
+cp maid.html maid.js "$T/assets/"
 "$BT/aapt2" compile --dir android/res -o "$T/res.zip"
 "$BT/aapt2" link -o "$T/a.apk" -I "$PL" --manifest android/AndroidManifest.xml -A "$T/assets" --java "$T/gen" --version-code "$V" --version-name "$V" "$T/res.zip"
 javac -encoding UTF-8 -source 17 -target 17 -classpath "$PL" -d "$T/cls" $(find android/src "$T/gen" -name '*.java')

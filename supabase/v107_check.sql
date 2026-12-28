@@ -1,4 +1,4 @@
--- Проверка ПЕРЕД v106.sql. Ничего не меняет: только показывает, кто какие городки увидит после ограничения доступа.
+-- Проверка ПЕРЕД v107.sql. Ничего не меняет: только показывает, кто какие городки увидит после ограничения доступа.
 -- Supabase → SQL Editor → New query → вставить → Run.
 -- У кого «—» там, где он работает, добавьте его на сайте этого городка: «Данные» → «Пользователи и доступ».
 with c(p, v) as (
@@ -14,7 +14,6 @@ with c(p, v) as (
 ), r as (
   select u.e, c.p, case
     when u.adm then 'полный'
-    when c.v ? u.e and v->u.e->>'hk' = 'true' then case when u.al then 'просмотр' else 'горничная' end
     when c.v ? u.e then case when coalesce(v->u.e->>'role', 'editor') = 'viewer' then 'просмотр' else 'полный' end
     when c.v = '{}'::jsonb and not u.seen then 'полный'
     when u.al then 'просмотр' else '—' end x

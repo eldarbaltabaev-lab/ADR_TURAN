@@ -60,17 +60,17 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
       admins = A; adminsOk = true;
     } catch (e) { admins = {}; adminsOk = false; }   // таблицы ещё нет — администратора нет, всё как раньше
   }
-  // ───────── доступ к городку (supabase/v106.sql) ─────────
-  // Решает база: camp_access → full / view / hk (только приложение горничных) / none. '' — файла v106.sql ещё нет, всё как раньше
+  // ───────── доступ к городку (supabase/v107.sql) ─────────
+  // Решает база: camp_access → full / view / none. '' — файла v107.sql ещё нет, всё как раньше
   let acc = '', denied = false;
   async function campAccess(prefix) {
-    try { const { data, error } = await withTimeout(sb.rpc('camp_access', { p_prefix: prefix }), 10000); return !error && /^(full|view|hk|none)$/.test(data) ? data : ''; } catch (e) { return ''; }
+    try { const { data, error } = await withTimeout(sb.rpc('camp_access', { p_prefix: prefix }), 10000); return !error && /^(full|view|none)$/.test(data) ? data : ''; } catch (e) { return ''; }
   }
   // Нет доступа: синхронизацию не начинаем (база отдала бы пустые таблицы), данные этого городка с компьютера убираем —
   // кроме случая, когда здесь лежат ещё не отправленные изменения
   async function checkAccess() {
     acc = (await campAccess(CAMP.prefix)) || '';
-    if (acc !== 'none' && acc !== 'hk') return false;
+    if (acc !== 'none') return false;
     denied = true; ready = false; clearTimeout(pushTimer); pushTimer = null;
     if (lsGet(LS_DIRTY) !== '1') { [LS, LS_TS, LS_BASE, LS + '_undo'].forEach((k) => CAMP_STORE.set(k, null)); try { [LS_SYNC, LS_DIRTY].forEach((k) => localStorage.removeItem(k)); } catch (e) {} }
     badge('err', 'нет доступа к городку');
@@ -81,8 +81,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
     let o = document.getElementById('sb-login');
     if (!o) { o = document.createElement('div'); o.id = 'sb-login'; document.body.appendChild(o); }
     o.innerHTML = lgPage(`<div class="lg-card" id="sb-deny"><div class="lg-ttl">Нет доступа к городку ${CAMP.name}</div>
-      <div class="lg-hint">Вы вошли как ${uiEsc(email)}. ${acc === 'hk' ? 'Эта учётная запись — для приложения горничных.' : 'Доступ даёт администратор: «Данные» → «Пользователи и доступ» на сайте этого городка.'}</div>
-      ${acc === 'hk' ? `<a class="lg-go" style="display:flex;align-items:center;justify-content:center;text-decoration:none" href="${SB_ASSETS}maid.html">Открыть «Готовность комнат»</a>` : ''}
+      <div class="lg-hint">Вы вошли как ${uiEsc(email)}. Доступ даёт администратор: «Данные» → «Пользователи и доступ» на сайте этого городка.</div>
       ${L.map((c) => `<a class="lg-go" style="display:flex;align-items:center;justify-content:center;text-decoration:none;margin-bottom:10px" href="${uiEsc(url(c))}">Перейти в ${uiEsc(c.title)}</a>`).join('')}
       <a href="#" class="lg-back" onclick="sbLogout();return false">Войти другой учётной записью</a></div>`);
     return true;
@@ -903,12 +902,12 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
   const noFn = (e) => /could not find the function|schema cache|PGRST202|does not exist/i.test((e && (e.message || e.code)) || '');
   window.sbCamp = {
     ok: () => !!sb && ready,
-    // кто живёт и закреплён в другом городке: только ФИО, таб. №, компания, комната (supabase/v106.sql → camp_find)
+    // кто живёт и закреплён в другом городке: только ФИО, таб. №, компания, комната (supabase/v107.sql → camp_find)
     find: async (prefix) => {
       const { data, error } = await sb.rpc('camp_find', { p_prefix: prefix });
       if (!error) return data;
       if (!noFn(error)) throw error;
-      const [people, assign] = await Promise.all(['people', 'assign'].map((t) => window.sbCamp.fetch(prefix, t).then((R) => R.map((x) => x.data).filter((d) => d && !d.gone))));   // v106.sql ещё не выполнен
+      const [people, assign] = await Promise.all(['people', 'assign'].map((t) => window.sbCamp.fetch(prefix, t).then((R) => R.map((x) => x.data).filter((d) => d && !d.gone))));   // v107.sql ещё не выполнен
       return { people, assign };
     },
     // Enclosement другого городка: записи нужных дней и отправка туда
@@ -1150,7 +1149,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
     await Promise.all(CAMP_LIST.map(async (c) => {
       try {
         const { data } = await sb.from(c.prefix + 'kv').select('data').eq('id', 'roles').maybeSingle();
-        out[c.id] = Object.fromEntries(Object.entries((data && data.data && data.data.v) || {}).filter(([, u]) => !(u && u.hk)));   // горничным сообщения не пишут: сайт они не открывают
+        out[c.id] = (data && data.data && data.data.v) || {};
       } catch (e) { out[c.id] = {}; }
     }));
     return out;

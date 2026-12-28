@@ -13,8 +13,8 @@ button{cursor:pointer}
 .top{position:sticky;top:0;z-index:2;background:var(--ac);color:#fff;padding:12px 16px;padding-top:calc(12px + env(safe-area-inset-top))}
 .top .r{display:flex;align-items:center}.top .r button{margin-left:12px}
 .top h1{font-size:19px;margin:0;flex:1;font-weight:600}
-.top button,.top select{background:rgba(255,255,255,.16);color:#fff;border:0;border-radius:8px;min-height:40px;padding:0 14px}
-.top select option{color:#16202e}
+.top h1 small{display:block;font-size:14px;font-weight:400;opacity:.85}
+.top button{background:rgba(255,255,255,.16);color:#fff;border:0;border-radius:8px;min-height:40px;padding:0 14px}
 .tabs{display:flex;margin-top:12px}.tabs button+button{margin-left:8px}
 .tabs button{flex:1;min-height:44px}
 .tabs button.on{background:#fff;color:#014a84;font-weight:600}
@@ -41,6 +41,13 @@ h2{font-size:15px;color:var(--mu);margin:18px 16px 8px;font-weight:600}
 .lg input{width:100%;height:52px;border:1px solid var(--bd);border-radius:10px;background:var(--sf);padding:0 14px}
 .lg button{width:100%;height:54px;border:0;border-radius:10px;background:var(--ac);color:#fff;font-weight:600}
 .lg button:disabled{opacity:.6}
+.lg button.alt{height:auto;min-height:54px;margin-bottom:10px;padding:10px 14px;background:var(--sf);color:var(--tx);border:1px solid var(--bd);text-align:left}
+.lg button.alt span{display:block;font-weight:400;font-size:14px;color:var(--mu)}
+.lg button.alt.c{display:block;margin:12px 0 0;text-align:center;font-weight:400}
+.lg .ch{margin:0 -8px 20px 0;color:var(--mu)}
+.lg .ch button{width:auto;height:48px;min-width:64px;margin:0 8px 8px 0;padding:0 16px;background:var(--sf);color:var(--tx);border:1px solid var(--bd);font-weight:400}
+.lg .ch button.on{background:var(--ac);border-color:var(--ac);color:#fff;font-weight:600}
+.ft a{color:inherit}
 .ft{padding:16px;color:var(--mu);font-size:13px;text-align:center;padding-bottom:calc(24px + env(safe-area-inset-bottom))}
 </style></head>
 <body><div id="app"><div class="em">Загрузка…</div></div>
@@ -48,7 +55,5 @@ h2{font-size:15px;color:var(--mu);margin:18px 16px 8px;font-weight:600}
 // совсем старый браузер телефона не понимает код страницы: говорим, что обновить (сам этот кусок понимает любой)
 window.onerror = function (m) { var a = document.getElementById('app'); if (/SyntaxError/.test(m) && a && /Загрузка/.test(a.innerHTML)) a.innerHTML = '<div class="em">Телефону нужно обновление.<br><br>Откройте Google Play, найдите «Android System WebView» и «Google Chrome», нажмите «Обновить» и откройте приложение снова.</div>'; };
 </script>
-<!-- та же библиотека, что на сайте, но для старых телефонов: esbuild lib/supabase-2.121.0.js --target=es2018 --minify -->
-<script src="lib/supabase-2.121.0.es2018.js"></script>
-<script src="maid.js?v=106"></script>
+<script src="maid.js?v=107"></script>
 </body></html>
