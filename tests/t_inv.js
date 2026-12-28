@@ -32,6 +32,17 @@ const ADM = 'boss@test.kz', ED = 'ed@test.kz', ED2 = 'ed2@test.kz', KG = 'kg@tes
   await act(a, 'addrooms'); await saved(a);
   H.check('комнаты взяты из ADR и отправлены в облако', T.get('base') && T.get('base').data.blocks.length === 2 && [...T.keys()].filter((k) => k.startsWith('r:')).length === 72, [...T.keys()].length);
 
+  H.section('До первой инвентаризации', 'turan');
+  const g0 = await s1.evaluate(() => DB.people.filter((p) => p.key === 'A1|101').length);
+  await a.waitForFunction((n) => String(__inv.S.c['A1-101']) === [n, 0, 1, 1].join(), g0); await saved(a);
+  H.check('горничные и аварийный — по 1, гости — по проживанию ADR, ничего не нажимали', String(T.get('r:A1-101').data.c) === [g0, 0, 1, 1].join(), T.get('r:A1-101').data.c);
+  await s1.evaluate(() => { for (let i = 0; i < 2; i++) DB.people.push({ id: newId(), key: 'A1|108', name: 'Novyi', sur: 'Zhilec' + i, emp: '9' + i, in: today() }); save(); }); await H.settle(s1);
+  const g8 = await s1.evaluate(() => DB.people.filter((p) => p.key === 'A1|108').length);
+  await a.waitForFunction((n) => __inv.S.c['A1-108'][0] === n, g8); await saved(a);
+  H.check('после импорта/заселения в ADR гости записались сами', T.get('r:A1-108').data.c[0] === g8, g8);
+  t = await a.evaluate(() => { document.querySelector('#nav [data-v="data"]').click(); const x = document.querySelector('#main').textContent; document.querySelector('#nav [data-v="home"]').click(); return x + document.querySelector('#main').textContent; });
+  H.check('«Файл проживания» убран', !/Файл проживания/i.test(t) && await a.evaluate(() => !document.querySelector('[data-a="adr"], #adr')));
+
   H.section('Доступ по учётной записи', 'kerege');
   const V = await comp('V', VW), v = await inv(V, 'turan'); await v.waitForFunction(() => /только просмотр/.test(document.querySelector('#main').textContent));
   H.check('«просмотр»: данные не показаны, написано почему', await v.evaluate(() => !__inv.S || !Object.keys(__inv.S.c).length));
@@ -43,9 +54,20 @@ const ADM = 'boss@test.kz', ED = 'ed@test.kz', ED2 = 'ed2@test.kz', KG = 'kg@tes
   await k.waitForURL(/camp=kerege/);
   H.check('учётная запись Кереге с адреса Турана попадает в Кереге', true, k.url().split('/').pop());
 
+  H.section('Отдельная вкладка браузера', 'turan');
+  const [w1] = await Promise.all([A.waitForEvent('page'), s1.evaluate(() => { window.MARK = 1; uiNav('inv'); })]); await w1.waitForFunction(() => window.__inv && document.querySelector('#side nav'));
+  H.check('инвентаризация открылась рядом, «Проживание» осталось открытым', /inventory\.html\?camp=turan/.test(w1.url()) && /turan_index/.test(s1.url()), w1.url());
+  await w1.evaluate(() => { window.MARK = 7; }); const nT = A.pages().length;
+  await w1.evaluate(() => uiNav('book')); await s1.waitForFunction(() => location.hash === '#book');
+  H.check('из инвентаризации «Брони» открываются в прежней вкладке без перезагрузки', await s1.evaluate(() => window.MARK === 1 && S.page === 'book') && A.pages().length === nT);
+  await s1.evaluate(() => uiNav('inv')); await w1.waitForTimeout(500);
+  H.check('повторное нажатие — та же вкладка, без перезагрузки', await w1.evaluate(() => window.MARK === 7) && A.pages().length === nT);
+  await w1.close();
+
   H.section('Подсчёт и два компьютера', 'turan');
   const B = await comp('B', ED), e1 = await inv(B, 'turan'); await ready(e1);
   const C2 = await comp('C', ED2), e2 = await inv(C2, 'turan'); await ready(e2);
+  H.check('«Контроль» — только у администратора', await a.evaluate(() => !!document.querySelector('#nav [data-v="adm"]')) && await e1.evaluate(() => !document.querySelector('#nav [data-v="adm"]')) && await e2.evaluate(() => !document.querySelector('#nav [data-v="adm"]')));
   H.check('городок открыт сразу, выбора городков нет', await e1.evaluate(() => document.querySelector('#camps').hidden));
   H.check('у администратора — выбор из трёх городков', await a.evaluate(() => !document.querySelector('#camps').hidden && document.querySelector('#camps').options.length === 3));
   await act(e1, 'start'); await saved(e1); await e2.waitForFunction(() => __inv.S.ses);
@@ -59,6 +81,8 @@ const ADM = 'boss@test.kz', ED = 'ed@test.kz', ED2 = 'ed2@test.kz', KG = 'kg@tes
   t = [T.get('r:A1-103').data.c, await c(e1, 'A1-103'), await c(e2, 'A1-103')].map(String);
   H.check('одна комната одновременно, разные поля: обе правки целы везде', t[0].split(',').slice(1, 3).join() === '4,1' && t[0] === t[1] && t[0] === t[2], t.join(' | '));
   await e1.click('.top'); await shot(e1, 'block');
+  await e1.click('[data-q="A1-106|1"]'); await e1.keyboard.press('1');
+  H.check('курсор: после цифры на ресепшн — в следующую комнату, минуя гостя, горничных и аварийный', await e1.evaluate(() => { const x = document.activeElement; return (x.dataset.bn || x.dataset.c || x.dataset.q || '').split('|')[0] === 'A1-107' && !x.dataset.q; }), await e1.evaluate(() => JSON.stringify(document.activeElement.dataset)));
   // марка и номер замка
   await e1.fill('[data-bn="A1-101"]', '1'); await e1.waitForTimeout(100); await e1.fill('[data-c="A1-101"]', 'TST-77'); await saved(e1); await e2.waitForFunction(() => (__inv.S.m['A1-101'] || {}).code === 'TST-77');
   H.check('марка и номер замка сохранены и дошли до второго', T.get('r:A1-101').data.code === 'TST-77' && T.get('r:A1-101').data.lock === 'KALE', JSON.stringify(T.get('r:A1-101').data));
@@ -119,6 +143,16 @@ const ADM = 'boss@test.kz', ED = 'ed@test.kz', ED2 = 'ed2@test.kz', KG = 'kg@tes
   await e3.waitForFunction(() => __inv.R.length === 13); H.check('открытая у коллеги страница показала перенесённое сама', true);
   who.set(K, KG); const k2 = await inv(K, 'kerege'); await ready(k2);
   H.check('Кереге видит свои перенесённые данные', await k2.evaluate(() => CAMP.id === 'kerege' && __inv.S.m['K1-101'].code === 'OLD-1' && __inv.S.hist.length === 1));
+
+  // лёгкий перенос: только блоки, комнаты и марки; блок MF — служебный, даже если файл этого не отметил
+  const lite = old('P1', 3); lite.D[1] = { id: 'MF', rooms: [{ n: 1, name: 'Щитовая' }] }; Object.assign(lite.S, { c: { 'P1-101': [0, 0, 0, 0], 'MF-1': [0, 0, 0, 0] }, hist: [], lost: [], n: {} }); lite.S.m['P1-101'].code = '';
+  await put(a, { ...file, camps: { permanent: lite } }); await a.waitForTimeout(1500);
+  const PM = await comp('PM', 'pm@test.kz'), pm = await inv(PM, 'permanent'); await ready(pm); await pm.waitForTimeout(600); await saved(pm);
+  H.check('перенесены только марки: в комнатах по умолчанию 0/0/1/1, в служебных 0, марка на месте', await pm.evaluate(() => String(__inv.S.c['P1-101']) === '0,0,1,1' && String(__inv.S.c['MF-1']) === '0,0,0,0' && __inv.S.m['P1-101'].lock === 'KALE' && __inv.D.find((b) => b.id === 'MF').mf), await pm.evaluate(() => JSON.stringify(__inv.S.c)));
+
+  H.section('Скорость открытия', 'turan');
+  srv.lat = 150; const t1 = Date.now(), sp = await inv(C2, 'turan'); await ready(sp); H.metric('страница открыта повторно (ответ сервера 150 мс)', Date.now() - t1, 'мс', 3000); srv.lat = 0;
+  H.check('повторное открытие быстрее 3 секунд', Date.now() - t1 < 3000, Date.now() - t1 + ' мс'); await sp.close();
 
   H.section('Скрипт в базе не выполнен', 'turan');
   srv.missing.add('inv'); const m = await comp('M', ED), mp = await inv(m, 'turan'); await mp.waitForFunction(() => /v104\.sql/.test(document.querySelector('#main').textContent));

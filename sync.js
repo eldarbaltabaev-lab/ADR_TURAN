@@ -507,18 +507,19 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
   // скачиваем только изменённые строки и список номеров (чтобы заметить удалённые)
   async function bootQuick() {
     const ch = {}, ids = {};
-    for (const t of TABLES) {
+    // все таблицы сразу, а не по очереди: вход — это время одного ответа сервера, а не двадцати
+    await Promise.all(TABLES.map(async (t) => {
       if (!TS[t]) {                                   // для таблицы нет отметки (пустая или новая) — берём целиком
         try { ch[t] = t === 'hist' ? await fetchHist() : await fetchRows(t, 'id,data,updated_at'); ids[t] = t === 'hist' ? null : 'all'; avail[t] = true; }
         catch (e) { if (!OPTIONAL.has(t)) throw e; avail[t] = false; ch[t] = []; ids[t] = null; }
-        continue;
+        return;
       }
       try {
-        ch[t] = await fetchRows(t, 'id,data,updated_at', back(TS[t]));
-        ids[t] = NODEL.has(t) ? null : new Set((await fetchRows(t, 'id')).map((r) => r.id));
+        const [R, I] = await Promise.all([fetchRows(t, 'id,data,updated_at', back(TS[t])), NODEL.has(t) ? null : fetchRows(t, 'id')]);
+        ch[t] = R; ids[t] = I && new Set(I.map((r) => r.id));
         avail[t] = true;
       } catch (e) { if (!OPTIONAL.has(t)) throw e; avail[t] = false; ch[t] = []; ids[t] = null; }
-    }
+    }));
     SNAP = {};
     let n = 0, base = null;
     try { base = JSON.parse(lsGet(LS_BASE) || 'null'); } catch (e) { base = null; }
@@ -635,10 +636,10 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
     }
     const raw = {};
     try {
-      for (const t of TABLES) {
+      await Promise.all(TABLES.map(async (t) => {
         try { raw[t] = await fetchAll(t); avail[t] = true; }
         catch (e) { if (!OPTIONAL.has(t)) throw e; raw[t] = []; avail[t] = false; console.warn('sync: таблицы ' + T(t) + ' нет в базе — ' + (t === 'keys' ? 'журнал ключей только на этом компьютере (выполните supabase/keys.sql)' : 'комментарии/сообщения выключены')); }
-      }
+      }));
     } catch (e) { badge('err', e.message || String(e)); return false; }
     // перенос рейтинга из kv в таблицу rates: таблица пуста, а в kv оценки есть
     const kvRating = raw.kv.find((r) => r.id === 'rating');
@@ -901,8 +902,12 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
   };
   // инвентаризация ключей (inventory.js, supabase/v104.sql): таблица inv городка. В общую синхронизацию (TABLES) не входит:
   // номера замков не должны попадать в память каждого компьютера, где открыто «Проживание»
-  const invQ = async (q0) => {
+  const invQ = async (q0, pages) => {
     let all = [];
+    if (pages) {                                      // большой список: первые части — одновременно (Туран — больше 2000 комнат)
+      const P = await Promise.all(Array.from({ length: pages }, (_, i) => q0().order('id').range(i * 1000, i * 1000 + 999)));
+      for (const { data, error } of P) { if (error) throw error; all = all.concat(data || []); if (!data || data.length < 1000) return all; }
+    }
     for (;;) {
       const { data, error } = await q0().order('id').range(all.length, all.length + 999);
       if (error) throw error;
@@ -912,7 +917,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
   };
   window.sbInv = {
     // все строки (кроме журнала g:, если не log) или изменённые после since
-    list: (prefix, since, log) => invQ(() => { let q = sb.from(prefix + 'inv').select('id,data,updated_at'); if (!log) q = q.not('id', 'like', 'g:%'); return since ? q.gt('updated_at', since) : q; }),
+    list: (prefix, since, log) => invQ(() => { let q = sb.from(prefix + 'inv').select('id,data,updated_at'); if (!log) q = q.not('id', 'like', 'g:%'); return since ? q.gt('updated_at', since) : q; }, since ? 0 : 3),
     pick: async (prefix, ids) => (await Promise.all(ids.map((p) => invQ(() => sb.from(prefix + 'inv').select('id,data').like('id', p))))).flat(),
     log: async (prefix, n) => {
       const { data, error } = await sb.from(prefix + 'inv').select('id,data').like('id', 'g:%').order('updated_at', { ascending: false }).range(0, n - 1);

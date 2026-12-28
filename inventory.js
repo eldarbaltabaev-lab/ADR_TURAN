@@ -40,7 +40,7 @@ const okId = (v) => !!v && !BAD.test(v);
 const cleanD = (L) => (Array.isArray(L) ? L : []).filter((b) => b && okId(String(b.id || ''))).map((b) => {
   const seen = new Set();
   const rooms = (b.rooms || []).filter((r) => r && okId(String(r.n ?? '')) && !seen.has(String(r.n)) && seen.add(String(r.n))).map((r) => (r.name ? { n: r.n, name: str(r.name, 80) } : { n: r.n }));
-  return b.mf ? { id: String(b.id), mf: true, rooms } : { id: String(b.id), rooms };
+  return b.mf || b.id === 'MF' ? { id: String(b.id), mf: true, rooms } : { id: String(b.id), rooms };
 });
 const cleanM = (m) => { const o = {}; Object.entries(m || {}).forEach(([k, v]) => { if (okId(k) && v) o[k] = { lock: str(v.lock, 40), code: str(v.code, 40) }; }); return o; };
 const cleanH = (h) => {
@@ -230,7 +230,16 @@ let D=[],R=[],S=null,SUMM={},ROLE='user',NOTES=[],ADM={};
 const NORM=5,sum=a=>a[0]+a[1]+a[2]+a[3];
 let V={t:'home'};
 function defBr(){return ['KALE','ЗУБЕР']}
-function mig(){for(const k of['c','m','n','ak'])if(!S[k])S[k]={};for(const k of['hist','lost','mv'])if(!S[k])S[k]=[];if(!S.br)S.br=defBr();R.forEach(x=>{if(!S.c[x.id])S.c[x.id]=[0,0,0,0]})}
+// новая комната: у горничных и аварийный — по одному ключу; в служебных помещениях нормы нет
+const def0=b=>isSvc(b)?[0,0,0,0]:[0,0,1,1];
+function mig(){for(const k of['c','m','n','ak'])if(!S[k])S[k]={};for(const k of['hist','lost','mv'])if(!S[k])S[k]=[];if(!S.br)S.br=defBr();R.forEach(x=>{if(!S.c[x.id])S.c[x.id]=def0(x.b)})}
+// городок ещё не считали: нет ни одной инвентаризации и на ресепшн везде 0 (перенесены только блоки, комнаты и марки).
+// До первого подсчёта горничные и аварийный — по 1, а «Гость» повторяет проживание ADR; дальше гости заполняются при «Начать»
+const fresh=()=>!!S&&!S.ses&&!S.hist.length&&R.every(x=>isSvc(x.b)||!S.c[x.id][1]);
+function freshFill(){if(!R.length||!fresh())return;let n=0,g=0;
+ R.forEach(x=>{if(isSvc(x.b))return;const a=S.c[x.id];if(!sum(a)&&!lostOpen(x.id,2)&&!lostOpen(x.id,3)){a[2]=a[3]=1;n++}
+  const v=adrGuests(x);if(v!=null&&a[0]!=Math.min(9,v)){a[0]=Math.min(9,v);g++}});
+ if(n)logEv('ses','До первой инвентаризации: горничные и аварийный по 1 — комнат '+n);if(g)logEv('ses','До первой инвентаризации: гости по проживанию ADR — комнат '+g);if(n||g)save()}
 const lk=(x,m)=>{const l=(m||S.m)[x.id]||{lock:'',code:''};return{lock:l.lock||'',code:l.lock=='KALE'?l.code||'':''}};
 const cnt=b=>R.filter(x=>lk(x).lock==b).length;
 const pad=n=>String(n).padStart(2,'0'),ymd=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
@@ -254,7 +263,7 @@ function dots(t,mf){let h='';const n=mf?Math.min(Math.max(t,1),5):5;for(let i=0;
 function vHome(){let E=0,H=0,B=0,K=0,N=0;const W=[0,0,0,0],G={},bd=[];
  D.forEach(b=>{const s=stats(b);if(!isSvc(b.id)){E+=s.e;H+=s.h;B+=s.bad;N+=s.n;b.rooms.forEach(r=>{const id=b.id+'-'+r.n,a=S.c[id];a.forEach((v,i)=>W[i]+=v);if(sum(a)!=NORM)bd.push([id,b.id,sum(a)-NORM])})}K+=s.k;(G[grp(b.id)]=G[grp(b.id)]||[]).push([b,s])});
  const pc=E?Math.round(H/E*100):0,nm=['Гости','Ресепшн','Горничные','Аварийный'];
- let h='<section class="hero"><div><p class="k">Ключей на месте</p><h1>'+H+'<small>из '+E+'</small></h1><p class="mu" style="margin:0">'+pc+'% от нормы. '+(B?'В '+B+' из '+N+' комнат ключей не '+NORM:'Во всех '+N+' комнатах по '+NORM+' ключей')+'.</p></div>'+ring(pc)+'<div class="acts">'+(S.ses?'<span class="sess">Идёт инвентаризация</span><button class="pr" data-a="finish">Завершить</button>':'<button class="pr" data-a="start">Начать инвентаризацию</button>')+'<button class="gh" data-a="adr">Файл проживания</button><button class="gh" data-a="xlsx">Отчёт в Excel</button></div></section>';
+ let h='<section class="hero"><div><p class="k">Ключей на месте</p><h1>'+H+'<small>из '+E+'</small></h1><p class="mu" style="margin:0">'+pc+'% от нормы. '+(B?'В '+B+' из '+N+' комнат ключей не '+NORM:'Во всех '+N+' комнатах по '+NORM+' ключей')+'.</p></div>'+ring(pc)+'<div class="acts">'+(S.ses?'<span class="sess">Идёт инвентаризация</span><button class="pr" data-a="finish">Завершить</button>':'<button class="pr" data-a="start">Начать инвентаризацию</button>')+'<button class="gh" data-a="xlsx">Отчёт в Excel</button></div></section>';
  h+='<div class="two"><div class="card"><h3>Где сейчас ключи</h3><div class="stk">'+W.map((v,i)=>'<i class="c'+i+'" style="flex:'+(v||.01)+'"></i>').join('')+'</div><div class="lg">'+W.map((v,i)=>'<span><i class="c'+i+'"></i>'+nm[i]+' <b>'+v+'</b></span>').join('')+'</div><h3 style="margin-top:26px">Марки замков</h3>'+S.br.slice(0,5).map(b=>{const n=cnt(b);return '<div class="br"><span>'+esc(b)+'</span><div class="bar"><i style="width:'+(N?Math.round(n/N*100):0)+'%"></i></div><b>'+n+'</b></div>'}).join('')+'</div>';
  h+='<div class="card"><h3>Требуют внимания</h3>'+(bd.length?bd.slice(0,14).map(x=>'<button class="ich" data-go="'+x[1]+'"><b>'+x[0]+'</b>'+pill(x[2]<0?'wa':'er',(x[2]>0?'+':'')+x[2])+'</button>').join('')+(bd.length>14?'<p>и ещё '+(bd.length-14)+' — в разделе «Расхождения»</p>':''):'<p class="empty">Расхождений нет. Везде норма.</p>')+'</div></div>';
  Object.keys(G).forEach(g=>{h+='<h3 class="gt">'+g+'</h3><div class="grid">'+G[g].map(a=>{const b=a[0],s=a[1],mf=isSvc(b.id),pc=mf||!s.e?0:Math.min(100,Math.round(s.h/s.e*100));
@@ -285,7 +294,7 @@ function vSearch(){const q=V.q.toLowerCase(),l=R.filter(x=>(x.id+' '+lk(x).lock+
 function vBr(){const rows=S.br.map(b=>{const n=cnt(b);return '<tr><td><b>'+(S.br.indexOf(b)+1)+'. '+esc(b)+'</b><td>'+n+'<td><div class="acts"><button class="sc" data-a="mv" data-b="'+esc(b)+'" data-t="-1">↑</button><button class="sc" data-a="mv" data-b="'+esc(b)+'" data-t="1">↓</button><button class="sc" data-a="ren" data-b="'+esc(b)+'">Переименовать</button>'+(n?'':'<button class="sc er" data-a="delb" data-b="'+esc(b)+'">Удалить</button>')+'</div>'}).join('');
  return '<p class="hint" style="margin-top:0">Марку комнаты меняют в списке блока. Переименование меняет марку во всех комнатах сразу, так можно объединить опечатки.</p><div class="w" style="margin-top:12px"><table><thead><tr><th>Марка<th>Комнат<th></thead>'+rows+'<tfoot><tr><td class="mu">Не указана<td>'+cnt('')+'<td></tfoot></table></div><div class="add"><input id="nb" placeholder="Новая марка"><button class="pr" data-a="addb">Добавить марку</button></div>'}
 function vData0(){return '<div class="card"><b>Отчёт и резервная копия</b><p>Отчёт в Excel: у Перманента по вашему исходному файлу, у остальных городков новый файл со сводкой и листом на каждый блок. Данные хранятся в общей базе ADR и входят в её ночную копию.</p><div class="acts"><button class="pr" data-a="xlsx">Отчёт в Excel</button><button class="sc" data-a="json">Скачать копию (JSON)</button>'+(ROLE=='admin'?'<button class="sc" data-a="import">Загрузить копию</button>':'')+'<button class="sc" data-a="csv">Все блоки в CSV</button><button class="sc" data-a="short" title="Только комнаты, где ключей меньше '+NORM+' — сколько не хватает">Не хватает до '+NORM+' (Excel)</button></div></div>'+(ROLE=='admin'?vMove()+'<div class="card"><b>Начать заново</b><p>Обнулит количество ключей и марки во всех комнатах и удалит историю. Блоки и список марок останутся. Доступно администратору.</p><button class="sc er" data-a="reset">Сбросить всё</button></div>':'')}
-function vData(){const on=document.documentElement.dataset.dense=='on';return vAdr()+'<div class="card"><b>Файл проживания</b><p>Обычно не нужен: число гостей берётся из ADR само. Из листа «Список ADR» берётся число проживающих в каждой комнате и записывается в поле «Гость». '+(S.adr?'Последняя загрузка: '+esc(S.adr.name)+', '+new Date(S.adr.at).toLocaleString('ru-RU')+'.':'Файл ещё не загружали.')+'</p><button class="pr" data-a="adr">Загрузить файл проживания</button></div>'+vData0()+'<div class="card"><b>Вид таблиц</b><p>Плотный вид помещает больше комнат на экран. Клавиши: «/» — поиск, Ctrl+Z — отменить последнее изменение.</p><div class="acts"><button class="'+(on?'sc':'pr')+'" data-a="dense" data-t="off">Обычный</button><button class="'+(on?'pr':'sc')+'" data-a="dense" data-t="on">Плотный</button></div></div>'}
+function vData(){const on=document.documentElement.dataset.dense=='on';return vAdr()+vData0()+'<div class="card"><b>Вид таблиц</b><p>Плотный вид помещает больше комнат на экран. Клавиши: «/» — поиск, Ctrl+Z — отменить последнее изменение.</p><div class="acts"><button class="'+(on?'sc':'pr')+'" data-a="dense" data-t="off">Обычный</button><button class="'+(on?'pr':'sc')+'" data-a="dense" data-t="on">Плотный</button></div></div>'}
 function navR(){const nk=['hist','data','br','issues','all','adm','reg','cmp'].includes(V.t)?V.t:'home',bl=badL().length;$('#nav').innerHTML=[['home','g','Блоки'],['issues','w','Расхождения'],['hist','h','История'],['reg','b','Учёт'],['br','t','Марки'],['data','d','Данные'],['all','o','Итог ВГ']].concat(ROLE=='admin'?[['adm','s2','Контроль']]:[]).map(n=>'<button data-v="'+n[0]+'" class="'+(n[0]==nk?'on':'')+'">'+svg(P[n[1]])+'<span>'+n[2]+'</span>'+(n[0]=='issues'&&bl?'<em>'+bl+'</em>':'')+'</button>').join('');placeInd();}
 let LB='';
 
@@ -306,9 +315,6 @@ const GRP=['ЗУБЕР','UNIVERSAL'];
 function u32(v,o){return v.getUint32(o,true)}
 const CT=(()=>{const t=[];for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
 const crc=b=>{let c=-1;for(let i=0;i<b.length;i++)c=CT[(c^b[i])&255]^(c>>>8);return(c^-1)>>>0};
-function unzip(buf){const v=new DataView(buf.buffer,buf.byteOffset,buf.byteLength);let e=buf.length-22;while(u32(v,e)!=0x06054b50)e--;const n=v.getUint16(e+10,true);let p=u32(v,e+16);const L=[],td=new TextDecoder();
- for(let i=0;i<n;i++){const nl=v.getUint16(p+28,true),el=v.getUint16(p+30,true),cl=v.getUint16(p+32,true),lo=u32(v,p+42),cs=u32(v,p+20),ds=lo+30+v.getUint16(lo+26,true)+v.getUint16(lo+28,true);
-  L.push({name:td.decode(buf.subarray(p+46,p+46+nl)),m:v.getUint16(p+10,true),t:v.getUint16(p+12,true),d:v.getUint16(p+14,true),crc:u32(v,p+16),us:u32(v,p+24),raw:buf.subarray(ds,ds+cs)});p+=46+nl+el+cl}return L}
 function zip(E){const te=new TextEncoder(),P=[],C=[];let off=0;
  E.forEach(e=>{const nm=te.encode(e.name),h=new DataView(new ArrayBuffer(30)),c=new DataView(new ArrayBuffer(46));
   h.setUint32(0,0x04034b50,true);h.setUint16(4,20,true);h.setUint16(6,0x800,true);h.setUint16(8,e.m,true);h.setUint16(10,e.t,true);h.setUint16(12,e.d,true);h.setUint32(14,e.crc,true);h.setUint32(18,e.raw.length,true);h.setUint32(22,e.us,true);h.setUint16(26,nm.length,true);
@@ -316,7 +322,6 @@ function zip(E){const te=new TextEncoder(),P=[],C=[];let off=0;
   P.push(new Uint8Array(h.buffer),nm,e.raw);C.push(new Uint8Array(c.buffer),nm);off+=30+nm.length+e.raw.length});
  const cs=C.reduce((a,b)=>a+b.length,0),z=new DataView(new ArrayBuffer(22));z.setUint32(0,0x06054b50,true);z.setUint16(8,E.length,true);z.setUint16(10,E.length,true);z.setUint32(12,cs,true);z.setUint32(16,off,true);
  return new Blob([...P,...C,new Uint8Array(z.buffer)],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})}
-async function inflate(b){return new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer())}
 function mkX(sh){const te=new TextEncoder(),F=(n,s)=>{const raw=te.encode(s);return{name:n,m:0,t:0,d:33,crc:crc(raw),us:raw.length,raw}},X='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',N='xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"',RN='http://schemas.openxmlformats.org/officeDocument/2006/relationships',RP='xmlns="http://schemas.openxmlformats.org/package/2006/relationships"',nm=(s,i)=>esc(String(s).replace(/[\[\]:*?\/\\]/g,' ').slice(0,31)||'Лист'+(i+1));
  const E=[F('[Content_Types].xml',X+'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'+sh.map((s,i)=>'<Override PartName="/xl/worksheets/sheet'+(i+1)+'.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>').join('')+'</Types>'),
  F('_rels/.rels',X+'<Relationships '+RP+'><Relationship Id="rId1" Type="'+RN+'/officeDocument" Target="xl/workbook.xml"/></Relationships>'),
@@ -444,7 +449,6 @@ document.addEventListener('click',e=>{const t=e.target.closest('button,[data-go]
  else if(d.a=='hdel'){if(confirm('Удалить эту инвентаризацию из истории?')){const h=S.hist.splice(+d.i,1)[0];if(h)logEv('ses','Удалена из истории инвентаризация за '+fmt(h.due));save()}}
  else if(d.a=='csv')dl('keys_'+(V.t=='block'?V.id:'all')+'_'+ymd(new Date())+'.csv',csv(S.c,V.t=='block'?V.id:''),'text/csv');
  else if(d.a=='hcsv'){const h=S.hist[+d.i];dl('akt_'+h.due+'.csv',csv(h.snap,'',h.m||{}),'text/csv')}
- else if(d.a=='adr')$('#adr').click();
   else if(d.a=='addrooms'){if(confirm('Добавить в инвентаризацию комнаты из ADR: '+newRooms().length+'? Количество ключей в них — 0.'))addRooms()}
   else if(d.a=='move'){$('#mvf').click();return}
  else if(d.a=='adrg'){const n=adrApply();toast('Поле «Гость» по ADR: изменено комнат '+n)}
@@ -519,27 +523,6 @@ function vAll(){const all=Object.assign({},SUMM,{[CAMP.id]:mySumm()}),ids=Object
   +(ROLE=='admin'&&k!=CAMP.id?'<div class="acts" style="margin-top:12px"><button class="pr" data-a="admcamp" data-cp="'+k+'">Открыть подробно</button></div>':'')+'<details><summary>По блокам</summary><table>'+(a.blocks||[]).map(b=>'<tr><td>'+esc(b.id)+'<td>'+b.h+' / '+b.e+(b.bad?' · '+b.bad+' не 5/5':'')).join('')+'</table></details></div>'}).join('')+'</div>';
  return h}
 
-// ───────── файл проживания (запасной путь) ─────────
-async function rdZ(E,n){const e=E.find(z=>z.name==n);return e?new TextDecoder().decode(e.m?await inflate(e.raw):e.raw):''}
-const xu=s=>s.replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&apos;/g,"'").replace(/&amp;/g,'&');
-async function loadADR(f){try{
- const E=unzip(new Uint8Array(await f.arrayBuffer())),wb=await rdZ(E,'xl/workbook.xml'),rl=await rdZ(E,'xl/_rels/workbook.xml.rels'),tags=[...wb.matchAll(/<sheet\b[^>]*>/g)].map(m=>m[0]);
- const sh=tags.find(t=>/name="Список ADR\s*"/i.test(t))||tags.find(t=>/name="[^"]*ADR[^"]*"/i.test(t));if(!sh)throw new Error('в файле нет листа «Список ADR»');
- const rid=sh.match(/r:id="([^"]+)"/)[1],rel=[...rl.matchAll(/<Relationship\b[^>]*>/g)].map(m=>m[0]).find(t=>t.includes('Id="'+rid+'"')),tg=rel.match(/Target="([^"]+)"/)[1].replace(/^\//,'').replace(/^xl\//,'');
- const ss=[...(await rdZ(E,'xl/sharedStrings.xml')).matchAll(/<si>([\s\S]*?)<\/si>/g)].map(m=>xu([...m[1].matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map(t=>t[1]).join(''))),x=await rdZ(E,'xl/'+tg);
- const K=s=>String(s).replace(/[-\s]/g,'').toUpperCase(),occ={},seen={};let bc='',rc='',hd=0;
- for(const rw of x.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)){const o={};
-  for(const c of rw[1].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)){const a=c[1],col=(a.match(/\br="([A-Z]+)\d+"/)||[])[1],t=(a.match(/\bt="(\w+)"/)||[])[1],b=c[2]||'';let v=(b.match(/<v>([\s\S]*?)<\/v>/)||[])[1];
-   if(t=='s')v=ss[+v];else if(t=='inlineStr')v=xu([...b.matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map(m=>m[1]).join(''));else if(v!=null)v=xu(v);if(col&&v!=null)o[col]=v}
-  if(hd<3&&!(bc&&rc)){hd++;for(const k in o){if(/block/i.test(o[k]))bc=k;if(/^room/i.test(String(o[k]).trim()))rc=k}continue}
-  const b=String(o[bc]||'').trim(),r=parseInt(o[rc]);if(!b||!r)continue;const k=K(b)+'|'+r;seen[k]=1;if(String(o.A||'').trim()||String(o.B||'').trim())occ[k]=(occ[k]||0)+1}
- let n=0,res=0,miss=0;const key=x=>K(x.b)+'|'+x.r.n;R.forEach(x=>{if(isSvc(x.b))return;if(seen[key(x)]){n++;res+=occ[key(x)]||0}else miss++});
- if(!n)throw new Error('номера блоков и комнат из файла не совпали с вашими');
- if(!confirm('Файл «'+f.name+'»: найдено комнат '+n+', проживающих '+res+(miss?', комнат без данных в файле '+miss:'')+'. Записать это в поле «Гость»?'))return;
- R.forEach(x=>{if(!isSvc(x.b)&&seen[key(x)])S.c[x.id][0]=occ[key(x)]||0});
- S.adr={at:new Date().toISOString(),name:f.name};save();render();toast('Поле «Гость» обновлено: '+n+' комнат')}
- catch(err){alert('Не удалось прочитать файл: '+err.message)}}
-
 // ───────── проживание и журнал ключей из ADR ─────────
 // «не взял ключ», «не взяла ключи», «ключи не брал», «без ключа» — ключ гостя остался на ресепшн
 const ADR_NOKEY=/без\s+ключ|не\s*(?:взял|взяла|брал|брала|получил|получила|выдан\w*|выдали)\s+(?:\S+\s+)?ключ|ключ\w*\s+не\s*(?:взял|взяла|брал|брала|получил|получила|выда)/i;
@@ -578,7 +561,7 @@ function adrRefresh(){const st=window.sbStatus&&sbStatus();if(!st||!st.ready||!S
  const map={};let n=0,nk=0;(DB.people||[]).forEach(p=>{if(!p||p.gone||p.iso||!p.key)return;const k=adrK(p.key);if(!k)return;const nok=ADR_NOKEY.test(String(p.cmt||''));(map[k]=map[k]||[]).push({n:[p.name,p.sur].filter(Boolean).join(' '),c:String(p.cmt||''),nok});n++;if(nok)nk++});
  ADRG={map,n,nk};
  if(st.avail&&st.avail.keys===false)ADRK=null;else{ADRK={};(DB.keys||[]).forEach(r=>{if(r&&r.id!=null&&okId(String(r.id)))ADRK[r.id]=r})}
- if(D.length)adrKeysApply();soon()}
+ if(D.length){adrKeysApply();freshFill()}soon()}
 // комнаты из ADR, которых в инвентаризации нет
 function newRooms(){const H=new Set(R.filter(x=>!isSvc(x.b)).map(adrRid));return Object.values(DB.rooms||{}).filter(r=>r&&r.b&&r.n!=null&&okId(String(r.b))&&okId(String(r.n))&&!H.has(adrK(r.b+'|'+r.n)))}
 function addRooms(){const L=newRooms(),K=x=>x.replace(/[-\s]/g,'').toUpperCase(),nat=(a,b)=>String(a).localeCompare(String(b),'ru',{numeric:true});if(!L.length)return;
@@ -820,7 +803,6 @@ async function moveFile(f) {
   V = { t: 'data' }; render();
 }
 $('#mvf').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) moveFile(f); };
-$('#adr').onchange = (e) => { const f = e.target.files[0]; if (f) loadADR(f); e.target.value = ''; };
 // копия этого сайта (JSON) — только администратор и только своего городка
 $('#imp').onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = ''; if (!f || ROLE != 'admin') return;
@@ -835,14 +817,14 @@ $('#imp').onchange = async (e) => {
 
 // ───────── вход: кто вошёл, в какие городки ему можно ─────────
 async function myCamps() {
-  const L = []; let dir = null;
-  for (const c of Object.values(CAMPS)) {
+  let dir = null;
+  const L = await Promise.all(Object.values(CAMPS).map(async (c) => {
     let v;
     try { v = await sbRpc('camp_is_viewer', { prefix: c.prefix }); }      // то же правило, по которому пускает база
-    catch (e) { dir = dir || (await sbDirectory()); const r = dir[c.id] || {}, me = r[window.sbEmail]; v = !window.sbIsAdmin && Object.keys(r).length > 0 && (!me || me.role === 'viewer'); }
-    if (!v) L.push(c);
-  }
-  return L;
+    catch (e) { dir = await (dir = dir || sbDirectory()); const r = dir[c.id] || {}, me = r[window.sbEmail]; v = !window.sbIsAdmin && Object.keys(r).length > 0 && (!me || me.role === 'viewer'); }
+    return v ? null : c;
+  }));
+  return L.filter(Boolean);
 }
 const campUrl = (id) => location.pathname + '?camp=' + id;
 let started = false;
