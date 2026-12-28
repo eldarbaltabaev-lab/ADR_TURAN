@@ -9,7 +9,7 @@ H.XMV = true;
   const acc = (e, p) => { const u = roles(p)[e], al = Object.keys(PFX).some((q) => (roles(q)[e] || {}).all); return u && !u.all ? (u.role === 'viewer' ? 'view' : 'full') : al ? 'view' : 'none'; };
   // горничные: S — профили { id, code, name, adr: имя в общем виде, toks… }. Имя сравниваем просто строкой: свёртку кириллицы проверяет SQL-тест
   const HKC = { S: [] }, hkS = (t) => HKC.S.find((x) => x.toks.includes(t)), hkN = (y) => y.name + ' ' + y.sur;
-  const hkLive = (s) => { for (const p of Object.keys(PFX)) { const x = srv.dump(p + 'people').find((y) => !y.gone && s.adr.includes(hkN(y))); if (x) return { p, id: String(x.id), k: x.key }; } return null; };
+  const hkLive = (s) => { for (const p of Object.keys(PFX)) { const x = srv.dump(p + 'people').find((y) => !y.gone && s.adr.includes(hkN(y)) && !(s.emp && y.emp && s.emp !== y.emp)); if (x) return { p, id: String(x.id), k: x.key }; } return null; };
   const hkMe = (t) => { const s = hkS(t); if (!s) return { no: true }; const l = hkLive(s), o = { name: s.name, off: s.off, on: !!l && !s.off }; if (!o.on) return o;
     return { ...o, live: l.p, camp: s.lc !== l.p ? l.p : s.camp, blocks: s.lc !== l.p ? [] : s.blocks, ask: !s.blocks.length || s.lc !== l.p, all: { '': ['A1', 'A2', 'B1'], permanent_: ['C1'], kerege_: ['1A'] } }; };
   srv.rpcs = {
@@ -236,6 +236,8 @@ H.XMV = true;
   await p.bringToFront(); await p.evaluate(() => document.activeElement.blur()); live('', 810, 'Madina', 'Zaezdova', 'A1|120');
   H.check('заселили — в карточке сама стала «на вахте»', await card('На вахте: 2 · ждут заезда: 1') && /A1-120/.test(await p.innerText('#hkc')), await p.innerText('#hkc'));
   await k.bringToFront(); await k.click('#go'); await has('Где вы сейчас работаете', k); H.check('и тот же код сразу сработал, на ресепшене ничего не нажимали', HKC.S.find((x) => x.code === '7301').toks.length === 1);
+  srv.tbl('people').set('811', { id: '811', data: { id: 811, name: 'Айнур', sur: 'Новикова', key: 'A1|121', emp: '889', comp: 'EURASIA SERVICE SOLUTIONS', in: iso(0) }, updated_at: srv.now() }); await p.bringToFront(); srv.broadcast('people', [{ eventType: 'INSERT', new: srv.tbl('people').get('811'), old: null }]);
+  H.check('таб. № указан с ошибкой: карточка сама говорит, что заселён человек с таким именем, и предлагает «Привязать»', await card('В ADR живёт Айнур Новикова \\(.*A1-121, таб\\. 889.*а код выдан на таб\\. 888\\. Это она — нажмите «Привязать»') && !/В ADR живёт Madina/.test(await p.innerText('#hkc')), await p.innerText('#hkc')); await p.screenshot({ path: __dirname + '/out/Горничные_заранее_номер.png' });
   t = JSON.stringify(srv.dump('hist')) + await p.evaluate(() => JSON.stringify(uiHistNow(DB))); H.check('в истории — кому выдан код до приезда, без самого кода', /Madina Zaezdova: выдан код до приезда/.test(t) && !/730[12]/.test(t.replace(/"(at|id|t|updated_at)":"?[^,}]*/g, '')));
   const vv = await H.open(V, 'turan', 'index', 'board', 'all@test.kz'); await H.settle(vv, 200);
   H.check('«просмотр» карточку горничных не видит', await vv.evaluate(() => { S.dt = 'users'; go('data'); return !$('#hkc'); }));

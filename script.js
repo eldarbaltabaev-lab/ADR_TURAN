@@ -4810,11 +4810,18 @@ function hkBody() {
       <input id="hk-q" style="flex:1;min-width:160px" placeholder="Забыла код? Фамилия или номер" value="${esc(HK.q)}" oninput="HK.q=this.value;hkDraw()"></div>
     <div id="hk-l">${hkList()}</div>`;
 }
+// выдан заранее, в ADR уже живёт человек с таким именем, но база его не узнала: таб. № или компания другие — пусть решит ресепшен
+function hkTwin(r, who) {
+  if (!r.pre || r.on || r.off) return '';
+  const k = nsNk(r.name), p = who.find((x) => { const e = normEmp(x.emp); return nsNk(nm(x)) === k && (r.emp && e ? r.emp !== e : !HK_OWN.test(x.comp || '')); });
+  return p ? `<div style="color:var(--rd);margin-top:4px">В ADR живёт ${esc(nm(p))} (${esc([uiXRoom(p.key), p.emp && 'таб. ' + p.emp, p.comp].filter(Boolean).join(', '))})${r.emp && p.emp ? `, а код выдан на таб. ${esc(r.emp)}` : ', а код выдан на сотрудника EURASIA SERVICE SOLUTIONS'}. Это она — нажмите «Привязать».</div>` : '';
+}
 function hkList() {
   const R = HK.d.rows, on = R.filter((r) => r.on), pre = R.filter((r) => !r.on && r.pre && !r.off), rest = R.filter((r) => !r.on && !pre.includes(r)), q = HK.q.trim(), num = q.replace(/\s/g, '');
+  const who = pre.length ? [...DB.people, ...(XC.L || [])] : [];
   const item = (r) => `<div class="it"><div style="flex:1;min-width:180px"><b>${esc(r.name)}</b> ${r.off ? '<span class="c r">отключена</span>' : r.on ? '<span class="c g">на вахте</span>' : r.pre ? '<span class="c a">ждёт заезда</span>' : '<span class="c">нет среди проживающих</span>'}
       <div class="hk-c">${r.code}</div>
-      <div class="mu">${[r.k ? `живёт: ${esc(hkCampT(r.live))} ${esc(uiXRoom(r.k))}` : '', r.blocks.length ? `${r.on ? 'работает' : 'работала'}: ${r.camp !== r.live || !r.on ? esc(hkCampT(r.camp)) + ' ' : ''}${esc(r.blocks.join(', '))}` : '', r.pre && !r.on ? 'код заработает после заселения' : r.seen ? 'заходила ' + histT(r.seen) : 'ещё не заходила', r.open ? 'код можно ввести до ' + histT(r.open) : ''].filter(Boolean).join(' · ')}</div></div>
+      <div class="mu">${[r.k ? `живёт: ${esc(hkCampT(r.live))} ${esc(uiXRoom(r.k))}` : '', r.blocks.length ? `${r.on ? 'работает' : 'работала'}: ${r.camp !== r.live || !r.on ? esc(hkCampT(r.camp)) + ' ' : ''}${esc(r.blocks.join(', '))}` : '', r.pre && !r.on ? 'код заработает после заселения' : r.seen ? 'заходила ' + histT(r.seen) : 'ещё не заходила', r.open ? 'код можно ввести до ' + histT(r.open) : ''].filter(Boolean).join(' · ')}</div>${hkTwin(r, who)}</div>
       <button class="b s ic" title="Скопировать сообщение с кодом" onclick="hkCopy('${r.id}')">${ico('copy', 'sm')}</button>
       ${r.open || r.off || (r.pre && !r.on) ? '' : `<button class="b s" onclick="hkSet('${r.id}','open')" title="Новый телефон или приложение переустановлено: код снова можно ввести">Разрешить вход</button>`}
       ${!r.on && !r.off ? `<button class="b s" onclick="hkLink('${r.id}')" title="Живёт в городке, но имя в ADR записано иначе">Привязать</button>` : ''}
