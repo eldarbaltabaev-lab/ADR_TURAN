@@ -62,6 +62,11 @@ const ADM = 'boss@test.kz', ED = 'ed@test.kz', ED2 = 'ed2@test.kz', KG = 'kg@tes
   H.check('из инвентаризации «Брони» открываются в прежней вкладке без перезагрузки', await s1.evaluate(() => window.MARK === 1 && S.page === 'book') && A.pages().length === nT);
   await s1.evaluate(() => uiNav('inv')); await w1.waitForTimeout(500);
   H.check('повторное нажатие — та же вкладка, без перезагрузки', await w1.evaluate(() => window.MARK === 7) && A.pages().length === nT);
+  await A.route('**/_t/enclosement.html', (r) => r.fulfill({ path: `${H.REPO}/_t/turan_enclosement.html`, contentType: 'text/html' }));
+  const [w2] = await Promise.all([A.waitForEvent('page'), s1.evaluate(() => uiNav('enc'))]); await w2.waitForURL(/enclosement\.html/); await w2.waitForFunction(() => document.body && document.body.dataset.page === 'enc' && window.uiNav);
+  await w2.evaluate(() => { window.MARK = 9; }); const nE = A.pages().length; await s1.evaluate(() => uiNav('enc')); await w2.waitForTimeout(500);
+  H.check('Enclosement — так же: своя вкладка, повторно без перезагрузки', await w2.evaluate(() => window.MARK === 9) && A.pages().length === nE, w2.url());
+  await w2.close();
   await w1.close();
 
   H.section('Подсчёт и два компьютера', 'turan');

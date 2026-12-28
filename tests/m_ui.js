@@ -82,6 +82,7 @@ const med = (a) => { const s = [...a].sort((x, y) => x - y); return s[Math.floor
     await C.route('**/_t/enclosement.html', (r) => r.fulfill({ path: `${H.REPO}/_t/${camp}_enclosement.html`, contentType: 'text/html' }));
     await C.route(/localhost:8765\/index\.html/, (r) => r.fulfill({ path: `${H.REPO}/_t/${camp}_index.html`, contentType: 'text/html' }));
     const [pop] = await Promise.all([C.waitForEvent('page', { timeout: 5000 }).catch(() => null), p.click('#side nav button[data-p="enc"]')]);
+    if (pop) await pop.waitForURL(/enclosement/, { timeout: 5000 }).catch(() => {});   // вкладка создаётся пустой и сразу переходит
     check('Пункт меню «Enclosement» открывает Enclosement в новой вкладке', !!pop && /enclosement/.test(pop ? pop.url() : ''), pop ? pop.url().split('/').pop() : 'вкладка не открылась');
     if (pop) {
       await pop.waitForFunction(() => window.__sbTest, null, { timeout: 8000 }).catch(() => {});
