@@ -66,7 +66,7 @@
       try {
         const o = await rpc('hk_login', { p_code: digits(i.value), p_was: get('was', null) });
         if (o.err === 'used') return login('Для этого телефона код нужно разрешить. Подойдите на ресепшен: там нажмут «Разрешить вход».');
-        if (o.err) return login(o.err === 'wait' ? 'Слишком много неверных кодов. Попробуйте через 15 минут или подойдите на ресепшен.' : 'Код не подошёл. Проверьте цифры.');
+        if (o.err) return login(o.err === 'wait' ? 'Слишком много неверных кодов. Попробуйте через 15 минут или подойдите на ресепшен.' : 'Код не подошёл. Проверьте цифры. Если вас ещё не заселили, введите его снова после заселения.');
         tok = o.tok; put('tok', tok);
         if (location.hash) history.replaceState(null, '', location.pathname);
       } catch (e) { return login(errT(e)); }

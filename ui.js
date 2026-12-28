@@ -1090,20 +1090,21 @@ async function uiUndo(id) {
 
 // ── жильцы других городков: поиск и сообщение о переселении ──
 // Данные других городков читаются из облака (только чтение) и кэшируются на 2 минуты.
-const XC = { at: 0, L: null, busy: null };
+// at — когда загружены (0 — устарели), t — когда загружали в последний раз, g — растёт, когда в другом городке что-то изменилось (onSbCamp)
+const XC = { at: 0, L: null, busy: null, t: 0, g: 0 };
 const uiXEmp = (e) => String(e ?? '').trim().replace(/\s+/g, '').replace(/^0+(?=\d)/, '').toLowerCase();
 async function uiXPeople(force) {
   if (!window.sbCamp || !sbCamp.ok()) return null;
   if (!force && XC.L && Date.now() - XC.at < 120000) return XC.L;
   if (XC.busy) return XC.busy;
   XC.busy = (async () => {
-    const out = [];
+    const out = [], g = XC.g;
     for (const c of CAMP_LIST.filter((x) => x.id !== CAMP.id)) {
       try {
         (await sbCamp.find(c.prefix)).people.forEach((p) => { if (p && p.key && !p.gone && (p.name || p.sur)) out.push({ ...p, xc: c.id, xt: c.title }); });
       } catch (e) { console.warn('Жильцы ' + c.title + ' не загружены:', (e && e.message) || e); }
     }
-    XC.L = out; XC.at = Date.now();
+    XC.L = out; XC.t = Date.now(); XC.at = g === XC.g ? XC.t : 0;      // пока загружали, что-то изменилось — в следующий раз загрузим снова
     return out;
   })();
   try { return await XC.busy; } finally { XC.busy = null; }
