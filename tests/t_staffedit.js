@@ -29,6 +29,7 @@ const H=require('./harness');const fs=require('fs');
  H.check('добавлен с таб. № в ВГ Туран, подстановка по таб. № работает',r.s&&r.s.w==='turan'&&!r.s.k&&r.f&&r.f.name==='Aidos',JSON.stringify(r));
  H.section('Изменение и удаление');
  await p.evaluate(()=>{const i=DB.staff.findIndex(x=>x.e==='99887766');staffEdit(i)});
+ await p.waitForFunction(()=>document.activeElement&&/^se_/.test(document.activeElement.id));   // то же: ждём курсор окна
  await p.fill('#se_x','декрет');await p.click('#md button.p');await H.settle(p,700);
  r=await p.evaluate(()=>DB.staff.filter(x=>x.e==='99887766'));
  H.check('изменён (пометка декрет), без дубля',r.length===1&&r[0].x==='декрет');

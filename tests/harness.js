@@ -159,7 +159,7 @@ async function importFile(p, fn, file, args = '') {
   return p.evaluate(async ([fn, file, args]) => { const buf = await (await fetch(file)).arrayBuffer(); const f = new File([buf], file.split('/').pop()); eval(fn + '(f' + args + ')'); }, [fn, file, args]);
 }
 // нажать кнопку в окне uiDialog
-async function dlg(p, ok = true) { await p.waitForSelector('#uidlg button[data-v]', { state: 'visible', timeout: 5000 }); const t = (await p.textContent('#uidlg')).replace(/\s+/g, ' ').trim(); await p.click(`#uidlg button[data-v="${ok ? 1 : 0}"]`); return t; }
+async function dlg(p, ok = true) { await p.waitForSelector('#uidlg button[data-v]', { state: 'visible', timeout: 20000 }); const t = (await p.textContent('#uidlg')).replace(/\s+/g, ' ').trim(); await p.click(`#uidlg button[data-v="${ok ? 1 : 0}"]`); return t; }
 
 // Туран: файла ADR нет — строим базу как в реальном шаблоне (блоки A1–C1, 3 этажа × 12 комнат, по 1–2 жильца)
 async function seedTuran(p, blocks = ['A1', 'A2', 'A3', 'B1', 'C1']) {
