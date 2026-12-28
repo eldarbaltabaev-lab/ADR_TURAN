@@ -1100,8 +1100,7 @@ async function uiXPeople(force) {
     const out = [];
     for (const c of CAMP_LIST.filter((x) => x.id !== CAMP.id)) {
       try {
-        const rows = await sbCamp.fetch(c.prefix, 'people');
-        rows.forEach((r) => { const p = r && r.data; if (p && p.key && !p.gone && (p.name || p.sur)) out.push({ ...p, xc: c.id, xt: c.title }); });
+        (await sbCamp.find(c.prefix)).people.forEach((p) => { if (p && p.key && !p.gone && (p.name || p.sur)) out.push({ ...p, xc: c.id, xt: c.title }); });
       } catch (e) { console.warn('Жильцы ' + c.title + ' не загружены:', (e && e.message) || e); }
     }
     XC.L = out; XC.at = Date.now();

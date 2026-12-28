@@ -1,6 +1,6 @@
 // Места компаний в ADR («ТОО "…"» вместо имени) — брони на компанию, а не жильцы
 const H = require('./harness'), fs = require('fs'); const U = H.DATA;
-(async () => { H.makePages(); fs.copyFileSync(H.DATA + 'ADR_KEREGE_10.12.xlsx', H.REPO + '/_t/kg2.xlsx'); fs.copyFileSync(H.DATA + 'ADR_PERMANENT_11.12.xlsx', H.REPO + '/_t/perm11.xlsx');
+(async () => { H.NOW = '2026-12-11T10:00:00'; H.makePages(); fs.copyFileSync(H.DATA + 'ADR_KEREGE_10.12.xlsx', H.REPO + '/_t/kg2.xlsx'); fs.copyFileSync(H.DATA + 'ADR_PERMANENT_11.12.xlsx', H.REPO + '/_t/perm11.xlsx');
   const b = await H.launch(); const srv = new H.Server(); const C = await H.computer(b, srv, 'A'); const errs = [];
   const adr = async (p, f) => { await H.importFile(p, 'importXlsx', f); await H.dlg(p, true).catch(() => {}); await p.waitForFunction(() => DB.people.length > 50, null, { timeout: 60000 }); await p.waitForTimeout(800); await H.settle(p, 300); };
   H.section('Кереге: «ТОО "ВЕРФ-строй"» — бронь на компанию', 'kerege');

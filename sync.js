@@ -60,9 +60,36 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
       admins = A; adminsOk = true;
     } catch (e) { admins = {}; adminsOk = false; }   // таблицы ещё нет — администратора нет, всё как раньше
   }
+  // ───────── доступ к городку (supabase/v106.sql) ─────────
+  // Решает база: camp_access → full / view / hk (только приложение горничных) / none. '' — файла v106.sql ещё нет, всё как раньше
+  let acc = '', denied = false;
+  async function campAccess(prefix) {
+    try { const { data, error } = await withTimeout(sb.rpc('camp_access', { p_prefix: prefix }), 10000); return !error && /^(full|view|hk|none)$/.test(data) ? data : ''; } catch (e) { return ''; }
+  }
+  // Нет доступа: синхронизацию не начинаем (база отдала бы пустые таблицы), данные этого городка с компьютера убираем —
+  // кроме случая, когда здесь лежат ещё не отправленные изменения
+  async function checkAccess() {
+    acc = (await campAccess(CAMP.prefix)) || '';
+    if (acc !== 'none' && acc !== 'hk') return false;
+    denied = true; ready = false; clearTimeout(pushTimer); pushTimer = null;
+    if (lsGet(LS_DIRTY) !== '1') { [LS, LS_TS, LS_BASE, LS + '_undo'].forEach((k) => CAMP_STORE.set(k, null)); try { [LS_SYNC, LS_DIRTY].forEach((k) => localStorage.removeItem(k)); } catch (e) {} }
+    badge('err', 'нет доступа к городку');
+    const inv = document.body.dataset.page === 'inv', L = [];
+    for (const c of CAMP_LIST.filter((x) => x.id !== CAMP.id)) if (/^(full|view)$/.test(await campAccess(c.prefix))) L.push(c);
+    const url = (c) => (inv ? location.pathname + '?camp=' + c.id : location.href.split(/[?#]/)[0].replace(/ADR_(TURAN|PERMANENT|KEREGE)/i, 'ADR_' + c.name));
+    if (inv && L.length) { location.replace(url(L[0])); return true; }
+    let o = document.getElementById('sb-login');
+    if (!o) { o = document.createElement('div'); o.id = 'sb-login'; document.body.appendChild(o); }
+    o.innerHTML = lgPage(`<div class="lg-card" id="sb-deny"><div class="lg-ttl">Нет доступа к городку ${CAMP.name}</div>
+      <div class="lg-hint">Вы вошли как ${uiEsc(email)}. ${acc === 'hk' ? 'Эта учётная запись — для приложения горничных.' : 'Доступ даёт администратор: «Данные» → «Пользователи и доступ» на сайте этого городка.'}</div>
+      ${acc === 'hk' ? `<a class="lg-go" style="display:flex;align-items:center;justify-content:center;text-decoration:none" href="${SB_ASSETS}maid.html">Открыть «Готовность комнат»</a>` : ''}
+      ${L.map((c) => `<a class="lg-go" style="display:flex;align-items:center;justify-content:center;text-decoration:none;margin-bottom:10px" href="${uiEsc(url(c))}">Перейти в ${uiEsc(c.title)}</a>`).join('')}
+      <a href="#" class="lg-back" onclick="sbLogout();return false">Войти другой учётной записью</a></div>`);
+    return true;
+  }
   function computeRole() {
     const R = DB.roles || {}, me = R[email], adm = !!(email && (admins[email] || owner));
-    const role = adm ? 'admin' : !Object.keys(R).length ? 'editor' : me ? me.role || 'editor' : 'viewer';
+    const role = adm ? 'admin' : acc === 'view' ? 'viewer' : acc === 'full' ? 'editor' : !Object.keys(R).length ? 'editor' : me ? me.role || 'editor' : 'viewer';
     window.sbEmail = email;
     window.sbRole = role;
     window.sbIsAdmin = adm;
@@ -125,7 +152,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
     ANC.forEach((_, k) => { const i = k.indexOf('\u0001'), t = k.slice(0, i), id = k.slice(i + 1); if ((SNAP[t] && SNAP[t].get(id)) === (LOCAL[t] && LOCAL[t].get(id))) ANC.delete(k); });
     lsSet(LS_ANC, JSON.stringify([...ANC]));
   };
-  const persist = () => { clearTimeout(persistTimer); persistTimer = null; lsSet(LS, JSON.stringify(DB)); lsSet(LS_TS, JSON.stringify(TS)); if (ready) saveBase(); };
+  const persist = () => { clearTimeout(persistTimer); persistTimer = null; if (denied) return; lsSet(LS, JSON.stringify(DB)); lsSet(LS_TS, JSON.stringify(TS)); if (ready) saveBase(); };
   // при потоке изменений из облака (кто-то загрузил ADR) сохраняем на диск один раз, а не на каждую строку
   let persistTimer = null;
   const persistSoon = () => { if (!persistTimer) persistTimer = setTimeout(persist, 400); };
@@ -448,7 +475,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
         else if (!PEER.has(k)) schedulePush();   // слили свою и чужую правки — отправить результат
       }
     }
-    if (t === 'kv' && id === 'roles') computeRole();
+    if (t === 'kv' && id === 'roles') { computeRole(); recheck(); }
     // история одной записью (таблицы истории нет): пришедшие события объединены со своими — отправить объединённое
     if (t === 'kv' && id === 'hist' && !avail.hist && ready && window.sbRole !== 'viewer') sbPush();
     notify();
@@ -621,6 +648,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
       if (!coding) showCode(() => boot(lastSilent));
       return true;
     }
+    if (await checkAccess()) return true;
     loadNotice(); sysLive();
     const localHas0 = (DB.people && DB.people.length) || Object.keys(DB.rooms || {}).length;
     if (hasTs && localHas0 && lsGet(LS_SYNC) === '1' && lsGet(LS_DIRTY) !== '1' && Object.keys(TS).length) {
@@ -872,8 +900,31 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
   window.sbLogout = async function () { if (sb) await sb.auth.signOut(); location.reload(); };
   window.sbPush = sbPush;
   // данные другого городка (для Enclosement: кто где живёт / закреплён, и запись прибытий в его список)
+  const noFn = (e) => /could not find the function|schema cache|PGRST202|does not exist/i.test((e && (e.message || e.code)) || '');
   window.sbCamp = {
     ok: () => !!sb && ready,
+    // кто живёт и закреплён в другом городке: только ФИО, таб. №, компания, комната (supabase/v106.sql → camp_find)
+    find: async (prefix) => {
+      const { data, error } = await sb.rpc('camp_find', { p_prefix: prefix });
+      if (!error) return data;
+      if (!noFn(error)) throw error;
+      const [people, assign] = await Promise.all(['people', 'assign'].map((t) => window.sbCamp.fetch(prefix, t).then((R) => R.map((x) => x.data).filter((d) => d && !d.gone))));   // v106.sql ещё не выполнен
+      return { people, assign };
+    },
+    // Enclosement другого городка: записи нужных дней и отправка туда
+    encPeek: async (prefix, days) => {
+      const { data, error } = await sb.rpc('enc_peek', { p_prefix: prefix, p_days: days });
+      if (!error) return data;
+      if (!noFn(error)) throw error;
+      return (await window.sbCamp.fetch(prefix, 'enc')).map((x) => x.data);
+    },
+    encPut: async (prefix, L) => {
+      for (let i = 0; i < L.length; i += 400) {
+        const { error } = await sb.rpc('enc_put', { p_prefix: prefix, p_rows: L.slice(i, i + 400) });
+        if (error && !noFn(error)) throw error;
+        if (error) return window.sbCamp.upsert(prefix, 'enc', L.map((e) => ({ id: String(e.id), data: e })));
+      }
+    },
     fetch: async (prefix, t) => {
       let all = [], from = 0;
       for (;;) {
@@ -1056,7 +1107,9 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
     location.reload();
     return true;
   }
-  setInterval(() => { if (ready) { loadNotice(); checkKick(); } }, 60000);
+  // права изменили, пока сайт открыт: новую роль — сразу, доступ забрали — экран «Нет доступа»
+  async function recheck() { const was = acc; if (ready && acc && !(await checkAccess()) && acc !== was) { computeRole(); notify(); } }
+  setInterval(async () => { if (ready) { loadNotice(); if (!(await checkKick())) recheck(); } }, 60000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden && ready) { loadNotice(); checkKick(); } });
   // журнал ошибок со всех компьютеров (supabase/owner.sql, таблица errlog) — его видит владелец в своём кабинете.
   // Не больше 30 записей за открытие страницы; таблицы нет — молча ничего не отправляем.
@@ -1097,7 +1150,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
     await Promise.all(CAMP_LIST.map(async (c) => {
       try {
         const { data } = await sb.from(c.prefix + 'kv').select('data').eq('id', 'roles').maybeSingle();
-        out[c.id] = (data && data.data && data.data.v) || {};
+        out[c.id] = Object.fromEntries(Object.entries((data && data.data && data.data.v) || {}).filter(([, u]) => !(u && u.hk)));   // горничным сообщения не пишут: сайт они не открывают
       } catch (e) { out[c.id] = {}; }
     }));
     return out;

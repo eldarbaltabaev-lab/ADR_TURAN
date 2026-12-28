@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Готовность комнат</title>
+<meta name="theme-color" content="#014a84">
+<link rel="icon" href="data:,">
+<style>
+:root{--bg:#f2f5f9;--sf:#fff;--tx:#16202e;--mu:#5d6a7c;--bd:#d9e0e9;--ac:#014a84;--gr:#17834f;--gs:#e4f5ec;--rd:#b3312f;--rs:#fdecec}
+@media (prefers-color-scheme:dark){:root{--bg:#0f151d;--sf:#18212c;--tx:#eaf0f7;--mu:#9aa8ba;--bd:#2b3745;--ac:#3b8fd6;--gr:#3fbf83;--gs:#15362a;--rd:#ff8b87;--rs:#3a2024}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 system-ui,Roboto,sans-serif}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+.top{position:sticky;top:0;z-index:2;background:var(--ac);color:#fff;padding:12px 16px;padding-top:calc(12px + env(safe-area-inset-top))}
+.top .r{display:flex;align-items:center;gap:12px}
+.top h1{font-size:19px;margin:0;flex:1;font-weight:600}
+.top button,.top select{background:rgba(255,255,255,.16);color:#fff;border:0;border-radius:8px;min-height:40px;padding:0 14px}
+.top select option{color:#16202e}
+.tabs{display:flex;gap:8px;margin-top:12px}
+.tabs button{flex:1;min-height:44px}
+.tabs button.on{background:#fff;color:#014a84;font-weight:600}
+.pr{display:flex;align-items:center;gap:12px;padding:14px 16px 0}
+.pr b{font-size:20px}
+.pr i{flex:1;height:8px;border-radius:4px;background:var(--bd);overflow:hidden}
+.pr i u{display:block;height:100%;background:var(--gr)}
+.fl{display:flex;gap:8px;overflow-x:auto;padding:12px 16px 4px}
+.fl button{flex:none;min-height:40px;padding:0 14px;border:1px solid var(--bd);background:var(--sf);border-radius:20px}
+.fl button.on{border-color:var(--ac);color:var(--ac);font-weight:600}
+h2{font-size:15px;color:var(--mu);margin:18px 16px 8px;font-weight:600}
+.c{display:flex;align-items:center;gap:12px;margin:0 16px 10px;padding:12px 12px 12px 16px;background:var(--sf);border:1px solid var(--bd);border-radius:12px}
+.c .t{flex:1;min-width:0}.c .t b{font-size:22px;display:block}.c .t span{color:var(--mu);font-size:14px}
+.c button{min-width:124px;min-height:56px;border-radius:10px;border:2px solid var(--ac);background:none;color:var(--ac);font-weight:600}
+.c.ok{background:var(--gs);border-color:transparent}
+.c.ok button{border-color:var(--gr);background:var(--gr);color:#fff}
+@media (prefers-color-scheme:dark){.c.ok button{color:#0f151d}}
+.c .w{color:var(--rd)!important}
+.msg{margin:14px 16px 0;padding:12px 14px;border-radius:10px;background:var(--rs);color:var(--rd)}
+.em{text-align:center;color:var(--mu);padding:56px 24px}
+.lg{max-width:420px;margin:0 auto;padding:48px 24px}
+.lg h1{font-size:24px;margin:0 0 6px}.lg p{color:var(--mu);margin:0 0 24px}
+.lg label{display:block;margin-bottom:16px}.lg label span{display:block;margin-bottom:6px}
+.lg input{width:100%;height:52px;border:1px solid var(--bd);border-radius:10px;background:var(--sf);padding:0 14px}
+.lg button{width:100%;height:54px;border:0;border-radius:10px;background:var(--ac);color:#fff;font-weight:600}
+.lg button:disabled{opacity:.6}
+.ft{padding:16px;color:var(--mu);font-size:13px;text-align:center;padding-bottom:calc(24px + env(safe-area-inset-bottom))}
+</style></head>
+<body><div id="app"><div class="em">Загрузка…</div></div>
+<script src="lib/supabase-2.121.0.js"></script>
+<script src="maid.js?v=106"></script>
+</body></html>

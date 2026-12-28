@@ -73,7 +73,7 @@ function roomChip(e) {
 function row(e) {
   if (vgOf(e)) return rowVg(e);
   const isIn = e.type === 'in';
-  const st = e.done ? `<span class="c g">${isIn ? 'заселён' : 'выехал'}</span>` : isIn ? (e.ready ? '<span class="c g" title="Отметка сотрудника по отчёту горничных">✓ комната готова</span> ' : '') + roomChip(e) : '';
+  const st = e.done ? `<span class="c g">${isIn ? 'заселён' : 'выехал'}</span>` : isIn ? (e.ready ? `<span class="c g" title="${e.rdBy ? 'Отметила горничная: ' + esc(uiUser(DB, e.rdBy)) + (e.rdAt ? ', ' + uiHm(e.rdAt) : '') : 'Отметка сотрудника по отчёту горничных'}">✓ комната готова</span> ` : '') + roomChip(e) : '';
   // отправление: время автобуса из этого городка (если есть в листе), ниже — время поезда
   const bt = !isIn && e.bus && e.bus[CAMP.id];
   const fio = [e.sur, e.name, e.mid].filter(Boolean).join(' ');
@@ -129,7 +129,7 @@ function rowVg(e) {
 }
 // отметка «комната готова» (сотрудники ставят по отчётам горничных); у заселённых не показывается
 function setReady(id, on) {
-  mut(() => { const e = DB.enc.find((x) => x.id == id); if (!e) return; if (on) e.ready = true; else delete e.ready; log(on ? 'Комната готова' : 'Комната не готова', `${full(e)}${e.block ? ' · ' + e.block + (e.room ? '-' + e.room : '') : ''} (прибытие ${e.date})`); });
+  mut(() => { const e = DB.enc.find((x) => x.id == id); if (!e) return; if (on) e.ready = true; else delete e.ready; delete e.rdBy; delete e.rdAt; log(on ? 'Комната готова' : 'Комната не готова', `${full(e)}${e.block ? ' · ' + e.block + (e.room ? '-' + e.room : '') : ''} (прибытие ${e.date})`); });
 }
 function vgBack(id) { mut(() => { const e = DB.enc.find((x) => x.id == id); if (e) { delete e.vg; delete e.vgRoom; } }); toast('Запись снова в ' + CAMP.title); }
 const fmtD = (d) => d.split('-').reverse().join('.');
@@ -449,8 +449,7 @@ async function importRecs(recs, fname, opt = {}) {
         toast('Проверяю другие городки…');
         otherDB = await Promise.all(CAMP_LIST.filter((c) => c.id !== CAMP.id).map(async (c) => {
           try {
-            const [people, assign] = await Promise.all(['people', 'assign'].map((t) => sbCamp.fetch(c.prefix, t).then((R) => R.map((x) => x.data).filter((d) => d && !d.gone))));
-            return { c, db: { people, assign } };
+            return { c, db: await sbCamp.find(c.prefix) };
           } catch (e) { return { c, db: null, err: e.message || String(e) }; }
         }));
       }
@@ -498,15 +497,15 @@ async function importRecs(recs, fname, opt = {}) {
 // записать прибытия/отправления в Enclosement другого городка (слиянием, без перезаписи)
 async function sendToCamp(c, recs) {
   try {
-    const rows = (await sbCamp.fetch(c.prefix, 'enc')).map((x) => x.data);
+    const rows = await sbCamp.encPeek(c.prefix, [...new Set(recs.map((r) => r.date))]);
     if (recs.some((r) => !r.block)) {                          // комната в том городке: где живёт / закреплён
-      const [people, assign] = await Promise.all(['people', 'assign'].map((t) => sbCamp.fetch(c.prefix, t).then((R) => R.map((x) => x.data).filter((d) => d && !d.gone))));
+      const { people, assign } = await sbCamp.find(c.prefix);
       recs = recs.map((r) => { if (r.block) return r; const k = whereIn({ people, assign }, r); return k ? { ...r, block: k.split('|')[0], room: k.split('|')[1] } : r; });
     }
     const before = new Map(rows.map((e) => [e.id, JSON.stringify(e)]));
     const r = mergeEnc(rows, recs);
-    const ch = rows.filter((e) => before.get(e.id) !== JSON.stringify(e)).map((e) => ({ id: String(e.id), data: e }));
-    if (ch.length) await sbCamp.upsert(c.prefix, 'enc', ch);
+    const ch = rows.filter((e) => before.get(e.id) !== JSON.stringify(e));
+    if (ch.length) await sbCamp.encPut(c.prefix, ch);
     log('Enclosement → ' + c.title, `новых ${r.add}, обновлено ${r.upd}`);
     return { c, ...r };
   } catch (e) { return { c, add: 0, upd: 0, err: e.message || String(e) }; }
@@ -527,7 +526,7 @@ async function moveCampGo(id, cid) {
   load();
   const e = DB.enc.find((x) => x.id == id), c = CAMP_LIST.find((x) => x.id === cid);
   if (!e || !c) return;
-  const { id: _i, n: _n, done: _d, block: _b, room: _r, pid: _p, snap: _s, ready: _rd, cp: _cp, ...rest } = e;
+  const { id: _i, n: _n, done: _d, block: _b, room: _r, pid: _p, snap: _s, ready: _rd, rdBy: _rb, rdAt: _ra, cp: _cp, ...rest } = e;
   const r = await sendToCamp(c, [{ ...rest, from: CAMP.id }]);
   if (r.err) return uiDialog({ title: 'Не удалось перевести', body: `<p>${esc(r.err)}</p><div class="mu">Возможно, нет прав на запись в ${esc(c.title)} — выполните SQL из supabase/enc_cross_camp.sql.</div>`, ok: 'Понятно', cancel: '' });
   mut(() => { if (KEEP_VG) { const x = DB.enc.find((y) => y.id == id); x.vg = cid; x.vgRoom = ''; } else DB.enc = DB.enc.filter((x) => x.id != id); log('Перевод в ' + c.title, `${full(e)} (${e.type === 'in' ? 'прибытие' : 'отправление'} ${e.date})`); });
@@ -540,7 +539,7 @@ async function moveSelGo(cid) {
   if (!c || !L.length) return;
   if (!(window.sbCamp && sbCamp.ok())) return toast('Нет связи с базой — перевод невозможен');
   if (!(await uiDialog({ title: 'Перевести в ' + c.title + '?', body: `<p>Записей: <b>${L.length}</b>. Они уйдут в Enclosement ${esc(c.title)}${KEEP_VG ? ' и останутся здесь с пометкой, без номера' : ' и исчезнут отсюда'}. Номера остальных сдвинутся по порядку.</p>`, ok: 'Перевести' }))) return;
-  const recs = L.map((e) => { const { id: _i, n: _n, done: _d, block: _b, room: _r, pid: _p, snap: _s, ready: _rd, cp: _cp, ...rest } = e; return { ...rest, from: CAMP.id }; });
+  const recs = L.map((e) => { const { id: _i, n: _n, done: _d, block: _b, room: _r, pid: _p, snap: _s, ready: _rd, rdBy: _rb, rdAt: _ra, cp: _cp, ...rest } = e; return { ...rest, from: CAMP.id }; });
   const r = await sendToCamp(c, recs);
   if (r.err) return uiDialog({ title: 'Не удалось перевести', body: `<p>${esc(r.err)}</p><div class="mu">Возможно, нет прав на запись в ${esc(c.title)} — выполните SQL из supabase/enc_cross_camp.sql.</div>`, ok: 'Понятно', cancel: '' });
   const ids = new Set(L.map((e) => e.id));

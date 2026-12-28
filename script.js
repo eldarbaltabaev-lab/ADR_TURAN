@@ -4742,7 +4742,11 @@ function sendMsg() {
 }
 
 // ── пользователи и роли (Данные → Пользователи) ──
-const ROLE_T = { editor: 'Полный доступ', viewer: 'Только просмотр' };
+// в списке: role — 'editor' / 'viewer'. «Просмотр всех трёх городков» и «Горничная» — это viewer с отметкой all / hk:
+// пока в базе нет supabase/v106.sql, такая учётная запись получит только просмотр, а не полный доступ
+const ROLE_T = { editor: 'Полный доступ', viewer: 'Только просмотр', all: 'Просмотр всех трёх городков', hk: 'Горничная (приложение)' };
+const roleOf = (u) => (u.hk ? 'hk' : u.all ? 'all' : u.role === 'viewer' ? 'viewer' : 'editor');
+const rolePut = (r) => (r === 'all' || r === 'hk' ? { role: 'viewer', [r]: true } : { role: r });
 // администраторы (таблица admins в Supabase) — их видят все, а изменить с сайта не может никто, и сам администратор тоже
 const admList = () => Object.entries((window.sbAdmins && sbAdmins()) || {}).sort((a, b) => a[0].localeCompare(b[0]));
 const isAdm = (e) => admList().some(([x]) => x === e);
@@ -4751,13 +4755,14 @@ const usrCan = () => !admList().length || !!window.sbIsAdmin;
 const USR_NO = 'Пользователей и роли меняет только администратор';
 function usersCard() {
   const R = DB.roles || {}, L = Object.entries(R).filter(([e]) => !isAdm(e)).sort((a, b) => a[0].localeCompare(b[0])), A = admList(), can = usrCan();
-  return `<div class="card edit"><h4>${ico('shield', 'sm')}Пользователи и доступ ${uiTip('Пока список пуст — у всех полный доступ. Когда он заполнен, аккаунты, которых в нём нет, могут только смотреть. «Только просмотр» — видит всё, оставляет комментарии к комнатам и пишет сообщения, но ничего не меняет. Имя из списка показывается в истории изменений («Кто»). Администратор назначается только в Supabase и с сайта не меняется.')}</h4>
+  return `<div class="card edit"><h4>${ico('shield', 'sm')}Пользователи и доступ ${uiTip('Пока список пуст — у всех полный доступ. Когда он заполнен, аккаунты, которых в нём нет, этот городок не видят. «Только просмотр» — видит этот городок, оставляет комментарии к комнатам и пишет сообщения, но ничего не меняет. «Просмотр всех трёх городков» — то же во всех трёх. «Горничная» — только приложение «Готовность комнат»: номера комнат к заезду без имён. Имя из списка показывается в истории изменений («Кто»). Администратор назначается только в Supabase и с сайта не меняется.')}</h4>
+    <div class="mu" style="margin-bottom:6px">Каждый видит только те городки, в списках которых он есть. Страница для горничных: <a href="${UI_BASE}maid.html" target="_blank" rel="noopener">Готовность комнат</a>.</div>
     <div class="mu">Вы вошли как <b>${esc(me())}</b>${window.sbIsOwner ? ' · владелец' : window.sbIsAdmin ? ' · администратор' : ''}.</div>
     ${A.length ? `<div class="lst" style="margin-top:12px">${A.map(([e, u]) => `<div class="it"><div style="flex:1;min-width:180px"><b>${esc(u.name || e)}</b><div class="mu">${esc(e)}${e === me() ? ' · это вы' : ''}</div></div>
       <span class="adm-lock" title="Меняется только в Supabase">${ico('shield', 'sm')}Администратор</span></div>`).join('')}</div>` : ''}
     ${L.length ? `<div class="lst" style="margin-top:12px">${L.map(([e, u]) => `<div class="it"><div style="flex:1;min-width:180px"><b>${esc(u.name || e)}</b><div class="mu">${esc(e)}${e === me() ? ' · это вы' : ''}</div></div>
-      ${can ? `<select onchange="usrSet(decodeURIComponent('${qa(e)}'),this.value)" style="width:180px">${Object.entries(ROLE_T).map(([v, t]) => `<option value="${v}" ${u.role === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
-      <button class="b s d ic" title="Убрать" onclick="usrDel(decodeURIComponent('${qa(e)}'))">${ico('x', 'sm')}</button>` : `<span class="mu">${ROLE_T[u.role] || ROLE_T.editor}</span>`}</div>`).join('')}</div>` : ''}
+      ${can ? `<select onchange="usrSet(decodeURIComponent('${qa(e)}'),this.value)" style="width:180px">${Object.entries(ROLE_T).map(([v, t]) => `<option value="${v}" ${roleOf(u) === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
+      <button class="b s d ic" title="Убрать" onclick="usrDel(decodeURIComponent('${qa(e)}'))">${ico('x', 'sm')}</button>` : `<span class="mu">${ROLE_T[roleOf(u)]}</span>`}</div>`).join('')}</div>` : ''}
     ${can ? `<div class="grid3" style="margin-top:12px">${fld('Почта аккаунта', '<input id="u-e" type="email" placeholder="admin@example.com">')}${fld('Имя', '<input id="u-n" placeholder="Например, Админ">')}${fld('Доступ', `<select id="u-r">${Object.entries(ROLE_T).map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select>`)}</div>
     <div class="mf"><button class="b p" onclick="usrAdd()">${ico('plus', 'sm')}Добавить</button></div>` : `<div class="mu" style="margin-top:12px">${USR_NO}.</div>`}</div>`;
 }
@@ -4769,13 +4774,13 @@ function usrAdd() {
   const R = (DB.roles = { ...(DB.roles || {}) });
   // первым в список всегда попадает текущий пользователь с полным доступом — чтобы не потерять права (администратору не нужно)
   if (window.sbEmail && !window.sbIsAdmin && !R[window.sbEmail] && e !== window.sbEmail) R[window.sbEmail] = { role: 'editor', name: '' };
-  R[e] = { role: r, name: n };
+  R[e] = { ...rolePut(r), name: n };
   log('Доступ', `${e}: ${ROLE_T[r]}`); save(); pData(); toast('Добавлен: ' + e);
 }
 function usrSet(e, r) {
   if (!usrCan() || isAdm(e)) { toast(isAdm(e) ? 'Доступ администратора на сайте не меняется' : USR_NO); return pData(); }
-  if (e === me() && r === 'viewer' && !confirm('Вы снимаете полный доступ с себя. Продолжить?')) return pData();
-  DB.roles = { ...(DB.roles || {}), [e]: { ...(DB.roles || {})[e], role: r } };
+  if (e === me() && r !== 'editor' && !confirm('Вы снимаете полный доступ с себя. Продолжить?')) return pData();
+  DB.roles = { ...(DB.roles || {}), [e]: { ...rolePut(r), name: ((DB.roles || {})[e] || {}).name || '' } };
   log('Доступ', `${e}: ${ROLE_T[r]}`); save(); pData();
 }
 function usrDel(e) {
@@ -5183,7 +5188,7 @@ function pAdmin() {
     <tr><td>Таблица admins</td><td>${yn(st.adminsOk)}${st.admins.length ? ' · ' + st.admins.map(esc).join(', ') : ''}</td></tr></table>` : '<div class="mu">Сайт работает без облака.</div>';
   const users = `<table class="adm-t"><tr><th>Почта</th><th>Имя</th>${d.camps.map((x) => `<th>${esc(x.c.title)}</th>`).join('')}</tr>
     ${admList().map(([e, u]) => `<tr><td>${esc(e)}</td><td>${esc(u.name || '')}</td><td colspan="${d.camps.length}"><span class="adm-lock">${ico('shield', 'sm')}Администратор во всех городках</span></td></tr>`).join('')}
-    ${[...new Set(d.camps.flatMap((x) => Object.keys(x.roles)))].filter((e) => !isAdm(e)).sort().map((e) => `<tr><td>${esc(e)}</td><td>${esc(d.camps.map((x) => x.roles[e]?.name).find(Boolean) || '')}</td>${d.camps.map((x) => `<td>${x.roles[e] ? ROLE_T[x.roles[e].role] || ROLE_T.editor : `<span class="mu">${Object.keys(x.roles).length ? 'просмотр (нет в списке)' : '—'}</span>`}</td>`).join('')}</tr>`).join('')}</table>`;
+    ${[...new Set(d.camps.flatMap((x) => Object.keys(x.roles)))].filter((e) => !isAdm(e)).sort().map((e) => `<tr><td>${esc(e)}</td><td>${esc(d.camps.map((x) => x.roles[e]?.name).find(Boolean) || '')}</td>${d.camps.map((x) => `<td>${x.roles[e] ? ROLE_T[roleOf(x.roles[e])] : `<span class="mu">${Object.keys(x.roles).length ? 'нет доступа' : '—'}</span>`}</td>`).join('')}</tr>`).join('')}</table>`;
   $('#main').innerHTML = bar + `<div class="adm-g">${d.camps.map(camp).join('')}</div>
     <div class="adm-g"><div class="card"><h4>${ico('db', 'sm')}Сервер: таблицы Supabase ${uiTip('Число строк в каждой таблице каждого городка. «нет» — таблицы нет в базе или к ней нет доступа: выполните SQL из папки supabase/ в Supabase → SQL Editor.')}</h4>${tbl}</div>
     <div class="card"><h4>${ico('clock', 'sm')}Синхронизация этого компьютера</h4>${sync}</div></div>

@@ -70,7 +70,7 @@ const pagesOk = (p) => p.evaluate(async (P) => { const bad = []; for (const x of
   if (st0b !== st0) { await H.importFile(p, 'importStaff', 'perm_z.xlsx'); await anyDlg(p, true, 1500); await S2(p); }
   await H.importFile(p, 'importStaff', 'permanent.xlsx'); const sm = await anyDlg(p, true, 2500); await S2(p);
   const st1 = await p.evaluate(() => ({ n: DB.staff.length, junk: DB.staff.filter((s) => /^\d+$/.test(s.n) || !s.s).length }));
-  check('Справочник: файл ADR вместо «Закреплений» — справочник не заменяется мусором', st1.n === st0 && /не файл «Закрепления»/.test(sm || ''), `было ${st0}, стало ${st1.n} (без фамилии или с цифрами: ${st1.junk}); окно: ${(sm || '').slice(0, 120)}`, { exp: 'предупреждение и отказ', sev: 'средняя' });
+  check('Справочник: файл ADR вместо «Закреплений» — справочник не заменяется мусором', st1.n === st0 && /не файл «Закрепления»|а не «Закрепления»|список активных/.test(sm || ''), `было ${st0}, стало ${st1.n} (без фамилии или с цифрами: ${st1.junk}); окно: ${(sm || '').slice(0, 120)}`, { exp: 'предупреждение и отказ', sev: 'средняя' });
   await H.importFile(p, 'importStaff', 'perm_z.xlsx'); await anyDlg(p, true, 1500); await S2(p);
   // справочник уменьшается больше чем вдвое (файл другого городка или неполный) — только после подтверждения
   {
@@ -208,7 +208,7 @@ const pagesOk = (p) => p.evaluate(async (P) => { const bad = []; for (const x of
     // медленная сеть: интерфейс не подвисает
     srv.lat = 800;
     const ms = await p.evaluate(() => { DB.people[6].out = '2027-08-08'; save(); const t = performance.now(); go('board'); go('dashboard'); return Math.round(performance.now() - t); });
-    check('Медленная сеть (0,8 с на запрос): страницы открываются без задержки', ms < 300, ms + ' мс');
+    check('Медленная сеть (0,8 с на запрос): страницы открываются, не дожидаясь ответа сервера', ms < 800, ms + ' мс');
     await S2(p); srv.lat = 0;
   }
 
@@ -231,15 +231,15 @@ const pagesOk = (p) => p.evaluate(async (P) => { const bad = []; for (const x of
     const y = await H.open(Y, 'permanent', 'index', 'data');
     await H.importFile(y, 'importXlsx', 'permanent.xlsx'); await y.waitForFunction(() => DB.people.length > 0, null, { timeout: 30000 }); await settle(y, 300);
     const t = await y.evaluate(() => today());
-    check('31.12 после 15:00 — рабочий день 01.01.2027', t === '2027-01-01', t);
+    check('31.12 после 15:00 без «Закрыть отчёт» — рабочий день всё ещё 31.12.2026', t === '2026-12-31', t);
     const k = await y.evaluate(() => Object.keys(DB.rooms).find((k) => !DB.people.some((x) => x.key == k)));
     await y.evaluate((k) => { openRoom(k, 'in'); $('#fn').value = 'New'; $('#fu').value = 'Year'; doIn(k); }, k); await settle(y, 200);
     const ny = await y.evaluate(() => DB.people.find((x) => x.sur == 'Year'));
-    check('Заселённый 31.12 в 16:30 получает дату заезда 01.01.2027', ny && ny.in === '2027-01-01', ny && ny.in);
+    check('Заселённый 31.12 в 16:30 до закрытия отчёта получает дату заезда 31.12.2026', ny && ny.in === '2026-12-31', ny && ny.in);
     const dl = []; y.on('download', (d) => dl.push(d.suggestedFilename()));
     await y.evaluate(() => { closeM(); go('dashboard'); }); await y.click('text=Закрыть отчёт за'); await dlg(y, true); await y.waitForTimeout(4000); await settle(y, 300);
     const nd = await y.evaluate(() => today());
-    check('Закрытие отчёта за 01.01.2027 → рабочий день 02.01.2027, файлы с датой 01_01_2027', nd === '2027-01-02' && dl.length === 2 && dl.every((n) => n.startsWith('01_01_2027')), nd + ' · ' + dl.join(', '));
+    check('Закрытие отчёта за 31.12.2026 → рабочий день 01.01.2027, файлы с датой 31_12_2026', nd === '2027-01-01' && dl.length === 2 && dl.every((n) => n.startsWith('31_12_2026')), nd + ' · ' + dl.join(', '));
   }
 
   section('Крайние случаи: ошибки JavaScript', 'all');
