@@ -1,4 +1,4 @@
-// Доступ по городкам (supabase/v108.sql) и страница горничных maid.html
+// Доступ по городкам (supabase/v108.sql), страница горничных maid.html и выдача кодов до приезда (supabase/v112.sql)
 const H = require('./harness');
 H.XMV = true;
 (async () => { H.makePages(); const b = await H.launch(); const srv = new H.Server(); const errs = [], PFX = { '': 'turan', permanent_: 'permanent', kerege_: 'kerege' };
@@ -19,14 +19,16 @@ H.XMV = true;
     enc_peek: (pg, a) => srv.dump(a.p_prefix + 'enc').filter((e) => a.p_days.includes(e.date)),
     enc_put: (pg, a) => { a.p_rows.forEach((r) => srv.tbl(a.p_prefix + 'enc').set(String(r.id), { id: String(r.id), data: r, updated_at: srv.now() })); return a.p_rows.length; },
     // горничные: упрощённая копия правил базы (сами правила проверяются на PostgreSQL)
-    hk_login: (pg, a) => { if (HKC.wait) return { err: 'wait' }; const s = HKC.S.find((x) => x.code === a.p_code); if (!s) return { err: 'code' }; if (!s.open && !s.toks.includes(a.p_was)) return { err: 'used' }; s.open = false; const tok = 'tok' + s.code + s.toks.length; s.toks.push(tok); return { tok }; },
+    hk_login: (pg, a) => { if (HKC.wait) return { err: 'wait' }; const s = HKC.S.find((x) => x.code === a.p_code); if (!s || (s.pre && !hkLive(s))) return { err: 'code' }; if (!s.open && !s.pre && !s.toks.includes(a.p_was)) return { err: 'used' }; s.open = s.pre = false; const tok = 'tok' + s.code + s.toks.length; s.toks.push(tok); return { tok }; },
     hk_me: (pg, a) => hkMe(a.p_tok),
     hk_work: (pg, a) => { const s = hkS(a.p_tok); Object.assign(s, { camp: a.p_prefix, blocks: a.p_blocks, lc: hkLive(s).p }); return hkMe(a.p_tok); },
     hk_list: (pg, a) => { const o = hkMe(a.p_tok); return o.on ? { ...o, rooms: srv.dump(o.camp + 'enc').filter((e) => e.type === 'in' && a.p_days.includes(e.date)).map((e) => ({ id: String(e.id), date: e.date, time: e.time || '', b: e.block, r: e.room, ready: !!e.ready, done: !!e.done, live: 0 })) } : o; },
     hk_ready: (pg, a) => { const o = hkMe(a.p_tok); if (!o.on) throw new Error('Профиль закрыт'); const ev = []; a.p_ids.forEach((id) => { const T = srv.tbl(a.p_prefix + 'enc'), w = T.get(id), d = { ...w.data }; if (a.p_on) Object.assign(d, { ready: true, rdBy: o.name, rdAt: srv.now() }); else delete d.ready; const row = { id, data: d, updated_at: srv.now() }; T.set(id, row); ev.push({ eventType: 'UPDATE', new: row, old: { id } }); }); srv.broadcast(a.p_prefix + 'enc', ev, pg); return ev.length; },
-    hk_admin: () => ({ wait: !!HKC.wait, bad: HKC.wait ? 31 : 0, rows: HKC.S.map((s) => { const l = hkLive(s); return { id: s.id, code: s.code, name: s.name, off: s.off, open: s.open ? iso(7) + 'T10:00:00Z' : null, on: !!l && !s.off, live: l && l.p, pid: l && l.id, k: l && l.k, camp: s.camp, blocks: s.blocks, seen: s.toks.length ? srv.now() : null }; }) }),
+    hk_admin: () => ({ ...(HKC.v ? { v: HKC.v } : {}), wait: !!HKC.wait, bad: HKC.wait ? 31 : 0, rows: HKC.S.map((s) => { const l = hkLive(s); return { id: s.id, code: s.code, name: s.name, off: s.off, open: s.open || (s.pre && l) ? iso(7) + 'T10:00:00Z' : null, pre: !!s.pre, emp: s.emp || null, on: !!l && !s.off, live: l && l.p, pid: l && l.id, k: l && l.k, camp: s.camp, blocks: s.blocks, seen: s.toks.length ? srv.now() : null }; }) }),
     hk_admin_add: (pg, a) => { const y = srv.dump(a.p_prefix + 'people').find((x) => String(x.id) === a.p_person), was = HKC.S.find((s) => s.adr.includes(hkN(y))), id = was ? was.id : 'u' + HKC.S.length;
       if (was) was.open = true; else HKC.S.push({ id, code: '482' + HKC.S.length, open: true, name: hkN(y), adr: [hkN(y)], toks: [], blocks: [], camp: null, lc: null, off: false }); return { ...srv.rpcs.hk_admin(), id, was: !!was }; },
+    hk_admin_pre: (pg, a) => { HKC.pre = a; const was = HKC.S.find((s) => s.adr.includes(a.p_name)), id = was ? was.id : 'w' + HKC.S.length;
+      if (was) was.pre = true; else HKC.S.push({ id, code: '730' + HKC.S.length, pre: true, emp: a.p_emp || null, name: a.p_name, adr: [a.p_name], toks: [], blocks: [], camp: null, lc: null, off: false }); return { ...srv.rpcs.hk_admin(), id, was: !!was }; },
     hk_admin_set: (pg, a) => { const s = HKC.S.find((x) => x.id === a.p_id); if (a.p_act === 'off' || a.p_act === 'on') s.off = a.p_act === 'off'; if (a.p_act === 'open') s.open = true; if (a.p_act === 'free') HKC.wait = false; if (a.p_act === 'del') HKC.S.splice(HKC.S.indexOf(s), 1); if (a.p_act === 'link') s.adr.push(hkN(srv.dump(a.p_prefix + 'people').find((x) => String(x.id) === a.p_person))); return srv.rpcs.hk_admin(); },
   };
   const setRoles = (p, v) => srv.tbl(p + 'kv').set('roles', { id: 'roles', data: { v }, updated_at: srv.now() });
@@ -210,6 +212,31 @@ H.XMV = true;
   H.check('кто-то подбирает код — ресепшен видит и снимает паузу', !HKC.wait);
   await p.click('#hkc .it:has-text("Testova") button[title="Удалить"]'); await H.dlg(p); await p.waitForFunction(() => !/Testova/.test($('#hk-l').textContent)); await m.bringToFront(); await m.click('[data-a=open]'); await has('код больше не действует');
   H.check('удалили — телефон просит новый код', HKC.S.length === 1);
+
+  H.section('Горничные: код до приезда', 'turan');
+  const dlgT = () => p.evaluate(() => $('#uidlg').innerText.replace(/\s+/g, ' ')), find = async (q, re) => { await p.fill('#hkl', q); await p.waitForFunction((x) => new RegExp(x).test($('#hkl-r').innerText), re, { timeout: 6000 }).catch(() => {}); return (await p.innerText('#hkl-r')).replace(/\s+/g, ' '); };
+  enc(201, 2, 'A1', '120', { name: 'Madina', sur: 'Zaezdova', emp: '00777', comp: 'EURASIA SERVICE SOLUTIONS' }); srv.broadcast('enc', [{ eventType: 'INSERT', new: srv.tbl('enc').get('201'), old: null }]);
+  await p.bringToFront(); await p.waitForFunction(() => DB.enc.some((e) => e.id === 201)); await p.click('#hkc button:has-text("Новый код")'); t = await find('Мадина Заездова', 'Никого');
+  H.check('v112.sql ещё не выполнен: сказано, что сделать, всё остальное по-старому', /Сначала заселите её/.test(t) && /supabase\/v112\.sql/.test(t), t); await H.dlg(p, false);
+  HKC.v = 112; await p.evaluate(() => hkCall('hk_admin', undefined, true)); await p.click('#hkc button:has-text("Новый код")');
+  t = await find('Тестова', 'Permanent'); H.check('кто уже живёт (в любом городке), показан как жилец, а не как «ещё не приехала»', /Permanent Camp C1-3/.test(t) && await p.evaluate(() => HK.f.length > 0 && !HK.f.some((x) => x.away)), t);
+  t = await find('Мадина', 'Zaezdova'); H.check('находит ту, что ещё не приехала: дата заезда, комната, таб. №', /Madina Zaezdova/.test(t) && t.includes('заезд ' + iso(2).split('-').reverse().slice(0, 2).join('.') + ' · A1-120') && /таб\. 777/.test(t) && !/нет в списках/.test(t), t);
+  await p.click('#hkl-r .nf-i'); await p.screenshot({ path: __dirname + '/out/Горничные_заранее_поиск.png' }); await H.dlg(p); await p.waitForSelector('#uidlg .hk-c.big'); t = await dlgT();
+  H.check('код выдан до заселения, сказано, когда заработает', /7301/.test(t) && /Передать его можно уже сейчас/.test(t) && JSON.stringify(HKC.pre) === '{"p_name":"Madina Zaezdova","p_emp":"777","p_own":true}', t + JSON.stringify(HKC.pre)); await p.screenshot({ path: __dirname + '/out/Горничные_заранее_код.png' });
+  await p.click('#uidlg button:has-text("Ещё один код")'); await p.waitForSelector('#hkl');
+  t = await find('Айнур', 'Никого'); H.check('«Ещё один код» — сразу следующая; по одному имени код не выдаётся', /Введите имя и фамилию полностью/.test(t) && await p.isDisabled('#uidlg button[data-v="1"]'), t);
+  t = await find('Айнур  Новикова', 'нет в списках'); H.check('нет ни в одном списке — можно выдать на введённое имя', /^Айнур Новикова нет в списках/.test(t) && !(await p.isVisible('#hkl-e')), t);
+  await p.click('#hkl-r .nf-i'); await p.fill('#hkl-e', ' 888 '); await p.screenshot({ path: __dirname + '/out/Горничные_заранее_вручную.png' }); await H.dlg(p); await p.waitForSelector('#uidlg .hk-c.big');
+  t = await p.evaluate(async () => { window.CB = ''; $('#uidlg button[data-v="1"]').click(); await new Promise((r) => setTimeout(r, 100)); return CB; });
+  H.check('таб. № передан, в сообщении для неё — что код заработает после заселения', JSON.stringify(HKC.pre) === '{"p_name":"Айнур Новикова","p_emp":"888","p_own":true}' && /ваш код: 7302\nКод заработает после заселения\./.test(t), t + JSON.stringify(HKC.pre));
+  t = await p.innerText('#hkc'); H.check('в карточке: «ждут заезда: 2», «Разрешить вход» и «Отключить» у них не нужны', /ждут заезда: 2/.test(t) && (t.match(/ждёт заезда/g) || []).length === 2 && await p.evaluate(() => ![...document.querySelectorAll('#hkc .it')].some((e) => /ждёт заезда/.test(e.textContent) && /Разрешить вход|Отключить/.test(e.textContent))), t); await p.screenshot({ path: __dirname + '/out/Горничные_заранее.png' });
+  await p.click('#hkc button:has-text("Новый код")'); t = await find('Мадина', 'код 7301'); H.check('в поиске видно, что код у неё уже есть', /код 7301/.test(t), t); await H.dlg(p, false);
+  const K = await phone('K'), k = await K.newPage(); k.on('pageerror', (e) => errs.push(e.message)); await k.goto(U + '#7301'); await k.click('#go'); await has('Код не подошёл', k); t = await k.innerText('#app');
+  H.check('до заселения телефон код не принимает и подсказывает почему', /ещё не заселили/.test(t) && !(await k.evaluate(() => localStorage.hk_tok)), t);
+  await p.bringToFront(); await p.evaluate(() => document.activeElement.blur()); live('', 810, 'Madina', 'Zaezdova', 'A1|120');
+  H.check('заселили — в карточке сама стала «на вахте»', await card('На вахте: 2 · ждут заезда: 1') && /A1-120/.test(await p.innerText('#hkc')), await p.innerText('#hkc'));
+  await k.bringToFront(); await k.click('#go'); await has('Где вы сейчас работаете', k); H.check('и тот же код сразу сработал, на ресепшене ничего не нажимали', HKC.S.find((x) => x.code === '7301').toks.length === 1);
+  t = JSON.stringify(srv.dump('hist')) + await p.evaluate(() => JSON.stringify(uiHistNow(DB))); H.check('в истории — кому выдан код до приезда, без самого кода', /Madina Zaezdova: выдан код до приезда/.test(t) && !/730[12]/.test(t.replace(/"(at|id|t|updated_at)":"?[^,}]*/g, '')));
   const vv = await H.open(V, 'turan', 'index', 'board', 'all@test.kz'); await H.settle(vv, 200);
   H.check('«просмотр» карточку горничных не видит', await vv.evaluate(() => { S.dt = 'users'; go('data'); return !$('#hkc'); }));
   H.check('без ошибок на страницах', !errs.length, errs.join(' | '));

@@ -4797,27 +4797,28 @@ function usrDel(e) {
 // «Новый код» — найти горничную среди жильцов и выдать личный код; в приложении она вводит только его. Имя берётся из ADR.
 // Коды, список и «живёт ли сейчас» хранит и считает база (supabase/v108.sql: hk_admin…), в DB их нет: карточка спрашивает базу
 // сама — сразу после изменений своего городка и раз в 15 секунд (другие городки, входы с телефонов).
-// HK = { d: ответ базы, at: когда получен, old: последний запрос не прошёл, n/got: номер запроса и последнего принятого ответа, mut: сколько изменений отправляется, err, q: поиск, all: показать и тех, кто не на вахте, pick, f: найденные жильцы }
+// Код можно выдать и до приезда (supabase/v112.sql: hk_admin_pre, ответ базы с v: 112): r.pre — ждёт заезда, заработает сам после заселения.
+// HK = { d: ответ базы, at: когда получен, old: последний запрос не прошёл, n/got: номер запроса и последнего принятого ответа, mut: сколько изменений отправляется, err, q: поиск, all: показать и тех, кто не на вахте, pick, f: найденные в окне «Новый код», pre: искать и тех, кого ещё не заселили }
 const HK = { d: null, err: '', q: '', at: 0, old: false, n: 0, got: 0, mut: 0 };
 const hkUrl = () => new URL(UI_BASE + 'maid.html', location.href).href;
 const hkCampT = (prefix) => campT((CAMP_LIST.find((c) => c.prefix === prefix) || {}).id);
 const hkCard = () => (window.sbRole === 'viewer' ? '' : `<div class="card edit" id="hkc">${hkBody()}</div>`);
 function hkBody() {
-  const h = `<h4>${ico('users', 'sm')}Горничные ${uiTip('Приложение «Готовность комнат». Нажмите «Новый код», найдите горничную среди жильцов и продиктуйте ей код: в приложении она вводит только его и выбирает свой блок. Код остаётся за ней навсегда. Сменила телефон — нажмите «Разрешить вход», и тот же код сработает на новом. Профиль работает, пока она живёт в Туране, Перманенте или Кереге: выселили — закрывается, заселили — открывается сам.')}</h4>`;
+  const h = `<h4>${ico('users', 'sm')}Горничные ${uiTip('Приложение «Готовность комнат». Нажмите «Новый код», найдите горничную и передайте ей код. Это можно сделать и до приезда: код заработает сам, когда её заселят. Живёт — код работает сразу: в приложении она вводит только его и выбирает свой блок. Код остаётся за ней навсегда. Сменила телефон — нажмите «Разрешить вход», и тот же код сработает на новом. Профиль работает, пока она живёт в Туране, Перманенте или Кереге: выселили — закрывается, заселили — открывается сам.')}</h4>`;
   if (!HK.d) return h + `<div class="mu">${HK.err ? esc(HK.err) : 'Загрузка…'}</div>`;
   return h + `<div class="row" style="margin:8px 0 0"><button class="b p" onclick="hkNew()">${ico('plus', 'sm')}Новый код</button>
       <input id="hk-q" style="flex:1;min-width:160px" placeholder="Забыла код? Фамилия или номер" value="${esc(HK.q)}" oninput="HK.q=this.value;hkDraw()"></div>
     <div id="hk-l">${hkList()}</div>`;
 }
 function hkList() {
-  const R = HK.d.rows, on = R.filter((r) => r.on), rest = R.filter((r) => !r.on), q = HK.q.trim(), num = q.replace(/\s/g, '');
-  const item = (r) => `<div class="it"><div style="flex:1;min-width:180px"><b>${esc(r.name)}</b> ${r.off ? '<span class="c r">отключена</span>' : r.on ? '<span class="c g">на вахте</span>' : '<span class="c">нет среди проживающих</span>'}
+  const R = HK.d.rows, on = R.filter((r) => r.on), pre = R.filter((r) => !r.on && r.pre && !r.off), rest = R.filter((r) => !r.on && !pre.includes(r)), q = HK.q.trim(), num = q.replace(/\s/g, '');
+  const item = (r) => `<div class="it"><div style="flex:1;min-width:180px"><b>${esc(r.name)}</b> ${r.off ? '<span class="c r">отключена</span>' : r.on ? '<span class="c g">на вахте</span>' : r.pre ? '<span class="c a">ждёт заезда</span>' : '<span class="c">нет среди проживающих</span>'}
       <div class="hk-c">${r.code}</div>
-      <div class="mu">${[r.k ? `живёт: ${esc(hkCampT(r.live))} ${esc(uiXRoom(r.k))}` : '', r.blocks.length ? `${r.on ? 'работает' : 'работала'}: ${r.camp !== r.live || !r.on ? esc(hkCampT(r.camp)) + ' ' : ''}${esc(r.blocks.join(', '))}` : '', r.seen ? 'заходила ' + histT(r.seen) : 'ещё не заходила', r.open ? 'код можно ввести до ' + histT(r.open) : ''].filter(Boolean).join(' · ')}</div></div>
+      <div class="mu">${[r.k ? `живёт: ${esc(hkCampT(r.live))} ${esc(uiXRoom(r.k))}` : '', r.blocks.length ? `${r.on ? 'работает' : 'работала'}: ${r.camp !== r.live || !r.on ? esc(hkCampT(r.camp)) + ' ' : ''}${esc(r.blocks.join(', '))}` : '', r.pre && !r.on ? 'код заработает после заселения' : r.seen ? 'заходила ' + histT(r.seen) : 'ещё не заходила', r.open ? 'код можно ввести до ' + histT(r.open) : ''].filter(Boolean).join(' · ')}</div></div>
       <button class="b s ic" title="Скопировать сообщение с кодом" onclick="hkCopy('${r.id}')">${ico('copy', 'sm')}</button>
-      ${r.open || r.off ? '' : `<button class="b s" onclick="hkSet('${r.id}','open')" title="Новый телефон или приложение переустановлено: код снова можно ввести">Разрешить вход</button>`}
+      ${r.open || r.off || (r.pre && !r.on) ? '' : `<button class="b s" onclick="hkSet('${r.id}','open')" title="Новый телефон или приложение переустановлено: код снова можно ввести">Разрешить вход</button>`}
       ${!r.on && !r.off ? `<button class="b s" onclick="hkLink('${r.id}')" title="Живёт в городке, но имя в ADR записано иначе">Привязать</button>` : ''}
-      <button class="b s" onclick="hkSet('${r.id}','${r.off ? 'on' : 'off'}')">${r.off ? 'Включить' : 'Отключить'}</button>
+      ${r.pre && !r.on && !r.off ? '' : `<button class="b s" onclick="hkSet('${r.id}','${r.off ? 'on' : 'off'}')">${r.off ? 'Включить' : 'Отключить'}</button>`}
       <button class="b s d ic" title="Удалить" onclick="hkSet('${r.id}','del')">${ico('x', 'sm')}</button></div>`;
   // неверные коды: ошибаются часто или кто-то подбирает — ресепшен должен видеть
   let bad = HK.d.wait || HK.d.bad >= 30 ? `<div class="row" style="margin:12px 0 0"><span class="c ${HK.d.wait ? 'r' : 'y'}">неверных кодов за сутки: ${HK.d.bad}</span>${HK.d.wait ? '<span class="mu" style="flex:1;min-width:160px">Вход по коду на паузе. Кто уже вошёл, работает.</span><button class="b s" onclick="hkFree()">Снять паузу</button>' : ''}</div>` : '';
@@ -4827,8 +4828,8 @@ function hkList() {
     const F = R.map((r) => [/^\d+$/.test(num) ? r.code.includes(num) : uiFind(q, uiPrep(r.name)), r]).filter((x) => x[0]).sort((a, b) => b[0] - a[0]);
     return F.length ? `<div class="lst" style="margin-top:12px">${F.slice(0, 20).map((x) => item(x[1])).join('')}</div>` : '<div class="mu" style="margin-top:12px">Никого не найдено. Если кода ещё нет, нажмите «Новый код».</div>';
   }
-  return bad + `<div class="mu" style="margin-top:12px">На вахте: <b>${on.length}</b>${rest.length ? ` · остальные: ${rest.length}` : ''}</div>
-    ${on.length || HK.all ? `<div class="lst" style="margin-top:8px">${on.map(item).join('')}${HK.all ? rest.map(item).join('') : ''}</div>` : ''}
+  return bad + `<div class="mu" style="margin-top:12px">На вахте: <b>${on.length}</b>${pre.length ? ` · ждут заезда: ${pre.length}` : ''}${rest.length ? ` · остальные: ${rest.length}` : ''}</div>
+    ${on.length || pre.length || HK.all ? `<div class="lst" style="margin-top:8px">${on.concat(pre).map(item).join('')}${HK.all ? rest.map(item).join('') : ''}</div>` : ''}
     ${rest.length ? `<div class="row" style="margin:8px 0 0"><button class="b" onclick="HK.all=!HK.all;hkDraw()">${HK.all ? 'Скрыть остальных' : 'Показать остальных'}</button></div>` : ''}`;
 }
 // список обновляется отдельно от строки поиска: курсор в ней не сбивается
@@ -4877,22 +4878,25 @@ async function hkSet(id, act) {
   if (await hkCall('hk_admin_set', { p_id: id, p_act: act })) { log('Горничные', `${r.name}: ${{ off: 'отключена', on: 'включена', del: 'код удалён', open: 'разрешён вход с нового телефона' }[act]}`); save(); if (act === 'open') toast(`Код ${r.code} снова можно ввести`); }
 }
 async function hkFree() { if (await hkCall('hk_admin_set', { p_id: null, p_act: 'free' })) { log('Горничные', 'снята пауза после неверных кодов'); save(); toast('Можно вводить код'); } }
-// «Новый код»: найти среди жильцов → код. У кого он уже есть, тому покажем прежний
+// «Новый код»: найти среди жильцов или тех, кто ещё не приехал → код. У кого он уже есть, тому покажем прежний
 async function hkNew() {
-  const p = await hkPick('Новый код для горничной', 'Найдите её среди жильцов: имя, фамилия или комната. Можно по-русски.', 'Выдать код', '');
+  const pre = HK.d.v >= 112;
+  const p = await hkPick('Новый код для горничной', pre ? 'Имя и фамилия, можно по-русски. Код можно выдать и до приезда: он заработает сам, когда её заселят.' : 'Найдите её среди жильцов: имя, фамилия или комната. Можно по-русски.', 'Выдать код', '', pre);
   if (!p) return;
-  const d = await hkCall('hk_admin_add', { p_prefix: p.x, p_person: String(p.id) });
+  const v = uiDialog.vals, a = p.man ? { p_name: p.n, p_emp: v['hkl-e'].trim(), p_own: !!v['hkl-o'] } : { p_name: p.n, p_emp: p.emp, p_own: p.own };
+  const d = p.away ? await hkCall('hk_admin_pre', a) : await hkCall('hk_admin_add', { p_prefix: p.x, p_person: String(p.id) });
   if (!d) return;
-  if (!d.was) { log('Горничные', `${p.n}: выдан код`); save(); }   // сам код в историю не пишем: её видит и «просмотр»
+  if (!d.was) { log('Горничные', `${p.n}: выдан код${p.away ? ' до приезда' : ''}`); save(); }   // сам код в историю не пишем: её видит и «просмотр»
   hkShow(d.id, d.was);
 }
 async function hkShow(id, was) {
   const r = hkRow(id); if (!r) return;
-  if (await uiDialog({ title: esc(r.name), body: `<p>${was ? 'Код у неё уже есть, его снова можно ввести:' : 'Личный код:'}</p><div class="hk-c big">${r.code}</div><p>Она вводит его в приложении «Готовность комнат» и выбирает свой блок. Забудет — найдите её здесь по фамилии.</p>`, ok: 'Скопировать сообщение', cancel: 'Закрыть' })) hkCopy(id);
+  const w = r.pre && !r.on;                                    // ещё не заселена
+  if (await uiDialog({ title: esc(r.name), body: `<p>${!was ? 'Личный код:' : w ? 'Код у неё уже есть:' : 'Код у неё уже есть, его снова можно ввести:'}</p><div class="hk-c big">${r.code}</div><p>${w ? 'Передать его можно уже сейчас. Заработает сам, когда её заселят в Туране, Перманенте или Кереге: на ресепшене ничего нажимать не нужно.' : 'Она вводит его в приложении «Готовность комнат» и выбирает свой блок.'} Забудет — найдите её здесь по фамилии.</p><button class="b" onclick="$('#uidlg .mf [data-v=&quot;0&quot;]').click();hkNew()">${ico('plus', 'sm')}Ещё один код</button>`, ok: 'Скопировать сообщение', cancel: 'Закрыть' })) hkCopy(id);
 }
 async function hkCopy(id) {
   const r = hkRow(id); if (!r) return;
-  const t = `Приложение «Готовность комнат».\n${r.name}, ваш код: ${r.code}\nAndroid: установите присланный файл приложения и введите код.\niPhone: откройте ссылку в Safari и сделайте, что написано на странице: ${hkUrl()}#${r.code}`;
+  const t = `Приложение «Готовность комнат».\n${r.name}, ваш код: ${r.code}${r.pre && !r.on ? '\nКод заработает после заселения.' : ''}\nAndroid: установите присланный файл приложения и введите код.\niPhone: откройте ссылку в Safari и сделайте, что написано на странице: ${hkUrl()}#${r.code}`;
   try { await navigator.clipboard.writeText(t); toast('Сообщение с кодом скопировано'); }
   catch (e) { uiDialog({ title: 'Сообщение с кодом', body: `<textarea rows="7" style="width:100%" readonly>${esc(t)}</textarea>`, ok: 'Закрыть', cancel: '' }); }
 }
@@ -4902,22 +4906,49 @@ async function hkLink(id) {
   const p = await hkPick('Кто это: ' + esc(r.name) + '?', 'Найдите её среди жильцов. Код останется прежним.', 'Привязать', r.name.split(' ').pop());
   if (p && await hkCall('hk_admin_set', { p_id: id, p_act: 'link', p_prefix: p.x, p_person: String(p.id) })) { log('Горничные', `${r.name}: это ${p.n}, ${p.k}`); save(); toast('Привязана: ' + p.n); }
 }
-// окно выбора жильца трёх городков. Возвращает { id, x: городок, n: имя, k: где живёт } или null
-async function hkPick(title, text, ok, q) {
-  HK.pick = null;
-  const w = uiDialog({ title, body: `<p>${text}</p><input id="hkl" style="width:100%" placeholder="Имя, фамилия или комната" autocomplete="off" oninput="HK.pick=null;hkFind()" onkeydown="if(event.key==='Enter'&&HK.f.length){event.preventDefault();HK.pick=HK.pick||HK.f[0];hkFind();$('#uidlg button[data-v=&quot;1&quot;]').focus()}"><div id="hkl-r" class="nf-r" style="margin-top:8px;max-height:340px;overflow:auto"></div>`, ok });
+// окно выбора жильца трёх городков. Возвращает { id, x: городок, n: имя, k: где живёт } или null.
+// pre — можно выбрать и того, кто ещё не приехал: { away: true, n, emp, own }, а кого нет ни в одном списке — вписать: { away, man }
+async function hkPick(title, text, ok, q, pre) {
+  HK.pick = null; HK.pre = pre;
+  const w = uiDialog({ title, body: `<p>${text}</p><input id="hkl" style="width:100%" placeholder="Имя, фамилия или комната" autocomplete="off" oninput="HK.pick=null;hkFind()" onkeydown="if(event.key==='Enter'&&HK.f.length){event.preventDefault();HK.pick=HK.pick||HK.f[0];hkFind();$('#uidlg button[data-v=&quot;1&quot;]').focus()}"><div id="hkl-r" class="nf-r" style="margin-top:8px;max-height:340px;overflow:auto"></div>${pre ? '<div id="hkl-m" class="row" style="display:none;margin:8px 0 0"><input id="hkl-e" style="width:150px" placeholder="Таб. № (если знаете)" autocomplete="off"><label class="chk"><input type="checkbox" id="hkl-o" checked> Сотрудник EURASIA SERVICE SOLUTIONS</label></div>' : ''}`, ok });
   $('#hkl').value = q; $('#hkl').focus(); hkFind();
   uiXPeople().then(() => $('#hkl') && hkFind());                // жильцы других городков подгружаются отдельно
   return (await w) ? HK.pick : null;
 }
+const HK_OWN = /eurasia\s*serv|euss|евразия\s*серв/i;             // сотрудник EURASIA SERVICE SOLUTIONS
+// кого ещё нет среди жильцов трёх городков: ближайшие заезды (Enclosement), брони, закрепления, справочник, список активных, выехавшие
+function hkAway(q) {
+  const live = new Map(), seen = new Map(), out = [];
+  [...DB.people, ...(XC.L || [])].forEach((p) => live.set(nsNk(nm(p)), normEmp(p.emp)));
+  const emps = new Set([...live.values()].filter(Boolean)), same = (a, b) => !a || !b || a === b;      // таб. № разные — это однофамилицы
+  const add = (sc, x, w, soon) => {
+    const n = nm(x).replace(/\s+/g, ' ').trim(), k = nsNk(n), e = normEmp(x.emp), s = seen.get(k);
+    if (n.split(' ').length < 2 || isCompanySlot(x) || (e && emps.has(e)) || (live.has(k) && same(live.get(k), e))) return;
+    if (s && same(s.emp, e)) { s.emp = s.emp || e; if (!s.comp) { s.comp = x.comp || ''; s.own = !s.comp || HK_OWN.test(s.comp); } return; }
+    const o = { away: true, u: 'p' + k + e, sc, soon, n, emp: e, comp: x.comp || '', own: !x.comp || HK_OWN.test(x.comp), w };
+    seen.set(k, o); out.push(o);
+  };
+  (DB.enc || []).filter((e) => e.type === 'in' && !e.done && !e.del && e.date >= today()).sort((a, b) => (a.date < b.date ? -1 : 1)).forEach((e) => {
+    const sc = uiFind(q, uiPrep(nm(e) + ' ' + (e.emp || '')));
+    if (sc) add(sc, e, `<span class="c g">заезд ${fd(e.date)}${e.vg && e.vg !== CAMP.id ? ' · ' + esc(campT(e.vg)) : e.block ? ' · ' + esc(e.block + '-' + e.room) : ''}</span>`, 1);
+  });
+  nameSearch(q).slice(0, 60).forEach((x) => { if (x.src !== 'live' && x.src !== 'xc') add(x.sc, x, nfWhere(x), 0); });
+  return out;
+}
 function hkFind() {
-  const q = $('#hkl').value.trim(), L = [];
-  if (q.length > 1) [...DB.people.map((p) => [p, CAMP.id]), ...(XC.L || []).map((p) => [p, p.xc])].forEach(([p, c]) => { const sc = uiFind(q, uiPrep([nm(p), uiXRoom(p.key)].join(' '))); if (sc) L.push([sc, /eurasia\s*serv|euss|евразия\s*серв/i.test(p.comp || '') ? 1 : 0, p, c]); });
-  // одинаково подходят — сначала сотрудники EURASIA SERVICE SOLUTIONS
-  HK.f = L.sort((a, b) => b[0] - a[0] || b[1] - a[1]).slice(0, 8).map(([, , p, c]) => { const x = CAMP_LIST.find((z) => z.id === c).prefix; return { id: p.id, x, n: nm(p), k: campT(c) + ' ' + uiXRoom(p.key), comp: p.comp || '', has: HK.d.rows.find((r) => r.live === x && String(r.pid) === String(p.id)) }; });
-  const is = (x) => HK.pick && HK.pick.id === x.id && HK.pick.x === x.x;
-  $('#hkl-r').innerHTML = HK.f.map((x, i) => `<button class="nf-i${is(x) ? ' on' : ''}" onclick="HK.pick=HK.f[${i}];hkFind()"><span><b>${esc(x.n)}</b><br><span class="mu">${esc(x.k)}${x.comp ? ' · ' + esc(x.comp) : ''}</span></span>${x.has ? `<span class="c">код ${x.has.code}</span>` : ''}${is(x) ? '<span class="c g">выбрана</span>' : ''}</button>`).join('')
-    || `<div class="mu">${q.length < 2 ? 'Начните вводить имя или фамилию.' : XC.busy ? 'Ищу в других городках…' : 'Никого не найдено. Код выдаётся тем, кто уже заселён: сначала заселите её.'}</div>`;
+  const q = $('#hkl').value.trim().replace(/\s+/g, ' '), L = [];
+  if (q.length > 1) {
+    [...DB.people.map((p) => [p, CAMP.id]), ...(XC.L || []).map((p) => [p, p.xc])].forEach(([p, c]) => { const sc = uiFind(q, uiPrep([nm(p), uiXRoom(p.key)].join(' '))); if (sc) L.push([sc, HK_OWN.test(p.comp || '') ? 13 : 3, p, c]); });
+    if (HK.pre) hkAway(q).forEach((o) => L.push([o.sc, (o.comp && o.own ? 10 : 0) + o.soon, o]));
+  }
+  // одинаково подходят — сначала сотрудники EURASIA SERVICE SOLUTIONS, среди них те, кто уже живёт, потом ближайшие заезды
+  HK.f = L.sort((a, b) => b[0] - a[0] || b[1] - a[1]).slice(0, 8).map(([, , p, c]) => { if (p.away) return { ...p, has: HK.d.rows.find((r) => nsNk(r.name) === nsNk(p.n) && (!r.emp || !p.emp || r.emp === p.emp)) }; const x = CAMP_LIST.find((z) => z.id === c).prefix; return { u: x + '|' + p.id, id: p.id, x, n: nm(p), k: campT(c) + ' ' + uiXRoom(p.key), comp: p.comp || '', has: HK.d.rows.find((r) => r.live === x && String(r.pid) === String(p.id)) }; });
+  // такого имени нет ни в одном списке: код выдаётся на имя, как оно введено
+  if (HK.pre && /^[\p{L}'’.-]{2,}( [\p{L}'’.-]{2,})+$/u.test(q) && !L.some(([, , p]) => nsNk(p.away ? p.n : nm(p)) === nsNk(q))) HK.f.push({ away: true, man: true, u: 'm', n: q });
+  const is = (x) => HK.pick && HK.pick.u === x.u;
+  $('#hkl-r').innerHTML = HK.f.map((x, i) => `<button class="nf-i${is(x) ? ' on' : ''}" onclick="HK.pick=HK.f[${i}];hkFind()"><span><b>${esc(x.n)}</b><br><span class="mu">${x.man ? 'нет в списках — выдать код на это имя' : esc([x.k, x.emp && 'таб. ' + x.emp, x.comp].filter(Boolean).join(' · '))}</span></span>${x.w || ''}${x.has ? `<span class="c">код ${x.has.code}</span>` : ''}${is(x) ? '<span class="c g">выбрана</span>' : ''}</button>`).join('')
+    || `<div class="mu">${q.length < 2 ? 'Начните вводить имя или фамилию.' : XC.busy ? 'Ищу в других городках…' : HK.pre ? 'Никого не найдено. Введите имя и фамилию полностью: код можно выдать и так.' : HK.d.v >= 112 ? 'Никого не найдено: среди жильцов её нет.' : 'Никого не найдено. Сначала заселите её. Чтобы выдавать коды до приезда, администратору нужно выполнить supabase/v112.sql в Supabase → SQL Editor.'}</div>`;
+  if ($('#hkl-m')) $('#hkl-m').style.display = HK.pick && HK.pick.man ? '' : 'none';
   $('#uidlg button[data-v="1"]').disabled = !HK.pick;
 }
 
