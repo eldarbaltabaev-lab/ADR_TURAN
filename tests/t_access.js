@@ -131,6 +131,30 @@ H.XMV = true;
   await m.click('[data-a=work]'); await m.click('[data-a=wb][data-v=A1]'); await m.click('[data-a=ws]'); await has('Готово 0 из 1');
   H.check('сменила блок — в списке только он, «Все блоки» показывает всё', !/A1-101/.test(await txt()) && (await m.click('[data-a=mine] >> nth=1'), /A1-101/.test(await txt())));
 
+  // ничего не нажимаем и страницу не обновляем: карточка и телефон меняются сами
+  H.section('Всё обновляется само', 'turan');
+  const card = (re, ms = 6000) => p.waitForFunction((x) => new RegExp(x).test($('#hkc').innerText.replace(/\s+/g, ' ')), re, { timeout: ms }).then(() => true, () => false);
+  await p.bringToFront(); await p.fill('#hk-q', ''); H.check('на сайте обе на вахте', await card('На вахте: 2'), await p.innerText('#hkc'));
+  await p.evaluate(() => document.activeElement.blur()); await p.waitForTimeout(1200);         // чтобы карточку не обновил уход курсора из поля
+  await p.evaluate(() => { window.TST = []; const t = toast; window.toast = (x) => { TST.push(x); t(x); }; checkout(801); }); await H.dlg(p); let t0 = Date.now();
+  H.check('выселили на этом компьютере — в карточке сразу не на вахте', await card('На вахте: 1 · остальные: 1'), await p.innerText('#hkc')); console.log('   карточка через', Date.now() - t0, 'мс');
+  t0 = Date.now(); await m.waitForFunction(() => /Профиль закрыт/.test(document.querySelector('#app').innerText), null, { timeout: 14000 }).catch(() => {});
+  H.check('на телефоне профиль закрылся сам', /Профиль закрыт/.test(await txt())); console.log('   телефон через', Date.now() - t0, 'мс');
+  await p.focus('#hk-q');                                                                    // курсор в поле не мешает
+  live('', 802, 'Aigerim', 'Testova', 'A2|4'); H.check('заселили на другом компьютере — снова на вахте', await card('На вахте: 2') && /A2-4/.test(await p.innerText('#hkc')), await p.innerText('#hkc'));
+  await m.waitForFunction(() => /Готово|выберите свои блоки/.test(document.querySelector('#app').innerText), null, { timeout: 14000 }).catch(() => {}); t = await txt();
+  H.check('на телефоне профиль открылся сам', /Готово|выберите свои блоки/.test(t), t);
+  srv.tbl('permanent_people').get('850').data.gone = srv.now(); H.check('выселили в другом городке — видно и здесь', await card('На вахте: 1 · остальные: 1', 18000), await p.innerText('#hkc'));
+  delete srv.tbl('permanent_people').get('850').data.gone; const f0 = srv.rpcs.hk_admin; srv.rpcs.hk_admin = () => { throw new Error('network error (test)'); };
+  await p.evaluate(() => { TST.length = 0; hkLoad(); }); H.check('связь пропала: в карточке сказано, что список прежний, всплывающих сообщений нет', await card('Нет связи с базой. Список на') && await p.evaluate(() => TST.length === 0));
+  srv.rpcs.hk_admin = f0; H.check('связь вернулась — список сам стал свежим', await card('На вахте: 2', 18000) && !/Нет связи/.test(await p.innerText('#hkc')), await p.innerText('#hkc'));
+  if (await m.$('[data-a=ws]')) { await m.click('[data-a=wb][data-v=A1]'); await m.click('[data-a=wb][data-v=A2]'); await m.click('[data-a=ws]'); await m.waitForSelector('.c'); }
+  const bl = hkS(await m.evaluate(() => JSON.parse(localStorage.hk_tok))); await m.click('[data-a=work]'); await has('Где вы сейчас работаете');
+  srv.tbl('people').get('802').data.gone = srv.now(); await m.waitForFunction(() => /Профиль закрыт/.test(document.querySelector('#app').innerText), null, { timeout: 14000 }).catch(() => {});
+  H.check('выселили, пока на телефоне открыт выбор блока, — закрылся сам', /Профиль закрыт/.test(await txt()));
+  srv.tbl('people').set('801', { id: '801', data: { id: 801, name: 'Aigerim', sur: 'Testova', key: 'A1|102', in: iso(0) }, updated_at: srv.now() }); Object.assign(bl, { lc: '', camp: '', blocks: ['A2'] });
+  await m.waitForSelector('.c, .fl', { timeout: 14000 }); await m.waitForFunction(() => /Готово/.test(document.querySelector('#app').innerText)); await m.click('[data-a=mine] >> nth=1');
+
   H.section('Горничные: вахта закончилась и началась', 'turan');
   srv.tbl('people').get('801').data.gone = srv.now();
   await m.click('.c:not(.ok) button'); await has('Профиль закрыт'); 
@@ -147,6 +171,15 @@ H.XMV = true;
   await p.bringToFront(); await p.evaluate(() => hkLoad()); await p.click('#hkc .it:has-text("Testova") button:has-text("Разрешить вход")'); await p.waitForFunction(() => /код можно ввести до/.test($('#hkc .it').textContent + $('#hk-l').textContent) && !$('#hkc .it:nth-child(1) button[onclick*="open"]'));
   await n.bringToFront(); await n.click('#go'); await has('комнат к заезду нет|заездов на этот день нет', n);
   H.check('ресепшен разрешил — тот же код работает на новом телефоне', HKC.S[0].toks.length === 3);
+
+  H.section('Горничные: айфон', 'turan');
+  const iph = async (nm, st) => { const c = await phone(nm), g = await c.newPage(); g.on('pageerror', (e) => errs.push(e.message)); await g.addInitScript((s) => { Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 Version/17.5 Mobile/15E148 Safari/604.1' }); Object.defineProperty(navigator, 'standalone', { get: () => s }); }, st); await g.goto(U + '#4820'); return g; };
+  const i1 = await iph('I1', false); await has('Поделиться', i1); t = await i1.innerText('#app');
+  H.check('в Safari — как поставить значок и код, а поля для кода нет', /На экран/.test(t) && /4820/.test(t) && !(await i1.$('#jc')) && await i1.evaluate(() => location.hash === '#4820'), t); await i1.screenshot({ path: __dirname + '/out/Горничные_айфон.png' });
+  H.check('подсказка помещается на экране', await i1.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('[data-a=here]').getBoundingClientRect().bottom <= innerHeight));
+  await i1.click('[data-a=here]'); H.check('можно войти и в браузере', await i1.inputValue('#jc') === '4820');
+  const i2 = await iph('I2', true); await i2.waitForSelector('#jc'); H.check('открыли со значка — сразу вход, код подставлен', await i2.inputValue('#jc') === '4820');
+  H.check('значок и запуск без рамки браузера заданы', await i2.evaluate(async () => { const l = document.querySelector('link[rel=apple-touch-icon]'), r = await fetch(l.href); return r.ok && /png/.test(r.headers.get('content-type')) && !!document.querySelector('meta[name=apple-mobile-web-app-capable]'); }));
 
   H.section('Горничные: список на сайте', 'turan');
   await p.bringToFront(); await p.evaluate(() => hkLoad()); await p.waitForFunction(() => /работает: C1/.test($('#hk-l').textContent)); t = await p.innerText('#hkc');

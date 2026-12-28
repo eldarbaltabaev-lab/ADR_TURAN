@@ -3,6 +3,10 @@
 <title>Готовность комнат</title>
 <meta name="theme-color" content="#014a84">
 <link rel="icon" href="data:,">
+<!-- айфон: значок на экране «Домой» открывается как приложение, без рамки браузера -->
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Комнаты"><meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="apple-touch-icon" href="maid-icon.png">
 <style>
 :root{--bg:#f2f5f9;--sf:#fff;--tx:#16202e;--mu:#5d6a7c;--bd:#d9e0e9;--ac:#014a84;--gr:#17834f;--gs:#e4f5ec;--rd:#b3312f;--rs:#fdecec}
 @media (prefers-color-scheme:dark){:root{--bg:#0f151d;--sf:#18212c;--tx:#eaf0f7;--mu:#9aa8ba;--bd:#2b3745;--ac:#3b8fd6;--gr:#3fbf83;--gs:#15362a;--rd:#ff8b87;--rs:#3a2024}}
@@ -45,6 +49,8 @@ h2{font-size:15px;color:var(--mu);margin:18px 16px 8px;font-weight:600}
 .lg input.code{height:64px;font-size:28px;letter-spacing:2px;text-align:center}
 .lg button.alt{height:auto;min-height:54px;margin-bottom:10px;padding:10px 14px;background:var(--sf);color:var(--tx);border:1px solid var(--bd);text-align:left}
 .lg button.alt.c{display:block;margin:12px 0 0;text-align:center;font-weight:400}
+.lg ol{margin:0 0 24px;padding-left:22px}.lg li{margin-bottom:14px;padding-left:4px}.lg li small{display:block;font-size:14px;color:var(--mu)}
+.lg .cd{font-size:28px;letter-spacing:2px;font-weight:600}
 .lg .ch{margin:0 -8px 20px 0;color:var(--mu)}
 .lg .ch button{width:auto;height:48px;min-width:64px;margin:0 8px 8px 0;padding:0 16px;background:var(--sf);color:var(--tx);border:1px solid var(--bd);font-weight:400}
 .lg .ch button.on{background:var(--ac);border-color:var(--ac);color:#fff;font-weight:600}
@@ -56,5 +62,5 @@ h2{font-size:15px;color:var(--mu);margin:18px 16px 8px;font-weight:600}
 // совсем старый браузер телефона не понимает код страницы: говорим, что обновить (сам этот кусок понимает любой)
 window.onerror = function (m) { var a = document.getElementById('app'); if (/SyntaxError/.test(m) && a && /Загрузка/.test(a.innerHTML)) a.innerHTML = '<div class="em">Телефону нужно обновление.<br><br>Откройте Google Play, найдите «Android System WebView» и «Google Chrome», нажмите «Обновить» и откройте приложение снова.</div>'; };
 </script>
-<script src="maid.js?v=108"></script>
+<script src="maid.js?v=109"></script>
 </body></html>

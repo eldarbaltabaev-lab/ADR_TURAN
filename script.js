@@ -4795,9 +4795,10 @@ function usrDel(e) {
 
 // ── горничные: приложение «Готовность комнат» (Данные → Пользователи) ──
 // «Новый код» — найти горничную среди жильцов и выдать личный код; в приложении она вводит только его. Имя берётся из ADR.
-// Коды, список и «живёт ли сейчас» хранит и считает база (supabase/v108.sql: hk_admin…), в DB их нет: карточка каждый раз спрашивает базу.
-// HK = { d: ответ базы, err, q: поиск, all: показать и тех, кто не на вахте, pick, f: найденные жильцы }
-const HK = { d: null, err: '', q: '' };
+// Коды, список и «живёт ли сейчас» хранит и считает база (supabase/v108.sql: hk_admin…), в DB их нет: карточка спрашивает базу
+// сама — сразу после изменений своего городка и раз в 15 секунд (другие городки, входы с телефонов).
+// HK = { d: ответ базы, at: когда получен, old: последний запрос не прошёл, n/got: номер запроса и последнего принятого ответа, mut: сколько изменений отправляется, err, q: поиск, all: показать и тех, кто не на вахте, pick, f: найденные жильцы }
+const HK = { d: null, err: '', q: '', at: 0, old: false, n: 0, got: 0, mut: 0 };
 const hkUrl = () => new URL(UI_BASE + 'maid.html', location.href).href;
 const hkCampT = (prefix) => campT((CAMP_LIST.find((c) => c.prefix === prefix) || {}).id);
 const hkCard = () => (window.sbRole === 'viewer' ? '' : `<div class="card edit" id="hkc">${hkBody()}</div>`);
@@ -4819,7 +4820,8 @@ function hkList() {
       <button class="b s" onclick="hkSet('${r.id}','${r.off ? 'on' : 'off'}')">${r.off ? 'Включить' : 'Отключить'}</button>
       <button class="b s d ic" title="Удалить" onclick="hkSet('${r.id}','del')">${ico('x', 'sm')}</button></div>`;
   // неверные коды: ошибаются часто или кто-то подбирает — ресепшен должен видеть
-  const bad = HK.d.wait || HK.d.bad >= 30 ? `<div class="row" style="margin:12px 0 0"><span class="c ${HK.d.wait ? 'r' : 'y'}">неверных кодов за сутки: ${HK.d.bad}</span>${HK.d.wait ? '<span class="mu" style="flex:1;min-width:160px">Вход по коду на паузе. Кто уже вошёл, работает.</span><button class="b s" onclick="hkFree()">Снять паузу</button>' : ''}</div>` : '';
+  let bad = HK.d.wait || HK.d.bad >= 30 ? `<div class="row" style="margin:12px 0 0"><span class="c ${HK.d.wait ? 'r' : 'y'}">неверных кодов за сутки: ${HK.d.bad}</span>${HK.d.wait ? '<span class="mu" style="flex:1;min-width:160px">Вход по коду на паузе. Кто уже вошёл, работает.</span><button class="b s" onclick="hkFree()">Снять паузу</button>' : ''}</div>` : '';
+  if (HK.old) bad = `<div class="mu" style="margin-top:12px;color:var(--rd)">Нет связи с базой. Список на ${new Date(HK.at).toTimeString().slice(0, 5)}, обновится сам.</div>` + bad;
   if (!R.length) return bad + '<div class="mu" style="margin-top:12px">Кодов пока нет.</div>';
   if (q) {                                                     // поиск: по всем, и на вахте, и нет; кириллица = латиница
     const F = R.map((r) => [/^\d+$/.test(num) ? r.code.includes(num) : uiFind(q, uiPrep(r.name)), r]).filter((x) => x[0]).sort((a, b) => b[0] - a[0]);
@@ -4830,16 +4832,36 @@ function hkList() {
     ${rest.length ? `<div class="row" style="margin:8px 0 0"><button class="b" onclick="HK.all=!HK.all;hkDraw()">${HK.all ? 'Скрыть остальных' : 'Показать остальных'}</button></div>` : ''}`;
 }
 // список обновляется отдельно от строки поиска: курсор в ней не сбивается
-const hkDraw = () => { const l = $('#hk-l'), e = $('#hkc'); if (l && HK.d) l.innerHTML = hkList(); else if (e) e.innerHTML = hkBody(); };
-async function hkCall(fn, args) {
-  try { HK.d = await sbRpc(fn, args); HK.err = ''; hkDraw(); return HK.d; }
-  catch (e) {
+// ничего не изменилось — не перерисовываем, чтобы не сбить нажатие
+const hkDraw = () => { const l = $('#hk-l'), e = $('#hkc'); if (l && HK.d) { const h = hkList(); if (l._h !== h) l.innerHTML = l._h = h; } else if (e) e.innerHTML = hkBody(); };
+// auto — запрос по таймеру: о сбое пишем в самой карточке, а не всплывающим сообщением
+async function hkCall(fn, args, auto) {
+  if (auto && HK.mut) return null;                  // выдаём код или меняем профиль — ответ с новым списком уже в пути
+  const n = ++HK.n;
+  if (!auto) HK.mut++;
+  try {
+    const d = await sbRpc(fn, args);
+    if (n > HK.got) { HK.got = n; HK.d = d; HK.at = Date.now(); HK.old = false; HK.err = ''; hkDraw(); }     // ответ на более ранний запрос пришёл позже — не нужен
+    return d;
+  } catch (e) {
     const m = String((e && e.message) || e);
-    if (HK.d) toast(m); else HK.err = m === 'NOFN' ? 'Ещё не подключено. Администратору: Supabase → SQL Editor → выполнить supabase/v108.sql.' : /Нет доступа/.test(m) ? 'Список видят те, кто может менять данные городка.' : 'Не загрузилось: ' + m;
+    if (auto && HK.d) { if (n > HK.got) HK.old = true; } else if (HK.d) toast(m); else HK.err = m === 'NOFN' ? 'Ещё не подключено. Администратору: Supabase → SQL Editor → выполнить supabase/v108.sql.' : /Нет доступа/.test(m) ? 'Список видят те, кто может менять данные городка.' : 'Не загрузилось: ' + m;
     hkDraw(); return null;
-  }
+  } finally { if (!auto) HK.mut--; }
 }
-const hkLoad = () => { if ($('#hkc') && window.sbRpc) hkCall('hk_admin'); };
+const hkLoad = () => { if ($('#hkc') && window.sbRpc) hkCall('hk_admin', undefined, true); };
+let HK_T = 0;
+const hkSoon = (ms) => { if (!$('#hkc')) return; clearTimeout(HK_T); HK_T = setTimeout(hkLoad, ms); };
+window.onSbSent = () => hkSoon(100);          // выселили или заселили здесь, и это уже в базе (sync.js → doPush)
+window.onSbRaw = () => hkSoon(700);           // то же с другого компьютера, даже если курсор в поле (sync.js → notify)
+// то, что не приходит само по живой связи: спрашиваем, только пока это на экране
+setInterval(() => {
+  if (document.hidden) return;
+  hkLoad();
+  if (S.page === 'board' && S.q.trim() && XC.L && Date.now() - XC.at > 120000) board();   // найденные в других городках
+}, 15000);
+setInterval(() => { if (!document.hidden && S.page === 'admin') admTick(); }, 120000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { hkSoon(0); if (S.page === 'admin') admTick(); } });
 const hkRow = (id) => (HK.d ? HK.d.rows.find((r) => r.id === id) : null);
 async function hkSet(id, act) {
   const r = hkRow(id); if (!r) return;
@@ -4863,7 +4885,7 @@ async function hkShow(id, was) {
 }
 async function hkCopy(id) {
   const r = hkRow(id); if (!r) return;
-  const t = `Приложение «Готовность комнат».\n${r.name}, ваш код: ${r.code}\nAndroid: установите присланный файл приложения и введите код.\niPhone: откройте ссылку в Safari, добавьте её на экран «Домой» и откройте с экрана: ${hkUrl()}#${r.code}`;
+  const t = `Приложение «Готовность комнат».\n${r.name}, ваш код: ${r.code}\nAndroid: установите присланный файл приложения и введите код.\niPhone: откройте ссылку в Safari и сделайте, что написано на странице: ${hkUrl()}#${r.code}`;
   try { await navigator.clipboard.writeText(t); toast('Сообщение с кодом скопировано'); }
   catch (e) { uiDialog({ title: 'Сообщение с кодом', body: `<textarea rows="7" style="width:100%" readonly>${esc(t)}</textarea>`, ok: 'Закрыть', cancel: '' }); }
 }
@@ -4899,14 +4921,24 @@ const ADM_T = ['rooms', 'people', 'assign', 'book', 'enc', 'kv', 'comments', 'hi
 const ADM_SH = ['msgs', 'rates'];                       // общие на все городки
 // адрес сайта другого городка: тот же адрес, ADR_TURAN → ADR_PERMANENT / ADR_KEREGE
 const admUrl = (c) => { const u = location.href.split('#')[0]; return /ADR_(TURAN|PERMANENT|KEREGE)/i.test(u) ? u.replace(/ADR_(TURAN|PERMANENT|KEREGE)/i, 'ADR_' + c.name) : ''; };
-async function admLoad() {
+// Обновляется сама (admTick): раз в 2 минуты спрашивает только время последних записей, загружает заново — если оно изменилось.
+const admSig = async () => JSON.stringify(await Promise.all(CAMP_LIST.flatMap((c) => ['people', 'book', 'enc', 'comments', 'hist'].map((t) => sbCamp.mark(c.prefix, t).catch(() => '')))));
+async function admTick() {
+  if (!window.sbIsAdmin || !window.sbCamp || !sbCamp.ok()) return;
+  admBk(true);
+  if (!ADM.d || ADM.busy) return;
+  if ((await admSig()) !== ADM.sig) admLoad(true);
+}
+// auto — без «Загрузка…»: прежние данные на экране, пока не пришли новые
+async function admLoad(auto) {
   if (ADM.busy || !window.sbIsAdmin) return;
   ADM.busy = true; ADM.err = '';
-  admAcc();                                         // аккаунты (для смены пароля) — отдельно, не задерживает остальное
-  admBk();                                          // резервные копии всех городков
-  if (S.page === 'admin') pAdmin();
+  admAcc(auto);                                     // аккаунты (для смены пароля) — отдельно, не задерживает остальное
+  if (!auto) admBk();                               // резервные копии всех городков
+  if (S.page === 'admin' && !auto) pAdmin();
   try {
     if (!window.sbCamp || !sbCamp.ok()) throw new Error('нет связи с облаком');
+    ADM.sig = await admSig();
     const t0 = iso(new Date());
     const camps = await Promise.all(CAMP_LIST.map(async (c) => {
       const get = async (t) => { try { return await sbCamp.fetch(c.prefix, t); } catch (e) { return null; } };
@@ -4929,12 +4961,13 @@ async function admLoad() {
     ADM.d = { at: new Date().toISOString(), camps, shared };
   } catch (e) { ADM.err = e.message || String(e); }
   finally { ADM.busy = false; }
-  if (S.page === 'admin') pAdmin();
+  if (S.page === 'admin' && !(auto && ADM.tab && ADM.tab !== 'ov')) pAdmin();
 }
 // ── аккаунты и пароли: новый пароль без писем на почту (supabase/admin_password.sql) ──
-async function admAcc() {
+async function admAcc(auto) {
   if (!window.sbIsAdmin) return;
-  ADM.acc = null; ADM.accErr = '';
+  if (!auto) ADM.acc = null;
+  ADM.accErr = '';
   try { ADM.acc = await sbRpc('admin_users'); }
   catch (e) { ADM.accErr = e.message === 'NOFN' ? 'NOFN' : e.message; }
   if (S.page === 'admin' && !ADM.busy) pAdmin();
@@ -4960,10 +4993,17 @@ async function admPw(e0) {
   toast('Пароль изменён: ' + e);
 }
 // ── резервные копии всех городков (только администратор) ──
-async function admBk() {
+async function admBk(auto) {
   if (!window.sbIsAdmin || !window.sbBackup) return;
-  ADM.bk = null; ADM.bkErr = '';
+  const was = JSON.stringify(ADM.bk || null);
+  if (!auto) ADM.bk = null;
+  ADM.bkErr = '';
   try { ADM.bk = await sbBackup.list(); } catch (e) { ADM.bkErr = e.message; }
+  if (auto) {                                        // закрыли отчёт — новая копия: «Сводка» и «Койко-дни» считаются по ней
+    const a = document.activeElement;
+    if (ADM.bkErr || JSON.stringify(ADM.bk) === was || (a && a.tagName === 'INPUT' && a.closest('#main'))) return;
+    if (!ST.busy) ST.key = '';
+  }
   if (S.page === 'admin' && !ADM.busy) pAdmin();
 }
 async function admBkGet(id) {
@@ -5267,7 +5307,7 @@ function pAdmin() {
   if (ADM.tab === 'bd') return pAdmBeds();
   const d = ADM.d, st = window.sbStatus ? sbStatus() : null, ev = (h) => `<div><span class="mu">${fdt(h.at)}</span> · <b>${esc(h.a || '')}</b> ${esc(String(h.d || '').slice(0, 160))} <span class="mu">— ${esc(userName(h.u || ''))}</span></div>`;
   const bar = admTabBar() + `<div class="bar"><button class="b p ro-ok" onclick="admLoad()" ${ADM.busy ? 'disabled' : ''}>${ico('undo', 'sm')}${ADM.busy ? 'Загрузка…' : 'Обновить'}</button>
-    <span class="mu">${d ? 'Данные на ' + fdt(d.at) : ''}${ADM.err ? ` · <span style="color:var(--rd,#d33)">Ошибка: ${esc(ADM.err)}</span>` : ''}</span></div>`;
+    <span class="mu">${d ? 'Данные на ' + fdt(d.at) + ' · обновляются сами' : ''}${ADM.err ? ` · <span style="color:var(--rd,#d33)">Ошибка: ${esc(ADM.err)}</span>` : ''}</span></div>`;
   if (!d) { $('#main').innerHTML = bar + `<div class="mu">${ADM.busy ? 'Загружаем данные всех городков…' : 'Нажмите «Обновить».'}</div>`; if (!ADM.busy && !ADM.err) admLoad(); return; }
   const camp = (x) => `<div class="card"><h4>${ico('building', 'sm')}${esc(x.c.title)}${x.c.id === CAMP.id ? ' <span class="mu">· этот сайт</span>' : ''}${x.url ? ` <a class="mu" href="${esc(x.url)}" target="_blank" rel="noopener">открыть ${ico('extlink', 'sm')}</a>` : ''}</h4>
     ${x.ok ? `<div class="adm-k"><div>Комнат<b>${x.rooms}</b></div><div>Проживают<b>${x.people} / ${x.places}</b></div><div>Свободно<b>${x.free}</b></div>

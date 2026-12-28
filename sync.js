@@ -353,6 +353,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
       // флаг «есть неотправленное» общий для вкладок: снимаем, только если и у соседних всё отправлено
       if (!PEER.size) lsSet(LS_DIRTY, '0');
       persistSoon(); badge('ok');
+      if (window.onSbSent) window.onSbSent();      // своё уже в базе: то, что считает сама база (карточка «Горничные»), можно спросить заново
     } catch (e) { pushFailed = true; badge('err', e.message || String(e)); }
     finally { pushing = false; }
   }
@@ -449,7 +450,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
     const id = p.eventType === 'DELETE' ? p.old && p.old.id : p.new && p.new.id;
     if (id == null) return;
     if (t === 'kv' && isAct(id)) { if (id === '~act:m' && p.eventType !== 'DELETE' && window.actSync) actSync(); return; }
-    lastPullAt = new Date().toISOString();
+    lastPullAt = new Date().toISOString(); evAt = Date.now(); evN++;
     if (needFlush) flushLocal();             // свои несверенные правки — сначала зафиксировать, иначе чужая запись их перекроет
     const S_ = SNAP[t] || (SNAP[t] = new Map()), L_ = LOCAL[t] || (LOCAL[t] = new Map()), k = K(t, id);
     if (p.new && p.new.updated_at) seen(t, p.new.updated_at);
@@ -485,12 +486,32 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
     clearTimeout(uiTimer);
     uiTimer = setTimeout(() => {
       const a = document.activeElement;
-      if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'checkbox' && a.type !== 'file') { pendingUI = true; return; }
+      // строка поиска в шапке (#q) не перерисовывается вместе со страницей — курсор в ней обновлению не мешает
+      if (a && a.id !== 'q' && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'checkbox' && a.type !== 'file') { pendingUI = true; return; }
       pendingUI = false;
       if (window.onSbData) window.onSbData();
     }, 300);
   }
   document.addEventListener('focusout', () => { if (pendingUI) setTimeout(notify, 500); });
+  // Страховка живого обновления: компьютер спал, сеть моргнула или не пропускает постоянное соединение — часть
+  // событий могла не дойти. Тогда страница сама спрашивает у базы только изменённые строки: без живой связи — раз
+  // в 30 секунд, со связью, но в тишине — раз в 5 минут, и при возвращении на вкладку.
+  let evAt = Date.now(), evN = 0, cuAt = 0, cuBusy = false;
+  async function catchUp(gap) {
+    if (!ready || booting || cuBusy || !hasTs || document.hidden || pushing || pushTimer || needFlush) return;
+    if (Date.now() - Math.max(cuAt, live ? evAt : 0) < gap) return;
+    cuBusy = true; cuAt = Date.now();
+    const n = evN, sent = lastPushAt;
+    try {
+      const R = await Promise.all(TABLES.filter((t) => avail[t] && TS[t]).map(async (t) => [t, await fetchRows(t, 'id,data,updated_at', back(TS[t]))]));
+      // пока ждали ответа, что-то пришло или ушло — ответ мог устареть и затереть свежее; спросим в другой раз
+      if (n !== evN || sent !== lastPushAt || pushing || pushTimer || needFlush || !ready || booting) return;
+      R.forEach(([t, L]) => L.forEach((r) => onRemote(t, { eventType: 'UPDATE', new: r })));
+    } catch (e) { console.warn('sync: догрузка изменений', e); }
+    finally { cuBusy = false; }
+  }
+  setInterval(() => catchUp(live ? 300000 : 30000), 10000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) catchUp(60000); });
 
   // ───────── загрузка из облака ─────────
   // постранично (не больше 1000 строк за запрос); since — только изменённые позже этого времени
@@ -942,6 +963,12 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
       const { data, count, error } = await sb.from(prefix + t).select('id', { count: 'exact', head: true });
       if (error) throw error;
       return count != null ? count : (data || []).length;
+    },
+    // когда в таблице была последняя запись (без скачивания данных) — чтобы понять, есть ли что загружать заново
+    mark: async (prefix, t) => {
+      const { data, error } = await sb.from(prefix + t).select('id,updated_at').order('updated_at', { ascending: false }).range(0, 0);
+      if (error) throw error;
+      return data && data[0] ? data[0].id + ' ' + data[0].updated_at : '';
     },
     // последние n событий истории городка (таблица hist)
     hist: async (prefix, n) => {

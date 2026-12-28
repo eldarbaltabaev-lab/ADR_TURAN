@@ -104,10 +104,10 @@ const OWN = 'chief@test.kz', ED = 'ed@test.kz', CODE = '123456';
   // вкладка владельца открыта по паролю ДО подключения телефона: база перестаёт отдавать данные
   const C5 = await H.computer(b, srv, 'E'); await api(C5); const F = A.f; A.f = {};
   p = await page(C5, 'turan_index.html'); await p.waitForSelector('#sb-e'); await enter(p, OWN); await p.waitForFunction(() => !document.getElementById('sb-login') && DB.people.length === 1);
-  A.f = F; A.reqs.length = 0;
+  A.f = F; A.reqs.length = 0;                 // считаем только вкладку без кода (aal1): другой пользователь рядом сохраняет своё
   await p.evaluate(() => __sbTest.boot(true)); await p.waitForSelector('#sb-c');
   t = await p.evaluate(() => [DB.people.length, Object.keys(DB.rooms).length].join());
-  H.check('пустой ответ базы не принят за «всё удалено»: данные на месте, просит код', t.startsWith('1,') && !A.reqs.some((r) => r[0] !== 'GET' && r[1] !== 'errlog'), t + JSON.stringify(A.reqs));
+  H.check('пустой ответ базы не принят за «всё удалено»: данные на месте, просит код', t.startsWith('1,') && !A.reqs.some((r) => r[0] !== 'GET' && r[1] !== 'errlog' && r[2] === OWN && r[3] === 'aal1'), t + JSON.stringify(A.reqs));
   await p.fill('#sb-c', CODE); await p.press('#sb-c', 'Enter'); await p.waitForFunction(() => !document.getElementById('sb-login') && __sbTest.state().ready);
   H.check('после кода работа продолжается', await p.evaluate(() => DB.people.length === 1));
 
