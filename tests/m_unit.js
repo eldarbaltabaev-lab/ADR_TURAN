@@ -4,6 +4,11 @@ const { check, section } = H;
 // [раздел, что проверяем, выражение (выполняется на странице), ожидаемое значение, {warn}]
 const XS = (n) => new Date(Date.UTC(1899, 11, 30) + n * 864e5).toISOString().slice(0, 10);   // дата Excel, посчитанная независимо
 const IDX = [
+  // ── строки листа Excel (xlRows): ячейка с форматом даты остаётся числом или текстом, как до обновления библиотеки ──
+  ['Строки Excel', 'формат даты: число, текст и пусто не превращаются в Date', "(() => { const wb = XLSX.utils.book_new(), z = 'dd.mm.yyyy'; const ws = { '!ref': 'A1:F2', A1: { t: 'n', v: 46365, z }, B1: { t: 's', v: 'отпуск', z }, C1: { t: 's', v: '', z }, E1: { t: 'n', v: 0 }, F1: { t: 'b', v: true }, B2: { t: 's', v: ' x ' } }; XLSX.utils.book_append_sheet(wb, ws, 'A1'); const b = XLSX.write(wb, { type: 'array', bookType: 'xlsx', cellStyles: true }); return JSON.stringify(xlRows(XLSX.read(b, { type: 'array', cellStyles: true }).Sheets.A1)); })()", '[[46365,"отпуск","","",0,true],[""," x ","","","",""]]'],
+  ['Строки Excel', 'пустой лист', 'JSON.stringify([xlRows({}), xlRows(null)])', '[[],[]]'],
+  ['Строки Excel', 'формула без сохранённого результата — не 0 (наша выгрузка ADR: иначе жилец станет пометкой комнаты)', "(() => { const r = xlRows({ '!ref': 'A1:C1', A1: { t: 'z', v: 0, f: 'LEN(B1)' }, B1: { t: 's', v: 'x' }, C1: { t: 'z' } })[0]; return [r[0] === undefined, r[1], r[2] === ''].join(); })()", 'true,x,true'],
+  ['Строки Excel', 'ошибка в ячейке (#Н/Д) — пусто', "JSON.stringify(xlRows({ '!ref': 'A1:B1', A1: { t: 'e', v: 42 }, B1: { t: 'n', v: 1 } }))", '[["",1]]'],
   // ── табельные номера ──
   ['Табельный номер', 'пробелы и ведущие нули убираются', "normEmp(' 00123 ')", '123'],
   ['Табельный номер', 'одиночный «0» не превращается в пусто', "normEmp('0')", '0'],

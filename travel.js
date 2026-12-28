@@ -90,7 +90,7 @@ const trTime = (v) => {
 
 // Главная функция парсинга листа
 function trParseSheet(ws, type, from, to) {
-  const raw = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+  const raw = xlRows(ws);
   const out = [];
   
   let currentDateOut = '';

@@ -20,7 +20,7 @@ function euBus(s) {
 function euParse(wb) {
   const out = [];
   for (const sn of wb.SheetNames) {
-    const raw = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, defval: '' });
+    const raw = xlRows(wb.Sheets[sn]);
     let cur = null, col = null;
     raw.forEach((r) => {
       const a = String(r[0] ?? '').trim();

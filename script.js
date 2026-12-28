@@ -430,10 +430,7 @@ function importXlsx(f) {
       };
       blocks.forEach(
         (sn) => {
-          const raw = XLSX.utils.sheet_to_json(wb.Sheets[sn], {
-              header: 1,
-              defval: '',
-            }),
+          const raw = xlRows(wb.Sheets[sn]),
             b = sn.trim().toUpperCase();
           // крылья / этажи листа и их колонки: Туран, Перманент — по настройке городка; Кереге — по шапке каждого листа
           const wings = CAMP.auto ? adrWings(raw) : adrOffs(raw, wb.Sheets[sn]).map((o, i, A) => ({ o, pos: CAMP.posCol, plans: CAMP.planCol != null ? [{ c: CAMP.planCol, s: 'A' }] : [], beds: 2, ...adrCols(raw, o, A[i + 1] ?? o + 16) }));
@@ -2146,7 +2143,7 @@ function staffParse(wb) {
   const L = [];
   wb.SheetNames.forEach((sn) => {
     const comp = compName(sn);
-    XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, defval: '' }).forEach((r) => {
+    xlRows(wb.Sheets[sn]).forEach((r) => {
       const c = (i) => String(r[i] ?? '').trim();
       if (!c(1) && !c(2)) return;
       if (/закрепл|^имя|^name/i.test(c(1) + ' ' + c(3))) return;                // строка заголовков
@@ -2460,7 +2457,7 @@ async function actSync() {
 // файл: лист с заголовками «Табельный», «Name» / «Surname» (или «Имя» / «Фамилия»), «Компания», «Департамент»
 function actParse(wb) {
   for (const sn of wb.SheetNames) {
-    const R = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, defval: '' });
+    const R = xlRows(wb.Sheets[sn]);
     for (let h = 0; h < Math.min(R.length, 15); h++) {
       const H = R[h].map((x) => String(x).trim().toLowerCase()), f = (re) => H.findIndex((x) => re.test(x));
       const c = { e: f(/^табельн|^таб\.?\s*№|^employee|^emp\b/), n: f(/^(first ?)?name$/), s: f(/^(surname|last ?name)$/), nr: f(/^имя$/), sr: f(/^фамилия$/), co: f(/^(компания|company)$/), d: f(/^(департамент|department)$/) };
@@ -5220,7 +5217,7 @@ function importPob(file) {
   reader.onload = async (ev) => {
     try {
       const wb = XLSX.read(ev.target.result, { type: 'array' });
-      const all = pobParse(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '' }));
+      const all = pobParse(xlRows(wb.Sheets[wb.SheetNames[0]]));
       if (!all) return alert('Это не файл People On Board: нет столбца «Employee Name».\n\nБаза не изменена.');
       const secs = [...new Set(all.map((x) => x.sec).filter(Boolean))], re = POB_CAMP[CAMP.id];
       const rows = secs.length ? all.filter((x) => re.test(x.sec)) : all;

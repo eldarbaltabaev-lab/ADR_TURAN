@@ -14,16 +14,30 @@ create policy owner_read on public.owner for select to authenticated using (id =
 -- политик insert / update / delete нет — с сайта запись запрещена
 
 -- 2. Вошедший — владелец?
+-- вход подтверждён? true — для всех, кроме владельца с подключённым телефоном, вошедшего только по паролю
+create or replace function public.mfa_ok() returns boolean
+language plpgsql stable security definer set search_path = public, auth as $$
+begin
+  if coalesce(auth.jwt()->>'aal', '') = 'aal2' then return true; end if;
+  if not exists (select 1 from public.owner where id = lower(coalesce(auth.jwt()->>'email', ''))) then return true; end if;
+  return not exists (select 1 from auth.mfa_factors f join auth.users u on u.id = f.user_id
+    where lower(u.email) = lower(auth.jwt()->>'email') and f.status::text = 'verified');
+end $$;
+revoke all on function public.mfa_ok() from public;
+grant execute on function public.mfa_ok() to authenticated;
+
 create or replace function public.is_owner() returns boolean
 language sql stable security definer set search_path = public as $$
-  select exists (select 1 from public.owner where id = lower(coalesce(auth.jwt()->>'email', '')))
+  select public.mfa_ok() and exists (select 1 from public.owner where id = lower(coalesce(auth.jwt()->>'email', '')))
 $$;
 grant execute on function public.is_owner() to authenticated;
 
 -- 3. Владелец — выше всех: везде, где нужен администратор, проходит и владелец
 create or replace function public.is_admin() returns boolean
 language sql stable security definer set search_path = public as $$
-  select public.is_owner() or exists (select 1 from public.admins where id = lower(coalesce(auth.jwt()->>'email', '')))
+  select public.mfa_ok() and exists (
+    select 1 from public.owner where id = lower(coalesce(auth.jwt()->>'email', ''))
+    union all select 1 from public.admins where id = lower(coalesce(auth.jwt()->>'email', '')))
 $$;
 grant execute on function public.is_admin() to authenticated;
 

@@ -405,7 +405,7 @@ function importXlsx(f) {
     try {
       const wb = XLSX.read(ev.target.result, { type: 'array' });
       const ws = wb.Sheets['Прибытия и Отправления'] || wb.Sheets[wb.SheetNames[0]];
-      const raw = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+      const raw = xlRows(ws);
       const out = [];
       // значения-ошибки Excel (#N/A) считаем пустыми
       const c = (r, i) => { const s = String(r[i] ?? '').trim(); return s.startsWith('#') ? '' : s; };

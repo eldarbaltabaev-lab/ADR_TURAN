@@ -611,6 +611,13 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
     await storeReady();
     naLoad();
     await loadAdmins();
+    // владелец без кода с телефона: база отдаёт ему пустые таблицы. Синхронизировать нельзя — сайт принял бы это
+    // за «всё удалено». Останавливаемся и просим код; данные на компьютере не трогаем
+    if (owner && (await mfaBlocked())) {
+      ready = false; badge('err', 'нужен код с телефона');
+      if (!coding) showCode(() => boot(lastSilent));
+      return true;
+    }
     loadNotice();
     const localHas0 = (DB.people && DB.people.length) || Object.keys(DB.rooms || {}).length;
     if (hasTs && localHas0 && lsGet(LS_SYNC) === '1' && lsGet(LS_DIRTY) !== '1' && Object.keys(TS).length) {
@@ -695,6 +702,14 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
   }
 
   // ───────── вход ─────────
+  // общая рамка экрана входа: слева — название, справа — карточка (вход или код с телефона)
+  const lgPage = (card) => `<div class="lg-arc lg-a1"></div><div class="lg-arc lg-a2"></div>
+      <div class="lg-wrap">
+        <div class="lg-info"><div class="lg-co">ТОО «EURASIA SERVICE SOLUTIONS»</div>
+          <div class="lg-adr">ADR</div><div class="lg-sub">Система управления и учёта проживания в вахтовых городках</div><div class="lg-bar"></div>
+          <div class="lg-pts">Turan · Permanent · Kerege<br>Расселение · Enclosement · Отчёты</div></div>
+        ${card}</div>
+      <div class="lg-ft">© ${new Date().getFullYear()} ТОО «EURASIA SERVICE SOLUTIONS» · ADR</div>`;
   function showLogin(msg) {
     let o = document.getElementById('sb-login');
     if (!o) {
@@ -704,19 +719,13 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
     const prev = document.getElementById('sb-e')?.value || '';
     // <form>: Enter в любом поле — вход
     // экран входа в фирменном стиле ТОО «EURASIA SERVICE SOLUTIONS» (стили — styles.css, раздел «Экран входа»)
-    o.innerHTML = `<div class="lg-arc lg-a1"></div><div class="lg-arc lg-a2"></div>
-      <div class="lg-wrap">
-        <div class="lg-info"><div class="lg-co">ТОО «EURASIA SERVICE SOLUTIONS»</div>
-          <div class="lg-adr">ADR</div><div class="lg-sub">Система управления и учёта проживания в вахтовых городках</div><div class="lg-bar"></div>
-          <div class="lg-pts">Turan · Permanent · Kerege<br>Расселение · Enclosement · Отчёты</div></div>
-        <form class="lg-card" onsubmit="event.preventDefault();sbLogin()">
+    o.innerHTML = lgPage(`<form class="lg-card" onsubmit="event.preventDefault();sbLogin()">
           <img class="lg-logo" src="${SB_ASSETS}eurasia-logo.png" alt="Eurasia Service Solutions">
           <div class="lg-ttl">Вход в систему</div><div class="lg-hint">Вахтовый городок ${CAMP.name}. Войдите с учётной записью, выданной администратором.</div>
           <label class="lg-f"><span>Почта</span><input id="sb-e" type="email" autocomplete="username" required></label>
           <label class="lg-f"><span>Пароль</span><input id="sb-p" type="password" autocomplete="current-password" required></label>
           <button id="sb-go" type="submit" class="lg-go">Войти</button>
-          <div id="sb-m" class="lg-msg">${msg || ''}</div></form></div>
-      <div class="lg-ft">© ${new Date().getFullYear()} ТОО «EURASIA SERVICE SOLUTIONS» · ADR</div>`;
+          <div id="sb-m" class="lg-msg">${msg || ''}</div></form>`);
     const e = document.getElementById('sb-e');
     e.value = prev;
     (prev ? document.getElementById('sb-p') : e).focus();
@@ -754,7 +763,69 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
   }
   window.__sbLock = { get: lkGet, left: lkLeft, reset: () => lkPut({}) };
   const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
-  function signedIn(user) {
+  // ── код с телефона (владелец подключил его в кабинете: «Управление» → «Вход по телефону») ──
+  // Нужен ли код, решает сервер: у учётной записи есть подключённый телефон, а вход пока только по паролю (aal1).
+  // У остальных пользователей телефона нет — для них ничего не меняется. Без кода база владельцу ничего не отдаёт
+  // (supabase/owner_mfa_restore.sql), поэтому обойти этот экран в браузере бесполезно.
+  let gating = false, coding = false;
+  async function mfaNeed() {
+    if (!sb.auth.mfa) return false;
+    try {
+      const { data, error } = await withTimeout(sb.auth.mfa.getAuthenticatorAssuranceLevel(), 10000);
+      if (error) throw error;
+      return !!data && data.nextLevel === 'aal2' && data.currentLevel !== 'aal2';
+    } catch (e) { console.warn('sync: проверка кода с телефона', e); return false; }
+  }
+  async function mfaBlocked() {
+    try { const { data, error } = await withTimeout(sb.rpc('mfa_ok'), 10000); return !error && data === false; } catch (e) { return false; }
+  }
+  function showCode(next) {
+    coding = true;
+    let o = document.getElementById('sb-login');
+    if (!o) { o = document.createElement('div'); o.id = 'sb-login'; document.body.appendChild(o); }
+    o.innerHTML = lgPage(`<form class="lg-card" onsubmit="event.preventDefault();sbCode()">
+          <img class="lg-logo" src="${SB_ASSETS}eurasia-logo.png" alt="Eurasia Service Solutions">
+          <div class="lg-ttl">Код с телефона</div><div class="lg-hint">Откройте приложение-аутентификатор и введите 6 цифр для ADR.</div>
+          <label class="lg-f"><span>Код</span><input id="sb-c" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required></label>
+          <button id="sb-go" type="submit" class="lg-go">Подтвердить</button>
+          <div id="sb-m" class="lg-msg"></div>
+          <a href="#" class="lg-back" onclick="sbLogout();return false">Войти под другой почтой</a></form>`);
+    document.getElementById('sb-c').focus();
+    window.sbCode = async () => {
+      const c = document.getElementById('sb-c'), m = document.getElementById('sb-m'), b = document.getElementById('sb-go'), code = c.value.replace(/\D/g, '');
+      if (code.length !== 6) { m.textContent = 'Код — 6 цифр'; return; }
+      b.disabled = true; m.textContent = '';
+      const err = await mfaCheck(code);
+      if (!err) { coding = false; const l = document.getElementById('sb-login'); if (l) l.remove(); return next(); }
+      b.disabled = false; m.textContent = err; c.value = ''; c.focus();
+    };
+  }
+  // подключено может быть несколько телефонов — подходит код любого
+  async function mfaCheck(code) {
+    try {
+      const { data, error } = await withTimeout(sb.auth.mfa.listFactors(), 15000);
+      if (error) throw error;
+      let last = null;
+      for (const f of data.totp || []) {
+        const r = await withTimeout(sb.auth.mfa.challengeAndVerify({ factorId: f.id, code }), 15000);
+        if (!r.error) return '';
+        last = r.error;
+        if (!/invalid/i.test(last.message || '')) break;
+      }
+      if (last && /invalid/i.test(last.message || '')) return 'Неверный код. Подождите новый и попробуйте ещё раз. Проверьте, что время на телефоне точное.';
+      return 'Код не проверен: ' + ((last && last.message) || 'телефон не найден');
+    } catch (e) { return e && e.message === 'timeout' ? 'Сервер не ответил. Попробуйте ещё раз.' : 'Код не проверен: ' + ((e && e.message) || e); }
+  }
+  async function signedIn(user) {
+    if (booted || gating) return;
+    gating = true;
+    const need = await mfaNeed();
+    gating = false;
+    if (booted) return;
+    if (!need) { coding = false; return enter(user); }
+    if (!coding) showCode(() => enter(user));
+  }
+  function enter(user) {
     if (booted) return;
     booted = true;
     email = String(user?.email || email || '').toLowerCase();
@@ -784,7 +855,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
       if (error && /rate limit|too many/i.test(error.message)) return showLogin('Сервер временно закрыл вход после множества попыток с этого адреса. Подождите несколько минут.');
       if (error) return showLogin('Не удалось войти: ' + error.message);
       const was = lkOk(key);
-      signedIn(data.user);
+      await signedIn(data.user);
       if (was) setTimeout(() => window.toast && toast(`Перед входом было неверных паролей: ${was}`), 1500);
     } catch (e) {
       if (booted) return;
