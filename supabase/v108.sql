@@ -165,7 +165,7 @@ drop function if exists public.hk_near(text, text);
 
 create table if not exists public.hk_staff (
   id uuid primary key default gen_random_uuid(),
-  code text not null unique,               -- личный код, 8 цифр
+  code text not null unique,               -- личный код, 6 цифр
   name text not null,                      -- имя и фамилия, как в ADR
   alias text[] not null,                   -- она же в общем виде (hk_words); другое написание добавляет «Привязать»
   own boolean not null,                    -- сотрудник EURASIA SERVICE SOLUTIONS: тогда однофамилица из другой компании не подойдёт
@@ -253,6 +253,10 @@ begin
     'ask', cardinality(s.blocks) = 0 or s.lcamp is distinct from r.p or s.din is distinct from r.d);
 end $$;
 
+-- неверных кодов слишком много: 30 за 15 минут или 150 за сутки. Код короткий, поэтому подбор останавливаем; кто уже вошёл, работает дальше
+create or replace function public.hk_wait() returns boolean
+language sql stable security definer set search_path = public as $$
+  select count(*) >= 150 or count(*) filter (where at > now() - interval '15 minutes') >= 30 from public.hk_try where at > now() - interval '1 day' $$;
 -- вход по личному коду. Ответ: { tok } или { err: 'code' | 'wait' }
 create or replace function public.hk_login(p_code text) returns jsonb
 language plpgsql security definer set search_path = public as $$
@@ -260,7 +264,7 @@ declare t text := replace(gen_random_uuid()::text || gen_random_uuid()::text, '-
 begin
   perform pg_advisory_xact_lock(hashtext('adr.hk_login'));
   delete from public.hk_try where at < now() - interval '1 day';
-  if (select count(*) from public.hk_try where at > now() - interval '15 minutes') >= 30 then return jsonb_build_object('err', 'wait'); end if;
+  if public.hk_wait() then return jsonb_build_object('err', 'wait'); end if;
   update public.hk_staff set toks = (toks || public.hk_hash(t))[greatest(1, cardinality(toks) - 3):]      -- не больше пяти телефонов
     where code = regexp_replace(coalesce(p_code, ''), '\D', '', 'g') returning id into i;
   if i is null then
@@ -355,7 +359,7 @@ begin
       'on', l.id is not null and not h.off, 'live', l.p, 'pid', l.id, 'k', l.k) order by (l.id is not null and not h.off) desc, h.name), '[]') into a
   from public.hk_staff h left join lateral (select * from r where r.w && string_to_array(array_to_string(h.alias, ' '), ' ') and public.hk_same(h, r.w, r.own)   -- && — быстрый отсев
     order by (r.p is not distinct from h.pcamp and r.id is not distinct from h.pid) desc, r.d desc limit 1) l on true;
-  return jsonb_build_object('rows', a);
+  return jsonb_build_object('rows', a, 'wait', public.hk_wait(), 'bad', (select count(*) from public.hk_try where at > now() - interval '1 day'));
 end $$;
 -- чей это уже код: профиль, который сейчас открыт у этого жильца (пусто — кода нет)
 create or replace function public.hk_owner(p_prefix text, p_person text) returns uuid
@@ -375,13 +379,13 @@ begin
   i := public.hk_owner(p_prefix, p_person);
   if i is not null then return public.hk_admin() || jsonb_build_object('id', i, 'was', true); end if;
   loop
-    c := (10000000 + (('x' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 8))::bit(32)::bigint % 90000000))::text;
+    c := (100000 + (('x' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 8))::bit(32)::bigint % 900000))::text;
     exit when not exists (select 1 from public.hk_staff where code = c);
   end loop;
   insert into public.hk_staff (code, name, alias, own, pcamp, pid) values (c, r.n, array[array_to_string(r.w, ' ')], r.own, r.p, r.id) returning id into i;
   return public.hk_admin() || jsonb_build_object('id', i, 'was', false);
 end $$;
--- off / on — отключить и включить, del — удалить, link — имя в новой записи написано иначе: привязать к жильцу (p_prefix, p_person)
+-- off / on — отключить и включить, del — удалить, free — снять паузу после неверных кодов, link — имя в новой записи написано иначе: привязать к жильцу (p_prefix, p_person)
 create or replace function public.hk_admin_set(p_id uuid, p_act text, p_prefix text default null, p_person text default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare r record;
@@ -389,6 +393,7 @@ begin
   if not public.any_camp_editor() then raise exception 'Нет доступа'; end if;
   if p_act in ('off', 'on') then update public.hk_staff set off = (p_act = 'off') where id = p_id;
   elsif p_act = 'del' then delete from public.hk_staff where id = p_id;
+  elsif p_act = 'free' then delete from public.hk_try where at <= now();
   elsif p_act = 'link' then
     select * into r from public.hk_people(true) x where x.p = p_prefix and x.id = p_person;
     if r.id is null then raise exception 'Жилец не найден в базе. Если вы только что его заселили, дождитесь «синхронизировано» и повторите'; end if;
@@ -426,7 +431,7 @@ do $$
 declare f text;
 begin
   -- внутренние: снаружи не вызываются
-  foreach f in array array['hk_words(text)', 'hk_people(boolean)', 'hk_same(public.hk_staff, text[], boolean)', 'hk_find(public.hk_staff)', 'hk_hash(text)', 'hk_blocks(text)', 'hk_state(text)', 'hk_owner(text, text)'] loop
+  foreach f in array array['hk_words(text)', 'hk_people(boolean)', 'hk_same(public.hk_staff, text[], boolean)', 'hk_find(public.hk_staff)', 'hk_hash(text)', 'hk_blocks(text)', 'hk_state(text)', 'hk_owner(text, text)', 'hk_wait()'] loop
     execute 'revoke all on function public.' || f || ' from public, anon, authenticated';
   end loop;
   foreach f in array array['camp_find(text)', 'enc_peek(text, text[])', 'enc_put(text, jsonb)', 'hk_admin()', 'hk_admin_add(text, text)', 'hk_admin_set(uuid, text, text, text)'] loop

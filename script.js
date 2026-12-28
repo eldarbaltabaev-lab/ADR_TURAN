@@ -4799,7 +4799,6 @@ function usrDel(e) {
 // HK = { d: ответ базы, err, q: поиск, all: показать и тех, кто не на вахте, pick, f: найденные жильцы }
 const HK = { d: null, err: '', q: '' };
 const hkUrl = () => new URL(UI_BASE + 'maid.html', location.href).href;
-const hkCode = (c) => c.slice(0, 4) + ' ' + c.slice(4);
 const hkCampT = (prefix) => campT((CAMP_LIST.find((c) => c.prefix === prefix) || {}).id);
 const hkCard = () => (window.sbRole === 'viewer' ? '' : `<div class="card edit" id="hkc">${hkBody()}</div>`);
 function hkBody() {
@@ -4812,18 +4811,20 @@ function hkBody() {
 function hkList() {
   const R = HK.d.rows, on = R.filter((r) => r.on), rest = R.filter((r) => !r.on), q = HK.q.trim(), num = q.replace(/\s/g, '');
   const item = (r) => `<div class="it"><div style="flex:1;min-width:180px"><b>${esc(r.name)}</b> ${r.off ? '<span class="c r">отключена</span>' : r.on ? '<span class="c g">на вахте</span>' : '<span class="c">нет среди проживающих</span>'}
-      <div class="hk-c">${hkCode(r.code)}</div>
+      <div class="hk-c">${r.code}</div>
       <div class="mu">${[r.k ? `живёт: ${esc(hkCampT(r.live))} ${esc(uiXRoom(r.k))}` : '', r.blocks.length ? `${r.on ? 'работает' : 'работала'}: ${r.camp !== r.live || !r.on ? esc(hkCampT(r.camp)) + ' ' : ''}${esc(r.blocks.join(', '))}` : '', r.seen ? 'заходила ' + histT(r.seen) : 'ещё не заходила'].filter(Boolean).join(' · ')}</div></div>
       <button class="b s ic" title="Скопировать сообщение с кодом" onclick="hkCopy('${r.id}')">${ico('copy', 'sm')}</button>
       ${!r.on && !r.off ? `<button class="b s" onclick="hkLink('${r.id}')" title="Живёт в городке, но имя в ADR записано иначе">Привязать</button>` : ''}
       <button class="b s" onclick="hkSet('${r.id}','${r.off ? 'on' : 'off'}')">${r.off ? 'Включить' : 'Отключить'}</button>
       <button class="b s d ic" title="Удалить" onclick="hkSet('${r.id}','del')">${ico('x', 'sm')}</button></div>`;
-  if (!R.length) return '<div class="mu" style="margin-top:12px">Кодов пока нет.</div>';
+  // неверные коды: ошибаются часто или кто-то подбирает — ресепшен должен видеть
+  const bad = HK.d.wait || HK.d.bad >= 30 ? `<div class="row" style="margin:12px 0 0"><span class="c ${HK.d.wait ? 'r' : 'y'}">неверных кодов за сутки: ${HK.d.bad}</span>${HK.d.wait ? '<span class="mu" style="flex:1;min-width:160px">Вход по коду на паузе. Кто уже вошёл, работает.</span><button class="b s" onclick="hkFree()">Снять паузу</button>' : ''}</div>` : '';
+  if (!R.length) return bad + '<div class="mu" style="margin-top:12px">Кодов пока нет.</div>';
   if (q) {                                                     // поиск: по всем, и на вахте, и нет; кириллица = латиница
     const F = R.map((r) => [/^\d{2,}$/.test(num) ? r.code.includes(num) : uiFind(q, uiPrep(r.name)), r]).filter((x) => x[0]).sort((a, b) => b[0] - a[0]);
     return F.length ? `<div class="lst" style="margin-top:12px">${F.slice(0, 20).map((x) => item(x[1])).join('')}</div>` : '<div class="mu" style="margin-top:12px">Никого не найдено. Если кода ещё нет, нажмите «Новый код».</div>';
   }
-  return `<div class="mu" style="margin-top:12px">На вахте: <b>${on.length}</b>${rest.length ? ` · остальные: ${rest.length}` : ''}</div>
+  return bad + `<div class="mu" style="margin-top:12px">На вахте: <b>${on.length}</b>${rest.length ? ` · остальные: ${rest.length}` : ''}</div>
     ${on.length || HK.all ? `<div class="lst" style="margin-top:8px">${on.map(item).join('')}${HK.all ? rest.map(item).join('') : ''}</div>` : ''}
     ${rest.length ? `<div class="row" style="margin:8px 0 0"><button class="b" onclick="HK.all=!HK.all;hkDraw()">${HK.all ? 'Скрыть остальных' : 'Показать остальных'}</button></div>` : ''}`;
 }
@@ -4845,6 +4846,7 @@ async function hkSet(id, act) {
   if (act === 'del' && !(await uiDialog({ title: 'Удалить: ' + esc(r.name) + '?', body: '<p>Код перестанет действовать, приложение на её телефоне закроется. Так же поступайте, если телефон потерян: удалите и выдайте новый код.</p>', ok: 'Удалить', danger: true }))) return;
   if (await hkCall('hk_admin_set', { p_id: id, p_act: act })) { log('Горничные', `${r.name}: ${{ off: 'отключена', on: 'включена', del: 'код удалён' }[act]}`); save(); }
 }
+async function hkFree() { if (await hkCall('hk_admin_set', { p_id: null, p_act: 'free' })) { log('Горничные', 'снята пауза после неверных кодов'); save(); toast('Можно вводить код'); } }
 // «Новый код»: найти среди жильцов → код. У кого он уже есть, тому покажем прежний
 async function hkNew() {
   const p = await hkPick('Новый код для горничной', 'Найдите её среди жильцов: имя, фамилия или комната. Можно по-русски.', 'Выдать код', '');
@@ -4856,11 +4858,11 @@ async function hkNew() {
 }
 async function hkShow(id, was) {
   const r = hkRow(id); if (!r) return;
-  if (await uiDialog({ title: esc(r.name), body: `<p>${was ? 'Код у неё уже есть:' : 'Личный код:'}</p><div class="hk-c big">${hkCode(r.code)}</div><p>Она вводит его в приложении «Готовность комнат» и выбирает свой блок. Забудет — найдите её здесь по фамилии.</p>`, ok: 'Скопировать сообщение', cancel: 'Закрыть' })) hkCopy(id);
+  if (await uiDialog({ title: esc(r.name), body: `<p>${was ? 'Код у неё уже есть:' : 'Личный код:'}</p><div class="hk-c big">${r.code}</div><p>Она вводит его в приложении «Готовность комнат» и выбирает свой блок. Забудет — найдите её здесь по фамилии.</p>`, ok: 'Скопировать сообщение', cancel: 'Закрыть' })) hkCopy(id);
 }
 async function hkCopy(id) {
   const r = hkRow(id); if (!r) return;
-  const t = `Приложение «Готовность комнат».\n${r.name}, ваш код: ${hkCode(r.code)}\nAndroid: установите присланный файл приложения и введите код.\niPhone: откройте ссылку в Safari, добавьте её на экран «Домой» и откройте с экрана: ${hkUrl()}#${r.code}`;
+  const t = `Приложение «Готовность комнат».\n${r.name}, ваш код: ${r.code}\nAndroid: установите присланный файл приложения и введите код.\niPhone: откройте ссылку в Safari, добавьте её на экран «Домой» и откройте с экрана: ${hkUrl()}#${r.code}`;
   try { await navigator.clipboard.writeText(t); toast('Сообщение с кодом скопировано'); }
   catch (e) { uiDialog({ title: 'Сообщение с кодом', body: `<textarea rows="7" style="width:100%" readonly>${esc(t)}</textarea>`, ok: 'Закрыть', cancel: '' }); }
 }
@@ -4884,7 +4886,7 @@ function hkFind() {
   // одинаково подходят — сначала сотрудники EURASIA SERVICE SOLUTIONS
   HK.f = L.sort((a, b) => b[0] - a[0] || b[1] - a[1]).slice(0, 8).map(([, , p, c]) => { const x = CAMP_LIST.find((z) => z.id === c).prefix; return { id: p.id, x, n: nm(p), k: campT(c) + ' ' + uiXRoom(p.key), comp: p.comp || '', has: HK.d.rows.find((r) => r.live === x && String(r.pid) === String(p.id)) }; });
   const is = (x) => HK.pick && HK.pick.id === x.id && HK.pick.x === x.x;
-  $('#hkl-r').innerHTML = HK.f.map((x, i) => `<button class="nf-i${is(x) ? ' on' : ''}" onclick="HK.pick=HK.f[${i}];hkFind()"><span><b>${esc(x.n)}</b><br><span class="mu">${esc(x.k)}${x.comp ? ' · ' + esc(x.comp) : ''}</span></span>${x.has ? `<span class="c">код ${hkCode(x.has.code)}</span>` : ''}${is(x) ? '<span class="c g">выбрана</span>' : ''}</button>`).join('')
+  $('#hkl-r').innerHTML = HK.f.map((x, i) => `<button class="nf-i${is(x) ? ' on' : ''}" onclick="HK.pick=HK.f[${i}];hkFind()"><span><b>${esc(x.n)}</b><br><span class="mu">${esc(x.k)}${x.comp ? ' · ' + esc(x.comp) : ''}</span></span>${x.has ? `<span class="c">код ${x.has.code}</span>` : ''}${is(x) ? '<span class="c g">выбрана</span>' : ''}</button>`).join('')
     || `<div class="mu">${q.length < 2 ? 'Начните вводить имя или фамилию.' : XC.busy ? 'Ищу в других городках…' : 'Никого не найдено. Код выдаётся тем, кто уже заселён: сначала заселите её.'}</div>`;
   $('#uidlg button[data-v="1"]').disabled = !HK.pick;
 }
