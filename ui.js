@@ -104,31 +104,28 @@ const UI_NAV = [
   ['admin', 'Администратор', 'shield'],   // виден только администратору (body.adm)
 ];
 
-// Enclosement — отдельный инструмент (импорт прибытий/отправлений), открывается в новой вкладке.
-// Из Enclosement пункты «Проживания» открываются в исходной вкладке, если она ещё открыта.
+// Enclosement и «Инвентаризация ключей» — отдельные инструменты: каждый в своей вкладке браузера, рядом с «Проживанием».
+// Пункты «Проживания» из них открываются в исходной вкладке, если она ещё открыта.
+// Вкладка уже открыта — просто переходим в неё, БЕЗ перезагрузки: загружать заново ничего не нужно, место на странице цело
+function uiTab(u, name, page) {
+  const w = window.open('', name);
+  if (!w) { location.href = u; return; }              // браузер не дал открыть вкладку — открываем в этой
+  let on = false; try { on = !!(w.CAMP && w.CAMP.id === CAMP.id && w.document.body.dataset.page === page); } catch (e) {}
+  if (!on) w.location.href = new URL(u, location.href).href;
+  w.focus();
+}
 function uiNav(p) {
   const pg = document.body.dataset.page, onEnc = pg === 'enc';
-  // Инвентаризация ключей — страница этого же сайта: вход уже выполнен, городок передаём в адресе. Открывается в этой вкладке
-  if (p === 'inv') {
-    if (pg === 'inv') return;
-    const u = UI_BASE + 'inventory.html?camp=' + CAMP.id;
-    if (onEnc) { const w = window.open(u, CAMP.id + '-main'); if (w) w.focus(); else location.href = u; }
-    else uiLeave(u);
-    return;
-  }
-  if (pg === 'inv' && p !== 'enc') return uiLeave(uiHome() + '#' + p);
-  if (p === 'enc') {
-    if (onEnc) return;
-    const u = pg === 'inv' ? uiHome().replace(/[^/]*$/, 'enclosement.html') : 'enclosement.html', w = window.open(u, CAMP.id + '-enclosement');
-    if (w) w.focus(); else location.href = u;
-    return;
-  }
-  if (onEnc || typeof go !== 'function') {
-    // Enclosement работает рядом с «Проживанием»: открываем страницу во вкладке «Проживания» (она становится активной),
+  if (p === pg) return;
+  // страница инвентаризации у трёх городков одна (сайт Турана): вход уже выполнен, городок передаём в адресе
+  if (p === 'inv') return uiTab(UI_BASE + 'inventory.html?camp=' + CAMP.id, CAMP.id + '-inv', 'inv');
+  if (p === 'enc') return uiTab(pg === 'inv' ? uiHome().replace(/[^/]*$/, 'enclosement.html') : 'enclosement.html', CAMP.id + '-enclosement', 'enc');
+  if (onEnc || pg === 'inv' || typeof go !== 'function') {
+    // Enclosement (и инвентаризация) работает рядом с «Проживанием»: открываем страницу во вкладке «Проживания» (она становится активной),
     // а Enclosement остаётся открытым. Вкладка уже открыта — меняется только #страница, без перезагрузки
-    const m = uiMainTab(), url = (m ? m.location.href.split('#')[0] : 'index.html') + '#' + p;
+    const m = uiMainTab(), home = pg === 'inv' ? uiHome() : 'index.html', url = (m ? m.location.href.split('#')[0] : home) + '#' + p;
     const w = window.open(url, CAMP.id + '-main');
-    if (w) w.focus(); else location.href = 'index.html#' + p;
+    if (w) w.focus(); else location.href = home + '#' + p;
     return;
   }
   // нажатие на пункт меню сбрасывает поиск в шапке, а «Блоки» — ещё и фильтры (департамент, «только свободные»)
@@ -143,22 +140,14 @@ function uiHome() {
   const u = location.pathname.replace(/inventory\.html$/, 'index.html');
   return CAMP.id === 'turan' ? u : u.replace(/\/ADR_TURAN\//i, '/ADR_' + CAMP.name + '/');
 }
-// уйти на другую страницу сайта, дав отправиться в облако тому, что ещё не ушло (не дольше 4 секунд; не успело —
-// правки остаются на этом компьютере и уйдут при следующем открытии, а браузер переспросит)
-async function uiLeave(u) {
-  const t0 = Date.now(), left = () => { const s = window.sbStatus && sbStatus(); return s && s.ready && (s.pushing || s.pending); };
-  if (window.invFlush) await Promise.race([invFlush(), new Promise((r) => setTimeout(r, 4000))]);
-  if (left() && window.sbPush) sbPush();
-  while (left() && Date.now() - t0 < 4000) await new Promise((r) => setTimeout(r, 100));
-  location.href = u;
-}
 // вкладка «Проживания» этого городка, из которой открыт Enclosement (если она ещё открыта)
 function uiMainTab() {
   try { const o = window.opener; return o && !o.closed && o.CAMP && o.CAMP.id === CAMP.id && !/^(enc|inv)$/.test(o.document.body.dataset.page) ? o : null; } catch (e) { return null; }
 }
 
 // имя вкладки «Проживания»: ссылка из Enclosement откроет именно её, а не новую
-if (document.body.dataset.page !== 'enc') window.name = CAMP.id + '-main';
+if (document.body.dataset.page === 'inv') window.name = CAMP.id + '-inv';
+else if (document.body.dataset.page !== 'enc') window.name = CAMP.id + '-main';
 // enclosement.html у всех городков одинаковый (target="turan-main"): цель ссылки — вкладка «Проживания» этого городка.
 // Если «Проживание» уже открыто, ссылка ведёт на его текущий адрес с #страницей — вкладка переключается без перезагрузки
 function uiMainLinks() {
@@ -177,7 +166,7 @@ if (document.readyState === 'loading') document.addEventListener('DOMContentLoad
   el.innerHTML = `<div class="logo"><div class="mk">${CAMP.mk}</div><div class="tx">${CAMP.name} <span>CAMP</span></div></div><nav>` +
     UI_NAV.map(([p, t, i]) => p === null
       ? `<div class="ng">${t}</div>`
-      : `<button data-p="${p}" class="${p === cur ? 'on' : ''}" onclick="uiNav('${p}')"${p === 'enc' && !cur ? ' title="Откроется в новой вкладке"' : ''}>${ico(i)}<span>${t}</span>${p === 'enc' && !cur ? ico('extlink', 'sm ext') : ''}</button>`).join('') +
+      : `<button data-p="${p}" class="${p === cur ? 'on' : ''}" onclick="uiNav('${p}')"${(p === 'enc' || p === 'inv') && p !== cur ? ' title="Откроется в новой вкладке"' : ''}>${ico(i)}<span>${t}</span>${(p === 'enc' || p === 'inv') && p !== cur ? ico('extlink', 'sm ext') : ''}</button>`).join('') +
     '</nav>';
 })();
 
