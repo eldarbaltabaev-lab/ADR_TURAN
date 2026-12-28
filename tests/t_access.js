@@ -119,7 +119,9 @@ H.XMV = true;
   H.check('связь вернулась (приложение перезапущено) — отметка ушла сама', srv.tbl('enc').get('103').data.ready === true);
   await m.click('.c.ok button >> nth=1'); await m.waitForFunction(() => /Готово 1 из 2/.test(document.querySelector('#app').innerText)); await m.waitForTimeout(400);
   H.check('отметку можно снять', !srv.tbl('enc').get('103').data.ready);
-  await m.setViewportSize({ width: 360, height: 720 }); H.check('фильтры помещаются на узком экране (360)', await m.evaluate(() => { const f = document.querySelector('.fl'); return f.scrollWidth <= f.clientWidth; })); await m.setViewportSize({ width: 390, height: 780 });
+  await m.setViewportSize({ width: 360, height: 720 }); await m.addStyleTag({ content: 'button{letter-spacing:3px}' });   // широкий или крупный шрифт телефона
+  H.check('узкий экран и крупный шрифт: все кнопки видны целиком', await m.evaluate(() => [...document.querySelectorAll('.fl button, .top button, .c button')].every((e) => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && e.scrollWidth <= e.clientWidth; })));
+  await m.evaluate(() => document.head.lastElementChild.remove()); await m.setViewportSize({ width: 390, height: 780 });
   await m.evaluate(() => { document.querySelector('.c').dataset.same = 1; }); await m.evaluate(() => dispatchEvent(new Event('online'))); await m.waitForTimeout(500);
   H.check('ничего не изменилось — список не перерисован под пальцем', await m.evaluate(() => !!document.querySelector('.c').dataset.same));
   await m.click('[data-a=re]'); await m.waitForFunction(() => /обновить/.test(document.querySelector('.ft').innerText)); await m.click('[data-a=left]'); H.check('«Неготовые»', !/A1-101/.test(await txt()) && /A2-7/.test(await txt()));
