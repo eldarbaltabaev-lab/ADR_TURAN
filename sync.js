@@ -1203,8 +1203,21 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
     }
   }, 60000);
 
+  // Страницы Перманента и Кереге берут библиотеку входа со стороннего сайта. Он не ответил или отказал — берём свою,
+  // с сайта Турана (lib/). Нет и её (нет интернета) — пишем об этом внизу страницы и пробуем снова каждые 15 секунд.
+  function ownLib() {
+    return new Promise((res) => {
+      const s = document.createElement('script');
+      s.src = SB_ASSETS + 'lib/supabase-2.121.0.js';
+      s.onload = s.onerror = () => { s.remove(); res(!!window.supabase); };
+      document.head.appendChild(s);
+    });
+  }
   async function start() {
-    if (!window.supabase) return badge('err', 'не загрузилась библиотека Supabase');
+    if (!window.supabase) {
+      if (!(await ownLib())) { badge('err', 'не загрузилась библиотека Supabase'); setTimeout(start, 15000); return; }
+      console.info('sync: библиотека входа взята с сайта Турана — сторонний сайт её не отдал');
+    }
     // lock: без межвкладочной блокировки — иначе при двух открытых вкладках (Проживание + Enclosement)
     // вход в supabase-js может зависнуть навсегда
     sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { lock: async (name, timeout, fn) => fn() } });
