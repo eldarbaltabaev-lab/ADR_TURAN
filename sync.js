@@ -455,6 +455,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
   }
   // перерисовать экран, но не мешать, пока человек печатает в поле
   function notify() {
+    if (window.onSbRaw) window.onSbRaw();        // инвентаризация: выданные ключи — сразу, даже если курсор в поле
     clearTimeout(uiTimer);
     uiTimer = setTimeout(() => {
       const a = document.activeElement;
@@ -610,6 +611,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
     badge('load');
     await storeReady();
     naLoad();
+    if (await checkKick()) return true;
     await loadAdmins();
     // владелец без кода с телефона: база отдаёт ему пустые таблицы. Синхронизировать нельзя — сайт принял бы это
     // за «всё удалено». Останавливаемся и просим код; данные на компьютере не трогаем
@@ -618,7 +620,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
       if (!coding) showCode(() => boot(lastSilent));
       return true;
     }
-    loadNotice();
+    loadNotice(); sysLive();
     const localHas0 = (DB.people && DB.people.length) || Object.keys(DB.rooms || {}).length;
     if (hasTs && localHas0 && lsGet(LS_SYNC) === '1' && lsGet(LS_DIRTY) !== '1' && Object.keys(TS).length) {
       try {
@@ -711,6 +713,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
         ${card}</div>
       <div class="lg-ft">© ${new Date().getFullYear()} ТОО «EURASIA SERVICE SOLUTIONS» · ADR</div>`;
   function showLogin(msg) {
+    try { if (!msg && sessionStorage.getItem('adr-kicked')) { msg = 'Ваш вход завершён владельцем сайта. Войдите заново.'; sessionStorage.removeItem('adr-kicked'); } } catch (e) {}
     let o = document.getElementById('sb-login');
     if (!o) {
       o = document.createElement('div'); o.id = 'sb-login';
@@ -896,6 +899,30 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
       return (data || []).map((r) => r.data).filter((h) => h && h.id);
     },
   };
+  // инвентаризация ключей (inventory.js, supabase/v104.sql): таблица inv городка. В общую синхронизацию (TABLES) не входит:
+  // номера замков не должны попадать в память каждого компьютера, где открыто «Проживание»
+  const invQ = async (q0) => {
+    let all = [];
+    for (;;) {
+      const { data, error } = await q0().order('id').range(all.length, all.length + 999);
+      if (error) throw error;
+      all = all.concat(data || []);
+      if (!data || data.length < 1000) return all;
+    }
+  };
+  window.sbInv = {
+    // все строки (кроме журнала g:, если не log) или изменённые после since
+    list: (prefix, since, log) => invQ(() => { let q = sb.from(prefix + 'inv').select('id,data,updated_at'); if (!log) q = q.not('id', 'like', 'g:%'); return since ? q.gt('updated_at', since) : q; }),
+    pick: async (prefix, ids) => (await Promise.all(ids.map((p) => invQ(() => sb.from(prefix + 'inv').select('id,data').like('id', p))))).flat(),
+    log: async (prefix, n) => {
+      const { data, error } = await sb.from(prefix + 'inv').select('id,data').like('id', 'g:%').order('updated_at', { ascending: false }).range(0, n - 1);
+      if (error) throw error;
+      return (data || []).map((r) => r.data);
+    },
+    put: async (prefix, rows) => { const { error } = await sb.from(prefix + 'inv').upsert(rows); if (error) throw error; },
+    del: async (prefix, ids) => { for (let i = 0; i < ids.length; i += 200) { const { error } = await sb.from(prefix + 'inv').delete().in('id', ids.slice(i, i + 200)); if (error) throw error; } },
+    sub: (prefix, cb, st) => sb.channel('inv-' + (prefix || 'turan')).on('postgres_changes', { event: '*', schema: 'public', table: prefix + 'inv' }, cb).subscribe(st),
+  };
   // список активных сотрудников (script.js → importAct): ~20 000 строк — частями в kv своего городка
   // (~act:0, ~act:1 … и описание ~act:m). Обычная синхронизация эти записи пропускает (isAct).
   // Читаем описание всех трёх городков и берём самый свежий список: загрузить можно в любом.
@@ -999,7 +1026,33 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
     el.appendChild(x);
   }
   window.sbNotice = loadNotice;
-  setInterval(() => { if (ready) loadNotice(); }, 120000);
+  // объявление, заморозка отчётов и «вход завершён» — сразу, живым каналом таблицы sys (supabase/v104.sql).
+  // Канал отдельный: если sys к нему не подключена, основная синхронизация не страдает. Запасной путь — раз в минуту
+  let sysCh = null;
+  function sysLive() {
+    if (sysCh || !sb) return;
+    sysCh = sb.channel('sys-live').on('postgres_changes', { event: '*', schema: 'public', table: 'sys' }, (p) => {
+      if (p.new && p.new.id === 'kick') checkKick(); else loadNotice();
+    });
+    sysCh.subscribe();
+  }
+  // Владелец завершил этот вход? Решает база (session_ok): её ответ «нет» — выходим и просим войти заново.
+  // Неотправленное остаётся на компьютере и уйдёт после входа. Нет ответа или функции — ничего не делаем
+  let kicked = false;
+  async function sessionDead() {
+    try { const { data, error } = await withTimeout(sb.rpc('session_ok'), 10000); return !error && data === false; } catch (e) { return false; }
+  }
+  async function checkKick() {
+    if (kicked || !sb || !(await sessionDead())) return false;
+    kicked = window.sbKicked = true; ready = false;           // дальше ничего не отправляем и не принимаем
+    clearTimeout(pushTimer); pushTimer = null; pushing = false;
+    try { sessionStorage.setItem('adr-kicked', '1'); } catch (e) {}
+    try { await withTimeout(sb.auth.signOut({ scope: 'local' }), 3000); } catch (e) { console.warn('sync: выход', e); }
+    location.reload();
+    return true;
+  }
+  setInterval(() => { if (ready) { loadNotice(); checkKick(); } }, 60000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && ready) { loadNotice(); checkKick(); } });
   // журнал ошибок со всех компьютеров (supabase/owner.sql, таблица errlog) — его видит владелец в своём кабинете.
   // Не больше 30 записей за открытие страницы; таблицы нет — молча ничего не отправляем.
   let errOff = false, errSent = 0;
@@ -1045,7 +1098,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
     return out;
   };
 
-  window.addEventListener('beforeunload', (e) => { if (pushTimer || pushing) { e.preventDefault(); e.returnValue = ''; } });
+  window.addEventListener('beforeunload', (e) => { if (!kicked && (pushTimer || pushing)) { e.preventDefault(); e.returnValue = ''; } });
   setInterval(() => {
     const now = Date.now();
     RECENT.forEach((r, k) => { if (now - r.at > 20000) RECENT.delete(k); });

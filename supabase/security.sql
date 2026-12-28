@@ -58,6 +58,12 @@ begin
     return new;
   end if;
   if tg_op = 'UPDATE' then
+    -- «прочитано» только добавляется: двое открыли сообщение одновременно — остаются обе отметки, прочитанное не становится новым
+    new.data := new.data || jsonb_build_object('read', (select coalesce(jsonb_agg(distinct x), '[]'::jsonb)
+      from jsonb_array_elements(case when jsonb_typeof(old.data->'read') = 'array' then old.data->'read' else '[]'::jsonb end
+        || case when jsonb_typeof(new.data->'read') = 'array' then new.data->'read' else '[]'::jsonb end) x));
+    -- отправитель не меняется никогда: раньше администратор, открыв чужое сообщение, становился его автором
+    if old.data ? 'from' then new.data := jsonb_set(new.data, '{from}', old.data->'from'); end if;
     if lower(coalesce(old.data->>'from', '')) = e or public.is_admin() then return new; end if;
     -- получатель: только «прочитано» и отметка о выселении переселённого
     new.data := old.data || jsonb_strip_nulls(jsonb_build_object('read', new.data->'read', 'xmvDone', new.data->'xmvDone'));

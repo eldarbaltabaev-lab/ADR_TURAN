@@ -4580,7 +4580,11 @@ const msgs = () => DB.msgs || (DB.msgs = []);
 const mCamp = (m) => m.camp || 'turan';
 const campName = (id) => (CAMP_LIST.find((c) => c.id === id) || {}).title || id;
 const myMsgs = () => msgs().filter((m) => m.from === me() || m.to === me() || m.to === 'camp:*' || m.to === 'camp:' + CAMP.id || (m.to === 'all' && mCamp(m) === CAMP.id));
-const unread = () => myMsgs().filter((m) => m.from !== me() && !(m.read || []).includes(me())).length;
+// новое — чужое и мной не прочитанное. Пока сайт не знает, кто вошёл, и не сверился с облаком, новых нет: иначе при каждом
+// открытии сайта значок загорался красным на все сообщения подряд, включая прочитанные и свои
+const msgKnow = () => !!window.sbEmail && (!window.sbStatus || sbStatus().ready);
+const msgNew = (m) => msgKnow() && m.from !== me() && !(m.read || []).includes(me());
+const unread = () => myMsgs().filter(msgNew).length;
 // число броней прямо на пункте меню «Брони» (просроченные — красным)
 function navBadge() {
   kyBadge();
@@ -4598,6 +4602,7 @@ function msgBadge() {
   const b = $('#msg-btn');
   if (!b) return;
   const n = unread();
+  if (!msgKnow()) { b.innerHTML = ico('mail'); b.title = 'Сообщения'; return; }
   b.innerHTML = ico('mail') + (n ? `<span class="n">${n}</span>` : '');
   b.title = n ? `Новых сообщений: ${n}` : 'Сообщения';
   if (n > (S.lastUnread ?? n)) toast('Новое сообщение');
@@ -4626,21 +4631,20 @@ function openMsgs(fetched) {
     + others.map((c) => `<optgroup label="${esc(c.title)}">${opt('camp:' + c.id, 'Всем в ' + c.title)}${Object.entries(S.dir[c.id] || {}).filter(([e]) => e !== me()).map(([e, u]) => opt(e, u.name || e)).join('')}</optgroup>`).join('')
     + opt('camp:*', 'Всем городкам');
   const L = myMsgs().sort((a, b) => String(b.at || "").localeCompare(String(a.at || ""))).slice(0, 100);
-  const isNew = (m) => m.from !== me() && !(m.read || []).includes(me());
   $('#md').innerHTML = `<div class="mh"><div><h2>Сообщения</h2><div class="mu">Вы: ${esc(userName(me()))} · ${esc(CAMP.title)}</div></div>
     <button class="b g ic x" onclick="closeM()">${ico('x')}</button></div>
     <div class="row end" style="margin:0">${fld('Кому', `<select id="ms-to" class="ro-ok">${sel}</select>`)}</div>
     <textarea id="ms-t" rows="3" style="width:100%;margin-top:10px" placeholder="Текст сообщения"></textarea>
     <div class="mf" style="margin-top:12px"><button class="b p ro-ok" onclick="sendMsg()">${ico('send', 'sm')}Отправить</button></div>
     <div class="sec-t" style="margin:20px 0 10px">Переписка</div>
-    ${L.length ? `<div class="lst">${L.map((m) => `<div class="it msg${isNew(m) ? ' new' : ''}${m.from === me() ? ' mine' : ''}"><div style="flex:1;min-width:0">
-      <div class="row" style="margin:0 0 4px;gap:8px"><b>${whoT(m.from, mCamp(m))}</b><span class="mu">→ ${toT(m)} · ${fdt(m.at)}</span>${isNew(m) ? '<span class="c a">новое</span>' : ''}</div>
+    ${L.length ? `<div class="lst">${L.map((m) => `<div class="it msg${msgNew(m) ? ' new' : ''}${m.from === me() ? ' mine' : ''}"><div style="flex:1;min-width:0">
+      <div class="row" style="margin:0 0 4px;gap:8px"><b>${whoT(m.from, mCamp(m))}</b><span class="mu">→ ${toT(m)} · ${fdt(m.at)}</span>${msgNew(m) ? '<span class="c a">новое</span>' : ''}</div>
       <div class="cm-t">${esc(m.text)}</div>${xmvBox(m)}</div></div>`).join('')}</div>` : '<div class="mu">Сообщений пока нет</div>'}`;
   if (keep) { if ([...$('#ms-to').options].some((o) => o.value === keep[0])) $('#ms-to').value = keep[0]; $('#ms-t').value = keep[1]; }
   $('#ov').classList.add('on');
   // отмечаем прочитанными
   let ch = false;
-  myMsgs().forEach((m) => { if (isNew(m)) { (m.read ||= []).push(me()); ch = true; } });
+  myMsgs().forEach((m) => { if (msgNew(m)) { (m.read ||= []).push(me()); ch = true; } });
   if (ch) { saveSoc(); S.lastUnread = 0; msgBadge(); }
 }
 // сообщение о переселении из другого городка: кнопка «Выселить» в городке, где человек ещё числится

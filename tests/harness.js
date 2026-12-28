@@ -14,7 +14,7 @@ const LOCAL = /(src|href)="(?!https?:)((?:lib\/)?[a-zA-Z][\w.-]*\.(js|css|png|ht
 // страницы городков (CAMP_ID перед camp.js)
 function makePages() {
   fs.mkdirSync(REPO + '/_t', { recursive: true });
-  for (const c of ['turan', 'permanent', 'kerege']) for (const f of ['index', 'enclosement']) {
+  for (const c of ['turan', 'permanent', 'kerege']) for (const f of ['index', 'enclosement', 'inventory']) {
     const h = fs.readFileSync(`${REPO}/${f}.html`, 'utf8')
       .replace('<script src="camp.js', `<script>window.CAMP_ID='${c}';</script><script src="camp.js`)
       .replace(LOCAL, '$1="../$2');
@@ -36,12 +36,13 @@ class Server {
     if (this.lat) await new Promise((r) => setTimeout(r, this.lat));
     if ((this.fail && this.fail(op)) || this.offline.has(page.context())) return { data: null, error: { message: 'network error (test)' } };
     if (this.missing.has(op.t)) return { data: null, error: { message: `relation "public.${op.t}" does not exist` } };
-    const T = this.tbl(op.t);
+    const T = op.k === 'rpc' ? null : this.tbl(op.t);
     if (op.k === 'select') {
       let rows = [...T.values()];
       if (op.since) rows = rows.filter((r) => r.updated_at > op.since);
       if (op.eq) rows = rows.filter((r) => String(r[op.eq[0]]) === String(op.eq[1]));
       if (op.like) { const [c, v] = op.like, f = c.split('->>')[1], re = new RegExp('^' + v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '[^]*').replace(/_/g, '[^]') + '$', 'i'); rows = rows.filter((r) => { const x = r.data && r.data[f]; return x != null && re.test(typeof x === 'string' ? x : JSON.stringify(x)); }); }
+      if (op.idl) { const re = new RegExp('^' + op.idl.v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '[^]*') + '$'); rows = rows.filter((r) => re.test(r.id) !== !!op.idl.no); }   // номер строки по шаблону
       if (op.lt) rows = rows.filter((r) => r[op.lt[0]] < op.lt[1]);
       (op.rng || []).forEach(([c, o, v]) => { rows = rows.filter((r) => (o === '>=' ? r[c] >= v : r[c] <= v)); });
       if (op.ord) { const [c, asc] = op.ord; rows.sort((a, b) => (a[c] < b[c] ? -1 : a[c] > b[c] ? 1 : (a.id < b.id ? -1 : 1)) * (asc ? 1 : -1)); }
@@ -98,6 +99,7 @@ const CLIENT = () => {
     const op = { t, k: 'select', cols: 'id,data' };
     const api = {
       select(c) { op.cols = c; return api; }, gt(c, v) { op.since = v; return api; }, eq(c, v) { op.eq = [c, v]; return api; }, ilike(c, v) { op.like = [c, v]; return api; },
+      like(c, v) { op.idl = { v }; return api; }, not(c, o, v) { op.idl = { v, no: 1 }; return api; },
       order(c, o) { if (c !== 'id') op.ord = [c, !(o && o.ascending === false)]; return api; }, lt(c, v) { op.lt = [c, v]; return api; }, gte(c, v) { (op.rng ||= []).push([c, '>=', v]); return api; }, lte(c, v) { (op.rng ||= []).push([c, '<=', v]); return api; }, range(a, b) { op.from = a; op.to = b; return api; }, maybeSingle() { op.single = true; return api; }, single() { op.single = true; return api; },
       then(res, rej) { return window.srv(op).then(res, rej); },
       upsert(rows, opt) { return window.srv({ t, k: 'upsert', rows: JSON.parse(JSON.stringify(rows)), opt: opt || null }); },
@@ -136,7 +138,7 @@ async function open(ctx, camp, kind = 'index', hash = '', email = 'admin@test.kz
   p.on('pageerror', (e) => ctx.errors.push(`[${ctx.name} ${camp}/${kind}] ${e.message}`));
   p.on('console', (m) => { if (m.type() === 'error') ctx.errors.push(`[${ctx.name} ${camp}/${kind} console] ${m.text()}`); });
   p.on('dialog', (d) => d.accept());
-  await p.goto(`${BASE}/_t/${camp}_${kind}.html${hash ? '#' + hash : ''}`);
+  await p.goto(`${BASE}/_t/${camp}_${kind}.html${kind === 'inventory' ? '?camp=' + camp : ''}${hash ? '#' + hash : ''}`);
   await p.waitForFunction(() => window.__sbTest);
   await p.evaluate(() => CAMP_STORE.ready);          // база прочитана с диска (IndexedDB)
   await p.evaluate(async (email) => { __sbTest.setClient(mockSb); if (email) __sbTest.setEmail(email); await __sbTest.boot(true); if (email) __sbTest.setEmail(email); }, email);

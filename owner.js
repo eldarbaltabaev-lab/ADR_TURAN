@@ -12,7 +12,7 @@
     { id: 'permanent', name: 'Permanent', prefix: 'permanent_', ls: 'permanent3' },
     { id: 'kerege', name: 'Kerege', prefix: 'kerege_', ls: 'kerege3' },
   ];
-  const TABLES = ['rooms', 'people', 'assign', 'book', 'enc', 'kv', 'comments', 'hist', 'keys'];   // keys — журнал ключей (supabase/keys.sql)
+  const TABLES = ['rooms', 'people', 'assign', 'book', 'enc', 'kv', 'comments', 'hist', 'keys', 'inv'];   // keys — журнал ключей (supabase/keys.sql), inv — инвентаризация ключей (supabase/v104.sql)
   const DB_LIM = 500 * 1024 * 1024;              // бесплатный тариф Supabase — 500 МБ базы
   // localStorage: Chrome и Edge дают 10 МБ на адрес сайта (5 млн символов по 2 байта; считаем так же — (ключ + значение) × 2).
   // Туран, Перманент и Кереге — один адрес, место общее. База городков теперь в IndexedDB (camp.js → CAMP_STORE)
@@ -618,7 +618,7 @@
   // Файл — «Скачать полную копию» или ADR_full_backup_*.json из ночной копии. Порядок: файл → что вернуть → «Сравнить»
   // (сколько строк изменится) → «Восстановить»: сначала скачивается копия того, что сейчас, затем меняются только
   // отличающиеся строки. История дополняется, не стирается. Пользователи, права, объявление и заморозка не трогаются.
-  const RS_T = { rooms: 'Комнаты', people: 'Жильцы', assign: 'Закрепления', book: 'Брони', enc: 'Enclosement', kv: 'Справочники и настройки', comments: 'Комментарии', keys: 'Журнал ключей', hist: 'История', msgs: 'Сообщения', rates: 'Рейтинг' };
+  const RS_T = { rooms: 'Комнаты', people: 'Жильцы', assign: 'Закрепления', book: 'Брони', enc: 'Enclosement', kv: 'Справочники и настройки', comments: 'Комментарии', keys: 'Журнал ключей', inv: 'Инвентаризация ключей', hist: 'История', msgs: 'Сообщения', rates: 'Рейтинг' };
   const RS_ID = /['"<>`\\;(){}\n\r&]/;               // такие номера сайт из облака не принимает (sync.js → idBad)
   const rsBase = (t) => t.replace(/^(permanent|kerege)_/, '');
   const rsTables = (sel) => CAMPS.filter((c) => sel[c.id]).flatMap((c) => TABLES.map((t) => c.prefix + t)).concat(sel.common ? ['msgs', 'rates'] : []);
@@ -828,7 +828,7 @@
         <div class="mu">${N.on ? `Сейчас показывается${N.at ? ' с ' + fdt(N.at) : ''}.` : 'Сейчас объявления нет.'}</div>`}</div>
       <div class="card"><h4>Входы на сайт</h4><div class="mu">Сейчас вошли: ${V ? ((V.sessions || []).length + ' сеансов, пользователей ' + new Set((V.sessions || []).map((x) => x.e)).size) : '—'}.</div>
         ${V ? `<button class="b" style="margin-top:10px" ${others.length ? '' : 'disabled'} onclick="ownKickAll()">Завершить входы всех, кроме меня (${others.length})</button>
-        <div class="mu" style="margin-top:6px">Каждому придётся войти заново. Несохранённое на их компьютерах не теряется — отправится после входа.</div>` : '<div class="mu">Нужен supabase/owner.sql (функции owner_server, owner_kick).</div>'}
+        <div class="mu" style="margin-top:6px">Действует сразу: на открытых страницах появится экран входа. Несохранённое на их компьютерах не теряется — отправится после входа.</div>` : '<div class="mu">Нужен supabase/owner.sql (функции owner_server, owner_kick).</div>'}
         <div class="own-st">Заблокированы: ${((V && V.banned) || []).length}</div>${((V && V.banned) || []).map((b) => `<div class="own-li"><span><b>${esc(b.e)}</b> до ${fdt(b.until)}</span><button class="b s" onclick="ownBan('${qa(b.e)}',0)">Разблокировать</button></div>`).join('') || '<div class="mu">Никого</div>'}</div>
       ${vMfa()}
       ${vBackup()}
