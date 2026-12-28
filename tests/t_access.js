@@ -94,12 +94,13 @@ H.XMV = true;
   H.check('связь вернулась (приложение перезапущено) — отметка ушла сама', srv.tbl('enc').get('103').data.ready === true);
   await m.click('.c.ok button >> nth=1'); await m.waitForFunction(() => /Готово 1 из 2/.test(document.querySelector('#app').innerText)); await m.waitForTimeout(400);
   H.check('отметку можно снять', !srv.tbl('enc').get('103').data.ready);
-  await m.click('[data-a=left]'); H.check('«Только неготовые»', !/A1-101/.test(await txt()) && /A2-7/.test(await txt()));
+  await m.setViewportSize({ width: 360, height: 720 }); H.check('фильтры помещаются на узком экране (360)', await m.evaluate(() => { const f = document.querySelector('.fl'); return f.scrollWidth <= f.clientWidth; })); await m.setViewportSize({ width: 390, height: 780 });
+  await m.click('[data-a=left]'); H.check('«Неготовые»', !/A1-101/.test(await txt()) && /A2-7/.test(await txt()));
   await m.click('[data-a=left]'); await m.screenshot({ path: __dirname + '/out/Горничные.png' });
   await m.click('[data-a=day] >> nth=1'); H.check('завтра — своя комната', /A1-110/.test(await txt()) && /Готово 0 из 1/.test(await txt()));
   await m.click('[data-a=day] >> nth=0');
   await m.click('[data-a=work]'); await m.click('[data-a=wb][data-v=A1]'); await m.click('[data-a=ws]'); await has('Готово 0 из 1');
-  H.check('сменила блок — в списке только он, «Весь городок» показывает всё', !/A1-101/.test(await txt()) && (await m.click('[data-a=mine] >> nth=1'), /A1-101/.test(await txt())));
+  H.check('сменила блок — в списке только он, «Все блоки» показывает всё', !/A1-101/.test(await txt()) && (await m.click('[data-a=mine] >> nth=1'), /A1-101/.test(await txt())));
 
   H.section('Горничные: вахта закончилась и началась', 'turan');
   srv.tbl('people').get('801').data.gone = srv.now();

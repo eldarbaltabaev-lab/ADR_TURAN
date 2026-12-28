@@ -111,7 +111,7 @@
     if (wq) h += `<div class="msg">Не отправлено отметок: ${wq}. Отправим сами, когда появится связь.</div>`;
     if (!L) h += `<div class="em">${err ? '' : 'Загрузка…'}</div>`;
     else {
-      h += `<div class="fl"><button data-a="mine" data-v="1" class="${mine ? 'on' : ''}">Мои блоки</button><button data-a="mine" data-v="" class="${mine ? '' : 'on'}">Весь городок</button><button data-a="left" class="${left ? 'on' : ''}">Только неготовые</button></div>`;
+      h += `<div class="fl"><button data-a="mine" data-v="1" class="${mine ? 'on' : ''}">Мои блоки</button><button data-a="mine" data-v="" class="${mine ? '' : 'on'}">Все блоки</button><button data-a="left" class="${left ? 'on' : ''}">Неготовые</button></div>`;
       if (!V.length) h += `<div class="em">${mine && C.length ? 'В ваших блоках заездов на этот день нет' : 'На этот день комнат к заезду нет'}</div>`;
       else h += `<div class="pr"><b>Готово ${done} из ${V.length}</b><i><u style="width:${Math.round(done / V.length * 100)}%"></u></i></div>`;
       let p = '';
