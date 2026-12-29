@@ -28,7 +28,7 @@ const H = require('./harness');
   H.check('дашборд не нагружен списком', await p.evaluate(() => !/Ожидаются по ротации/.test($('#main').textContent)));
   await p.evaluate(() => { S.outTab = ''; go('out'); }); await H.settle(p, 300);
   t = await p.evaluate(() => [...document.querySelectorAll('#main .dt-bar .pill')].map((b) => b.textContent + (b.classList.contains('on') ? '*' : '')).join('|'));
-  H.check('«Выезды»: вкладки «Выезды» (открыта) и «Заезды 2»', /^Выезды\d*\*\|Заезды2\|Прогноз мест/.test(t), t);
+  H.check('«Выезды»: вкладки «Выезды» (открыта), «Заезды 2», «Готовность к заезду» и «Прогноз мест»', /^Выезды\d*\*\|Заезды2\|Готовность к заезду\|Прогноз мест/.test(t), t);
   await p.click('#main .dt-bar .pill >> nth=1'); await H.settle(p, 300);
   t = await p.evaluate(() => $('#main').textContent);
   H.check('вкладка «Заезды»: Гульнар через 4 дн., Ерлан через 14 дн.', /через 14 дн\./.test(t) && /через 4 дн\./.test(t) && !/Живущий/.test(t), t.slice(0, 300));

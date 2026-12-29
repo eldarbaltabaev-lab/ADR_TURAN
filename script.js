@@ -622,7 +622,7 @@ const PAGES = {
   employees: ['Сотрудники', 'Все закреплённые и проживающие'],
   rating: ['Рейтинг жильцов', 'Оценки от 1 до 5 и комментарии — сохраняются и после выезда'],
   assign: ['Закрепления', 'Комнаты, закреплённые за департаментами и людьми'],
-  out: ['Выезды', 'Выезды по дате и ожидаемые заезды по ротации'],
+  out: ['Выезды', 'Выезды, ожидаемые заезды и готовность комнат'],
   book: ['Брони', 'Будущие заезды по дате'],
   keys: ['Ключи', 'Журнал выдачи ключей: кому, когда, до какого срока, кто вернул'],
   search: ['Поиск мест и овертайм', 'Свободные места на дату и продление проживания'],
@@ -1246,7 +1246,7 @@ async function adrWrite(sheets) {
 
 // rooms — какие комнаты выгружать (по умолчанию весь лагерь), tag — подпись в имени файла
 async function exportADR(rooms, tag, day) {
-  if (typeof ExcelJS === 'undefined') return alert('Библиотека ExcelJS не загрузилась (нужен интернет). Обновите страницу и попробуйте снова.');
+  try { await uiNeedExcelJS(); } catch (e) { return alert('Excel: ' + e.message); }
   if (!Object.keys(DB.rooms).length) return toast('Нет данных для экспорта');
   // отчёт за прошедший рабочий день — жильцы на 15:00 того дня
   const PP = day && day < today() ? uiAsOf(DB, day) : DB.people;
@@ -3046,6 +3046,85 @@ async function bkCancel(ids) {
   return true;
 }
 async function bkDelSel() { if (await bkCancel(new Set(BS.sel))) pBook(); }
+// ───────── СКОРО ЗАЕЗД, А КОМНАТА НЕ ГОТОВА ─────────
+// «Выезды» → «Готовность к заезду». Своих данных нет: каждый раз считается из Enclosement (ожидающие прибытия), броней, жильцов и
+// состояния комнат. Здесь только смотрят: комната открывается окном, человек — в Enclosement, отметку «Готова» ставят там или
+// в приложении горничных. Дни — по календарю, как в приложении: рабочий день после «Закрыть отчёт» уходит вперёд, а вечерние
+// заезды ещё впереди. Комната не готова, если: ремонт / неисправно / уборка, место ещё не освободили или нет отметки «Готова».
+// Бронь без записи в Enclosement видна, только если в комнату нельзя заселить: отметки у броней нет.
+const RD = { tm: false };
+const rdTm = (t) => { const m = /^(\d{1,2})[:.](\d{2})/.exec(String(t || '').trim()); return m && +m[1] < 24 && +m[2] < 60 ? +m[1] * 60 + +m[2] : null; };
+// комната приезжающего: выбрана в Enclosement → держат место → закреплена по ADR → по справочнику
+function rdKey(e, asg) {
+  const b = String(e.block || '').trim().toUpperCase(), r = String(e.room || '').trim();
+  if (b || r) return b + '|' + r;
+  return uiBlkFor(DB, e) || (asg(e) || {}).key || '';
+}
+function rdCalc(D) {
+  const E = (DB.enc || []).filter((e) => e.type === 'in' && e.date === D && !e.done && !e.del && !(e.vg && e.vg !== CAMP.id)), B = bk().filter((b) => b.from === D && DB.rooms[b.key]);
+  const o = { D, L: [], no: [], n: 0 };
+  if (!E.length && !B.length) return o;
+  // тот же человек: таб. №, если он есть у обоих, иначе ФИО (как uiSamePerson, но без перебора всей базы на каждого)
+  const find = (A) => {
+    const em = new Map(), nk = new Map();
+    A.forEach((x) => { const e = uiEmpN(x.emp), k = uiNmK(x); if (e && !em.has(e)) em.set(e, x); if (k) (nk.get(k) || nk.set(k, []).get(k)).push(x); });
+    return (x) => { const e = uiEmpN(x.emp); return (e && em.get(e)) || (nk.get(uiNmK(x)) || []).find((y) => !e || !uiEmpN(y.emp)) || null; };
+  };
+  const live = find(DB.people), P = idx(DB.people), M = new Map(), need = E.some((e) => !e.block && !e.room);
+  const asg = need ? find([...DB.assign, ...(DB.staff || []).filter((x) => x.k && (!x.w || x.w === CAMP.id) && DB.rooms[x.k]).map((x) => ({ key: x.k, emp: x.e, name: x.n, sur: x.s }))]) : () => null;
+  const at = (k) => M.get(k) || M.set(k, { k, r: DB.rooms[k], E: [], B: [] }).get(k);
+  E.forEach((e) => {
+    const lv = live(e), k = rdKey(e, asg);
+    if (lv && (!k || lv.key === k)) return;                                  // уже живёт в этой комнате — просто не отмечен
+    if (!k || !DB.rooms[k]) return void o.no.push({ e, k });
+    at(k).E.push(e);
+  });
+  const enc = find(E);
+  B.forEach((b) => { if (!b.co ? !enc(b) && !live(b) : 1) at(b.key).B.push(b); });
+  M.forEach((x) => {
+    const st = uiRoomSt(x.r), co = x.B.filter((b) => b.co).length, come = x.E.length + (x.B.length - co) + Math.max(0, co - x.E.length);
+    const res = P[x.k] || [], hold = uiBlkL(x.r).filter((h) => !(h.p && x.E.concat(x.B).some((e) => uiSamePerson(h.p, e)))).length;
+    const full = res.length + hold + come > 2, one = !full && uiSingle(x.r) && res.length > 0, W = [];
+    const who = res.map((p) => nm(p) + (p.out ? ', выезд ' + fd(p.out) : '')).join('; ');
+    if (st) W.push([ROOM_ST[st.s].c, uiRoomStText(x.r)]);
+    if (full) W.push(['r', res.length ? 'ещё живут: ' + who + (hold ? ' · мест заблокировано: ' + hold : '') : hold ? 'место заблокировано' : 'приедут ' + come + ', а мест 2']);
+    else if (one) W.push(['y', 'одноместная, ещё живёт: ' + who]);
+    const mark = x.E.length > 0 && !x.E.every((e) => e.ready);
+    if (mark && !st) W.push(['', 'нет отметки «Готова»']);
+    if (x.E.length) o.n++; else if (!W.length) return;
+    x.t = x.E.map((e) => e.time).filter((t) => rdTm(t) != null).sort((a, b) => rdTm(a) - rdTm(b))[0] || (x.E.find((e) => e.time) || {}).time || '';   // вместо времени бывает «NIGHT SHIFT»
+    x.m = rdTm(x.t); x.W = W;
+    if (W.length) o.L.push(x);
+  });
+  // сначала ближайшие по времени; без времени — в конце
+  o.L.sort((a, b) => (a.m ?? 9999) - (b.m ?? 9999) || roomSort(a.r, b.r));
+  o.no.sort((a, b) => (rdTm(a.e.time) ?? 9999) - (rdTm(b.e.time) ?? 9999));
+  return o;
+}
+// сколько осталось до заезда (сегодня): прошло или меньше часа — красным, меньше трёх — жёлтым
+function rdLeft(m) {
+  const n = new Date(), d = m - (n.getHours() * 60 + n.getMinutes());
+  if (d < 0) return '<span class="c r">время прошло</span>';
+  return d > 180 ? '' : `<span class="c ${d <= 60 ? 'r' : 'y'}">через ${d < 60 ? d + ' мин' : Math.floor(d / 60) + ' ч' + (d % 60 ? ' ' + (d % 60) + ' мин' : '')}</span>`;
+}
+// маленькая кнопка рядом с именем: Enclosement открывается на записи этого человека (ui.js → uiEnc)
+const rdGo = (e) => `<button class="cp" type="button" title="Открыть в Enclosement: ${esc(nm(e))}" aria-label="Открыть в Enclosement: ${esc(nm(e))}" onclick="uiEnc(${+e.id})">${ico('bus', 'sm')}</button>`;
+function rdHtml() {
+  const c = uiIso(new Date()), A = [rdCalc(c), rdCalc(uiAddDays(c, 1))], o = A[+RD.tm], day = RD.tm ? 'завтра' : 'сегодня', eN = o.L.filter((x) => x.E.length).length;
+  const one = (e) => `<div>${esc(nm(e))}${rdGo(e)}${e.comp ? ` <span class="mu">${esc(e.comp)}</span>` : ''}</div>`;
+  const who = (x) => x.E.map(one).join('') + x.B.map((b) => `<div>${b.co ? 'бронь компании' + (b.comp ? ' ' + esc(b.comp) : '') : esc(nm(b))} <span class="c">бронь</span></div>`).join('');
+  const time = (t) => { const m = rdTm(t); return `<td style="white-space:nowrap"><b>${t ? esc(t) : '—'}</b> ${m == null || RD.tm ? '' : rdLeft(m)}</td>`; };
+  const msg = o.L.length ? `Скоро заезд, а комната не готова: ${o.L.length}` : o.no.length ? `Заезд ${day}: у ${o.no.length} не выбрана комната` : o.n ? `Заезд ${day}: все комнаты готовы` : `Заездов ${day} нет`;
+  return (RD.h = `<div id="arr-l"><div class="row arr-h">${A.map((x, i) => `<button class="pill ro-ok${+RD.tm === i ? ' on' : ''}" onclick="RD.tm=${!!i};rdDraw()">${i ? 'Завтра' : 'Сегодня'}, ${uiFdy(x.D).slice(0, 5)} <b>${x.L.length}</b></button>`).join('')}
+      <b>${msg}</b>${o.n ? `<span class="mu">комнат к заезду: ${o.n}, готово: ${o.n - eN}</span>` : ''}</div>
+    ${o.L.length ? tw(['Заезд', 'Комната', 'Кто приедет', 'Почему не готова'], o.L.map((x) => `<tr>${time(x.t)}<td><button class="b s ro-ok" title="Открыть комнату" onclick="openRoom('${x.k}')">${kd(x.k)}</button></td>
+      <td>${who(x)}</td><td>${x.W.map(([k, t]) => `<span class="c ${k}">${esc(t)}</span>`).join(' ')}</td></tr>`).join('')) : ''}
+    ${o.no.length ? `<div class="sec-t arr-n">Комната не выбрана: ${o.no.length}</div>` + tw(['Заезд', 'Кто приедет', 'Комната'], o.no.map((x) => `<tr>${time(x.e.time)}<td>${one(x.e)}</td><td class="mu">${x.k ? `${esc(kd(x.k))} — такой комнаты нет в базе` : 'не выбрана'}</td></tr>`).join('')) : ''}
+    ${o.L.length || o.no.length ? '' : `<div class="card empty">${ico(o.n ? 'check' : 'inbox')}<div class="big" style="color:var(--tx)">${msg}</div></div>`}</div>`);
+}
+function rdDraw() { const el = document.getElementById('arr-l'), was = RD.h, h = rdHtml(); if (el && h !== was) el.outerHTML = h; }
+// «через 40 мин» стареет само: раз в минуту список пересчитывается (база не трогается)
+setInterval(() => { if (S.page === 'out' && S.outTab === 'rd' && !document.hidden) rdDraw(); }, 60000);
 // ───────── КЛЮЧИ: журнал выдачи ─────────
 // Записи — DB.keys (облако: таблица keys / permanent_keys / kerege_keys, supabase/keys.sql). Поля — в ui.js (uiKeys…).
 // «Выехал и не вернул» — при выдаче жил в городке, сейчас не живёт, ключ не сдан: красным на дашборде, в меню и здесь.
@@ -3771,9 +3850,10 @@ function fcHtml(F) {
 // две вкладки: «Выезды» — проживающие по дате выезда, «Заезды» — ожидаемые по ротации (дата выезда + дни отдыха)
 function pOut() {
   const R = rotPlan().filter((r) => r.n >= -7 && r.n <= 30);
-  const tab = /^(in|fc)$/.test(S.outTab) ? S.outTab : 'out';
-  const bar = `<div class="bar dt-bar">${[['out', 'Выезды', DB.people.length], ['in', 'Заезды', R.length], ['fc', 'Прогноз мест на 14 дней', 0]].map(([k, t, n]) => `<button class="pill ${tab === k ? 'on' : ''}" onclick="S.outTab='${k}';pOut()">${t}${n ? `<span class="n">${n}</span>` : ''}</button>`).join('')}</div>`;
+  const tab = /^(in|rd|fc)$/.test(S.outTab) ? S.outTab : 'out';
+  const bar = `<div class="bar dt-bar">${[['out', 'Выезды', DB.people.length], ['in', 'Заезды', R.length], ['rd', 'Готовность к заезду', rdCalc(uiIso(new Date())).L.length], ['fc', 'Прогноз мест на 14 дней', 0]].map(([k, t, n]) => `<button class="pill ${tab === k ? 'on' : ''}" onclick="S.outTab='${k}';pOut()">${t}${n ? `<span class="n">${n}</span>` : ''}</button>`).join('')}</div>`;
   if (tab === 'fc') return void ($('#main').innerHTML = bar + fcHtml(fcCalc()));
+  if (tab === 'rd') return void ($('#main').innerHTML = bar + rdHtml());
   if (tab === 'in') {
     $('#main').innerHTML = bar + `<div class="mu" style="margin:0 0 12px">Ожидаемый заезд = дата выезда + дни отдыха по ротации. Показаны ближайшие 30 дней и опоздавшие до 7 дней.</div>` +
       tw(['ФИО', 'Таб. №', 'Компания', 'Ротация', 'Выехал', 'Ожидается'], R.map((r) => `<tr><td><b>${esc(nm(r))}</b>${r.dept ? `<div class="sub">${esc(r.dept)}</div>` : ''}</td><td>${esc(r.emp) || '<span class="mu">—</span>'}</td><td>${esc(r.comp)}</td><td>${esc(r.rot)}</td><td>${fd(r.left)}</td><td>${rotChip(r)}</td></tr>`).join('') || noRows(6, 'Никого: ротация известна только у тех, кому её выбрали при заселении'));
@@ -5251,7 +5331,7 @@ function pAdmBeds() {
     + (L.length ? tw(['Компания', ['Человек', 'n'], ['Койко-дней', 'n'], ...(C.length > 1 ? C.map((c) => [esc(c.title.replace(/ Camp$/, '')), 'n']) : [])], rows) : '<div class="mu">Нет данных за период</div>');
 }
 async function bdExport() {
-  if (typeof ExcelJS === 'undefined') return alert('Библиотека ExcelJS не загрузилась (нужен интернет). Обновите страницу.');
+  try { await uiNeedExcelJS(); } catch (e) { return alert('Excel: ' + e.message); }
   const days = stDays(ST.from, ST.to), R = stBeds(days), C = stCamps(), wb = new ExcelJS.Workbook();
   const sheet = (name, head, rows, widths) => {
     const ws = wb.addWorksheet(name);
@@ -5275,7 +5355,7 @@ async function bdExport() {
 function bdOpen(i) { const k = (ST.coL || [])[i]; if (k == null) return; ST.open[k] = !ST.open[k]; pAdmin(); }
 // «Breakdown by Company» — как отчёт системы заявок: по организациям, человек в строке, 1 за каждую ночь, итоги
 async function bdBreakdown() {
-  if (typeof ExcelJS === 'undefined') return alert('Библиотека ExcelJS не загрузилась (нужен интернет). Обновите страницу.');
+  try { await uiNeedExcelJS(); } catch (e) { return alert('Excel: ' + e.message); }
   const days = stDays(ST.from, ST.to);
   if (days.length > 93) return alert('Слишком длинный период: не больше 93 дней.');
   const M = stByCamp(days), C = stCamps(), org = {}, noRep = new Set(days.filter((d) => !C.some((c) => M[c.id][d])));

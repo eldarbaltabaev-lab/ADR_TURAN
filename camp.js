@@ -3,9 +3,13 @@
 // Без CAMP_ID — Туран.
 // Страницы Перманента и Кереге подключают старую библиотеку Excel (0.18.5, известные уязвимости) со стороннего адреса.
 // Если загружена она — сразу за этим файлом подключаем свою, новую (lib/ на сайте Турана): она её заменяет.
+// Не загрузилась никакая (тот адрес не ответил или отказал) — тоже берём свою. На страницах без Excel (инвентаризация) ничего не грузим.
+// Не загрузилась и своя — страница сама пробует ещё (ui.js → uiXlsxWatch).
 (function () {
   const cs = document.currentScript;
-  if (cs && cs.src && window.XLSX && /^0\.(\d|1\d)\./.test(XLSX.version || '') && document.readyState === 'loading') {
+  window.UI_XLSX = !!document.querySelector('script[src*="xlsx"]');          // странице нужна библиотека Excel
+  window.UI_XLSX_NO = window.UI_XLSX && !window.XLSX;                          // страница её просила, а она не пришла
+  if (cs && cs.src && (window.UI_XLSX_NO || (window.XLSX && /^0\.(\d|1\d)\./.test(XLSX.version || ''))) && document.readyState === 'loading') {
     document.write('<script src="' + cs.src.replace(/[^/?#]*([?#].*)?$/, '') + 'lib/xlsx-0.20.3.full.min.js"><\/script>');
   }
 })();

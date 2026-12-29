@@ -500,12 +500,27 @@ td.hist-d { white-space: normal; overflow-wrap: anywhere; min-width: 260px; colo
 .rc .t .rst { flex-shrink: 0 }
 .pr .rst { margin-left: 4px }
 .ns-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: -10px 0 22px }
+/* «Выезды» → «Готовность к заезду» */
+.arr-h { margin: 0 0 12px; align-items: center } .arr-h .pill b { margin-left: 4px } .arr-n { margin: 20px 0 8px }
+#arr-l button.cp { color: var(--ac) } #arr-l button.cp .i { width: 15px; height: 15px }
+@media (max-width: 700px) {   /* телефон: строка столбиком, чтобы причина была видна без прокрутки вбок */
+  #arr-l thead { display: none }
+  #arr-l button.cp { padding: 7px; margin: -5px 0 -5px 1px }
+  #arr-l table, #arr-l tbody { display: block; width: 100%; min-width: 0 }
+  #arr-l tbody .c { white-space: normal; height: auto }
+  #arr-l tbody tr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 10px 12px; border-bottom: 1px solid var(--bd) }
+  #arr-l tbody tr:last-child { border-bottom: 0 }
+  #arr-l tbody td { display: block; padding: 0; border: 0; height: auto; flex: 1 1 100% }
+  #arr-l tbody td:first-child, #arr-l tbody td:nth-child(2):has(> button) { flex: 0 1 auto }
+  #arr-l tbody td:nth-child(2):has(> button) { margin-left: auto }
+}
 .ns-list .pill { display: inline-flex; align-items: center; gap: 6px }
 .hist-d + td, td .undo { margin-top: 4px }
 button.b.s.undo { height: 26px; padding: 0 9px; font-size: 12px }
 /* департаменты: отметка галочками и действия над отмеченными */
 td.ck, th.ck { width: 34px }
 .tw tr.sel td { background: var(--ac-s) }
+table.enc tr.hl td { background: var(--ac-s) } table.enc tr.hl td:first-child { box-shadow: inset 3px 0 0 var(--ac) }   /* к этому человеку перешли из «Проживания» */
 .bk-co-l .tw { max-height: 55vh; overflow: auto }
 .dsel { gap: 8px; padding: 8px 12px; border-radius: var(--r); background: var(--bg2, #f6f7f9) }
 .dsel.on { background: var(--ac-s) }

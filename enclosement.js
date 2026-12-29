@@ -63,6 +63,25 @@ function encDayCheck() { const t = today(); if (t !== encT) { if (S.date === enc
 // без облака: соседняя вкладка записала базу на диск → перечитать (с облаком записи приходят через sync.js)
 CAMP_STORE.on(KEY, () => { if (!window.sbLive) { DB = null; load(); encDayCheck(); render(); } });
 
+// ───────── ПЕРЕХОД К ЧЕЛОВЕКУ ─────────
+// Из «Проживания» (Выезды → «Готовность к заезду») кнопкой рядом с именем: открывается день записи, строка по центру и подсвечена 6 секунд.
+// ENC_GO — какую запись ждём (только что открытая страница ещё читает базу), ENC_HL — какая подсвечена.
+let ENC_GO = +(/^#e=(\d+)$/.exec(location.hash) || [])[1] || 0, ENC_GT = 0, ENC_HL = 0, ENC_HT = 0;
+if (ENC_GO) { history.replaceState(null, '', location.pathname + location.search); setTimeout(() => encGo(ENC_GO), 0); }
+function encGo(id) {
+  if (id) { ENC_GO = +id; clearTimeout(ENC_GT); ENC_GT = setTimeout(() => { if (ENC_GO) { ENC_GO = 0; toast('Запись в Enclosement не найдена: её удалили или она ещё не загрузилась'); } }, 10000); }
+  const e = ENC_GO && DB.enc.find((x) => +x.id === ENC_GO && !x.del);
+  if (!e) return;
+  ENC_GO = 0;
+  // открыто окно (новая запись, правка, печать): день под ним не меняем — запись легла бы не на ту дату
+  if ([...document.querySelectorAll('.pk, #uidlg')].some((x) => x.offsetHeight)) return toast('Сначала закройте открытое окно, затем нажмите кнопку ещё раз');
+  S.date = e.date; S.q = ''; const q = $('#q'); if (q) q.value = '';
+  if (!inTab(e)) setTab('all');
+  ENC_HL = e.id; render();
+  const r = $('tr.hl'); if (r) r.scrollIntoView({ block: 'center' });
+  clearTimeout(ENC_HT); ENC_HT = setTimeout(() => { ENC_HL = 0; document.querySelectorAll('tr.hl').forEach((x) => x.classList.remove('hl')); }, 6000);
+}
+
 // ───────── ОТРИСОВКА ─────────
 function roomChip(e) {
   const k = key(e), r = DB.rooms[k];
@@ -78,7 +97,7 @@ function row(e) {
   const bt = !isIn && e.bus && e.bus[CAMP.id];
   const fio = [e.sur, e.name, e.mid].filter(Boolean).join(' ');
   const kc = !isIn && !e.done && (DB.keys || []).some((r) => !r.back) ? uiKeyChip(DB, residentFor(e) || e) : '';   // отправление: ключи по журналу не сданы
-  return `<tr class="${e.done ? 'dn' : ''}${ESEL.has(+e.id) ? ' sel' : ''}"><td class="ck">${e.done ? '' : `<input type="checkbox" ${ESEL.has(+e.id) ? 'checked' : ''} onchange="encSel(${e.id},this.checked)">`}</td><td class="mu">${encNo(e)}${encEu(e) && S.tab !== 'euss' ? '<div class="sub" title="У EUSS своя нумерация (отдельный лист на печати)">EUSS</div>' : ''}</td><td style="white-space:nowrap">${bt ? `<b>${esc(bt)}</b><div class="sub">поезд ${esc(e.time) || '—'}</div>` : esc(e.time) || '—'}</td>
+  return `<tr class="${e.done ? 'dn' : ''}${ESEL.has(+e.id) ? ' sel' : ''}${ENC_HL === e.id ? ' hl' : ''}"><td class="ck">${e.done ? '' : `<input type="checkbox" ${ESEL.has(+e.id) ? 'checked' : ''} onchange="encSel(${e.id},this.checked)">`}</td><td class="mu">${encNo(e)}${encEu(e) && S.tab !== 'euss' ? '<div class="sub" title="У EUSS своя нумерация (отдельный лист на печати)">EUSS</div>' : ''}</td><td style="white-space:nowrap">${bt ? `<b>${esc(bt)}</b><div class="sub">поезд ${esc(e.time) || '—'}</div>` : esc(e.time) || '—'}</td>
   <td><b${cpd(e) ? ` class="cpd" title="Имя уже скопировано${esc(cpWho(e))}"` : ''}>${esc(e.mid ? fio : full(e))}</b>${cpBtn(e)}${e.fd ? ` <span class="c" title="Дата в Travel-календаре — загружено на ${fmtD(e.date)}">в файле ${fmtD(e.fd).slice(0, 5)}</span>` : ''}${e.from && e.from !== CAMP.id ? ` <span class="c" title="Пришла из другого ВГ">из ${esc((CAMP_LIST.find((c) => c.id === e.from) || {}).title || e.from)}</span>` : ''}${e.nf ? ' <span class="c y" title="Нет в ADR и справочнике — написание из файла EUSS, проверьте">нет в ADR</span>' : ''}<div class="sub">${[esc(e.emp), esc(e.comp), e.ru && e.ru !== full(e) ? esc(e.ru) : '', e.out ? 'выезд ' + e.out.split('-').reverse().slice(0, 2).join('.') : ''].filter(Boolean).join(' · ')}</div></td>
   <td>${roomCell(e)}${st || kc ? `<div style="margin-top:4px">${st || ''}${kc ? ' ' + kc : ''}</div>` : ''}</td>
   <td class="act"><div class="ea">${e.done ? `<button class="b s ic" title="Отменить отметку" onclick="undo(${e.id})">${ico('undo', 'sm')}</button>` : isIn ? `<div class="ea-m ea-in"><label class="rdy${e.ready ? ' on' : ''}" title="Комната готова — по отчёту горничных"><input type="checkbox" ${e.ready ? 'checked' : ''} onchange="setReady(${e.id},this.checked)"></label><button class="b s p" onclick="arrive(${e.id})">Приехал</button></div>`
@@ -735,7 +754,8 @@ function openPrint() {
     <button class="b p ro-ok" onclick="encPrint('out')" ${n('out') || nb || bp ? '' : 'disabled'}>${ico('out', 'sm')}Отправление (${n('out')}${more})</button></div></div>`;
   pk.style.display = 'block';
 }
-function reportPlain() {
+async function reportPlain() {
+  try { await uiNeedXLSX(); } catch (e) { return alert('Excel: ' + e.message); }
   const rows = DB.enc.filter((e) => e.date === S.date && !e.del).sort((a, b) => a.type.localeCompare(b.type) || a.n - b.n)
     .map((e) => ({ 'Тип': e.type === 'in' ? 'Прибытие' : 'Отправление', '№': encNo(e), 'Время': e.time, 'Имя': e.name, 'Фамилия': e.sur, 'Таб. №': e.emp, 'Компания': e.comp, 'Блок': e.block, 'Комната': e.room, 'ВГ': vgOf(e) ? vgT(e.vg) + (e.vgRoom ? ' ' + e.vgRoom : '') : CAMP.title, 'Отмечен': e.done ? 'да' : 'нет' }));
   const wb = XLSX.utils.book_new();
@@ -1053,10 +1073,10 @@ function saveEnc(id) {
 // обновление экрана, когда из облака пришли чужие изменения (sync.js)
 // рабочий день сменили («Закрыть отчёт» на другом компьютере) — кто смотрел текущий день, переходит на новый
 // (данные в памяти синхронизация уже обновила — с диска не перечитываем: запись на диск идёт чуть позже)
-window.onSbData = () => { ES_C = null; DB.enc = DB.enc || []; DB.book = DB.book || []; encDayCheck(); render(); };
+window.onSbData = () => { ES_C = null; DB.enc = DB.enc || []; DB.book = DB.book || []; encDayCheck(); render(); encGo(); };
 render();
 // база прочитана с диска этого компьютера — показываем её (до этого страница пустая, доли секунды)
-CAMP_STORE.ready.then(() => { DB = null; load(); S.date = S.tf = S.tt = encT = today(); ES_C = null; render(); });
+CAMP_STORE.ready.then(() => { DB = null; load(); S.date = S.tf = S.tt = encT = today(); ES_C = null; render(); encGo(); });
 // вкладка EUSS (euss.js): если страница городка подключает скрипты сама и euss.js в списке нет — догружаем рядом с enclosement.js
 (function () {
   const src = document.currentScript && document.currentScript.src;
