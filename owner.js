@@ -5,6 +5,7 @@
 // пользователи и администраторы, ошибки со всех компьютеров (errlog), резервные копии, память этого браузера.
 // Исправления — прямо отсюда (с подтверждением и записью в историю городка) или ссылкой «Открыть в системе».
 (function () {
+  const BASE = ((document.currentScript && document.currentScript.src) || '').replace(/[^/?#]*([?#].*)?$/, '');   // папка сайта: lib/ лежит там же
   const SB_URL = 'https://icvivxzjqegkmyblohxm.supabase.co';
   const SB_KEY = 'sb_publishable_TNIXU5f0j7TTGeeYAjbopQ_55Rt2mq_';
   const CAMPS = [
@@ -615,7 +616,7 @@
   };
 
   // ── восстановление из полной копии (только владелец; пишет функция базы owner_restore) ──
-  // Файл — «Скачать полную копию» или ADR_full_backup_*.json из ночной копии. Порядок: файл → что вернуть → «Сравнить»
+  // Файл — «Скачать полную копию» (JSON) или ночная копия с GitHub как есть (zip или .gpg, спросит пароль). Порядок: файл → что вернуть → «Сравнить»
   // (сколько строк изменится) → «Восстановить»: сначала скачивается копия того, что сейчас, затем меняются только
   // отличающиеся строки. История дополняется, не стирается. Пользователи, права, объявление и заморозка не трогаются.
   const RS_T = { rooms: 'Комнаты', people: 'Жильцы', assign: 'Закрепления', book: 'Брони', enc: 'Enclosement', kv: 'Справочники и настройки', comments: 'Комментарии', keys: 'Журнал ключей', inv: 'Инвентаризация ключей', hist: 'История', msgs: 'Сообщения', rates: 'Рейтинг' };
@@ -623,11 +624,83 @@
   const rsBase = (t) => t.replace(/^(permanent|kerege)_/, '');
   const rsTables = (sel) => CAMPS.filter((c) => sel[c.id]).flatMap((c) => TABLES.map((t) => c.prefix + t)).concat(sel.common ? ['msgs', 'rates'] : []);
   const rsStab = (v) => (Array.isArray(v) ? '[' + v.map(rsStab).join() + ']' : v && typeof v === 'object' ? '{' + Object.keys(v).sort().map((k) => JSON.stringify(k) + ':' + rsStab(v[k])).join() + '}' : JSON.stringify(v));
+  // Ночная копия открывается как есть — в том виде, в каком её отдаёт GitHub: zip → .gpg (пароль BACKUP_PASS) → tar.gz → ADR_full_backup_….json.
+  // Всё делается в этом браузере: ни пароль, ни содержимое никуда не отправляются и не сохраняются.
+  const RS_CUT = 'Файл повреждён или скачан не полностью — скачайте его ещё раз.';
+  const rsSay = (t) => Object.assign(new Error(t), { say: true });
+  const rsInflate = async (b, fmt) => { try { return new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream(fmt))).arrayBuffer()); } catch (e) { throw rsSay(RS_CUT); } };
+  // zip с GitHub: оглавление в конце файла; берём из него .gpg (или .json)
+  async function rsZip(b) {
+    const v = new DataView(b.buffer, b.byteOffset, b.length); let e = b.length - 22;
+    while (e >= 0 && v.getUint32(e, true) !== 0x06054b50) e--;
+    if (e < 0) throw rsSay(RS_CUT);
+    for (let n = v.getUint16(e + 10, true), p = v.getUint32(e + 16, true); n > 0 && p + 46 <= b.length && v.getUint32(p, true) === 0x02014b50; n--) {
+      const nl = v.getUint16(p + 28, true), name = new TextDecoder().decode(b.subarray(p + 46, p + 46 + nl)), how = v.getUint16(p + 10, true), size = v.getUint32(p + 20, true), at = v.getUint32(p + 42, true);
+      if (/\.(gpg|json)$/i.test(name)) {
+        if (at + 30 > b.length || (how !== 0 && how !== 8)) throw rsSay(RS_CUT);
+        const from = at + 30 + v.getUint16(at + 26, true) + v.getUint16(at + 28, true), body = b.subarray(from, from + size);
+        return [name.split('/').pop(), how ? await rsInflate(body, 'deflate-raw') : body];
+      }
+      p += 46 + nl + v.getUint16(p + 30, true) + v.getUint16(p + 32, true);
+    }
+    throw rsSay('В этом архиве нет копии базы. Нужен файл adr-backup.zip со страницы запуска на GitHub (раздел Artifacts).');
+  }
+  function rsTar(b) {
+    const str = (a, n) => new TextDecoder().decode(b.subarray(a, a + n)).replace(/\0[^]*$/, '').trim();
+    for (let p = 0; p + 512 <= b.length && b[p];) {
+      const name = str(p, 100), size = parseInt(str(p + 124, 12), 8);
+      if (!(size >= 0) || p + 512 + size > b.length) throw rsSay(RS_CUT);
+      if (/ADR_full_backup_[^/]*\.json$/.test(name)) return [name.split('/').pop(), b.subarray(p + 512, p + 512 + size)];
+      p += 512 + Math.ceil(size / 512) * 512;
+    }
+    throw rsSay('В этой копии нет файла для сравнения и восстановления на сайте — только public.sql для самой базы. Такой файл есть в копиях с 29.12.2026, возьмите более новую.');
+  }
+  // снимаем обёртки одну за другой: → { name, txt } или { name, gpg } — нужен пароль
+  async function rsOpen(name, b) {
+    for (let i = 0; i < 6; i++) {
+      if (b[0] === 0x50 && b[1] === 0x4b) [name, b] = await rsZip(b);
+      else if (b[0] === 0x1f && b[1] === 0x8b) b = await rsInflate(b, 'gzip');
+      else if (b.length > 512 && String.fromCharCode(...b.subarray(257, 262)) === 'ustar') [name, b] = rsTar(b);
+      else if (b[0] === 0x8c || b[0] === 0xc3) return { name, gpg: b };
+      else break;
+    }
+    return { name, txt: new TextDecoder().decode(b) };
+  }
+  let pgpP = null;                                     // библиотека расшифровки (386 КБ) — только когда понадобилась
+  const pgp = () => pgpP || (pgpP = new Promise((ok, no) => {
+    const s = document.createElement('script'); s.src = BASE + 'lib/openpgp-6.3.3.min.js';
+    s.onload = () => ok(window.openpgp); s.onerror = () => { pgpP = null; s.remove(); no(rsSay('Не загрузилась программа расшифровки — проверьте интернет и нажмите «Открыть» ещё раз.')); };
+    document.head.appendChild(s);
+  }));
   window.ownRsFile = async (f) => {
     if (!f) return;
-    O.rs = { name: f.name, busy: 'Читаю файл…' }; draw();
+    const R = (O.rs = { name: f.name, busy: 'Читаю файл…' }); draw();
+    let x; try { x = await rsOpen(f.name, new Uint8Array(await f.arrayBuffer())); } catch (e) { x = { err: e.say ? e.message : 'Файл не читается: ' + (e.message || e) }; }
+    if (O.rs !== R) return;
+    if (x.err) { O.rs = { err: x.err }; return draw(); }
+    if (x.gpg) { O.rs = { name: x.name, gpg: x.gpg }; draw(); const i = $('#own-rsp'); return i && i.focus(); }
+    rsTake(x.name, x.txt);
+  };
+  window.ownRsPass = async () => {
+    const R = O.rs, el = $('#own-rsp'), p = el ? el.value : '';
+    if (!R || !R.gpg || R.busy) return;
+    const back = (t) => { if (O.rs !== R) return; R.busy = ''; R.err = t; draw(); const i = $('#own-rsp'); if (i) { i.value = p; i.focus(); i.select(); } };
+    if (!p.trim()) return back('Введите пароль ночной копии.');
+    R.busy = 'Расшифровываю…'; R.err = ''; draw(); await new Promise((r) => setTimeout(r, 30));
+    let x, b = null;
+    try {
+      const G = await pgp();
+      for (const w of new Set([p, p.trim()])) {         // пробел или перенос строки мог попасть при вставке
+        try { b = (await G.decrypt({ message: await G.readMessage({ binaryMessage: R.gpg }), passwords: [w], format: 'binary' })).data; break; } catch (e) { console.warn('ночная копия:', e.message); }
+      }
+      if (!b) throw rsSay('Пароль не подошёл. Нужен тот, что записан на GitHub как BACKUP_PASS в день этой копии. Если уверены в пароле — скачайте файл ещё раз: он мог скачаться не полностью.');
+      x = await rsOpen(R.name, b);
+    } catch (e) { return back(e.say ? e.message : 'Не открылось: ' + (e.message || e)); }
+    if (O.rs === R) rsTake(x.name, x.txt || '');
+  };
+  function rsTake(name, txt) {
     const bad = (t) => { O.rs = { err: t }; draw(); };
-    let J; try { J = JSON.parse(await f.text()); } catch (e) { return bad('Это не файл копии: ' + f.name + '. Ночную копию (.gpg) сначала расшифруйте и возьмите из архива ADR_full_backup_….json'); }
+    let J; try { J = JSON.parse(txt.replace(/^\uFEFF/, '')); } catch (e) { return bad('Это не файл копии: ' + name + '. Нужен adr-backup.zip с GitHub или ADR_full_backup_….json'); }
     if (!J || J.kind !== 'adr-full' || !J.tables || typeof J.tables !== 'object') return bad('Это не полная копия базы. Нужен файл ADR_full_backup_….json');
     for (const [t, L] of Object.entries(J.tables)) {
       if (!Array.isArray(L)) return bad('Копия повреждена: таблица ' + t);
@@ -639,8 +712,8 @@
         ids.add(r.id);
       }
     }
-    O.rs = { name: f.name, at: J.at, by: J.by, T: J.tables, sel: { turan: true, permanent: true, kerege: true, common: true } }; draw();
-  };
+    O.rs = { name, at: J.at, by: J.by, n: Object.values(J.tables).reduce((s, L) => s + L.length, 0), T: J.tables, sel: { turan: true, permanent: true, kerege: true, common: true } }; draw();
+  }
   window.ownRsSel = (k, on) => { O.rs.sel[k] = on; O.rs.diff = null; draw(); };
   window.ownRsX = () => { O.rs = null; draw(); };
   // отличия копии от того, что сейчас в базе: [{ t, put: строки вернуть, chg: из них изменить, del: номера удалить }]
@@ -722,10 +795,15 @@
     const R = O.rs || {}, D = R.diff;
     const nmT = (t) => { const c = CAMPS.find((x) => x.prefix && t.startsWith(x.prefix)); return (t === 'msgs' || t === 'rates' ? 'Общие' : c ? c.name : 'Turan') + ': ' + (RS_T[rsBase(t)] || t); };
     const L = D ? D.L.filter((x) => x.put.length || x.del.length) : [];
-    return `<div class="card own-rs"><h4>Восстановление из копии</h4><div class="mu">Вернуть данные из файла <b>ADR_full_backup_….json</b> — скачанного здесь или из ночной копии. Доступно только владельцу. Пользователи и их права не меняются, история не стирается.</div>
+    return `<div class="card own-rs"><h4>Восстановление из копии</h4><div class="mu">Посмотреть, чем копия отличается от базы, и при необходимости вернуть данные. Подойдёт ночная копия — файл <b>adr-backup.zip</b> с GitHub, распаковывать не нужно, понадобится её пароль — или <b>ADR_full_backup_….json</b>, скачанный здесь. Доступно только владельцу. Пользователи и их права не меняются, история не стирается.</div>
       ${R.ok ? `<div style="margin-top:10px"><span class="c g">готово</span> ${esc(R.ok)}</div>` : ''}
-      ${!R.T ? `<label class="b" style="margin-top:10px">Выбрать файл копии<input id="own-rsf" type="file" accept=".json,application/json" style="display:none" onchange="ownRsFile(this.files[0]);this.value=''"></label>`
-        : `<div style="margin-top:10px"><b>Данные на ${fdt(R.at)}</b> <span class="mu">${esc(R.name)}${R.by === 'night' ? ' · ночная копия' : ''}</span></div>
+      ${R.gpg ? `<div style="margin-top:10px"><b>Ночная копия</b> <span class="mu">${esc(R.name)}</span></div>
+        <form class="own-bar" style="margin-top:10px" onsubmit="event.preventDefault();ownRsPass()"><input id="own-rsp" class="${R.show ? '' : 'own-hid'}" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Пароль ночной копии (BACKUP_PASS)" aria-label="Пароль ночной копии" ${R.busy ? 'disabled' : ''}>
+          <label class="mu own-shw"><input type="checkbox" ${R.show ? 'checked' : ''} onchange="OWN.rs.show=this.checked;document.getElementById('own-rsp').classList.toggle('own-hid',!this.checked)">показать</label>
+          <button class="b p" type="submit" ${R.busy ? 'disabled' : ''}>Открыть</button><button class="b" type="button" ${R.busy ? 'disabled' : ''} onclick="ownRsX()">Отмена</button></form>
+        <div class="mu">Расшифровывается на этом компьютере: пароль никуда не отправляется и не сохраняется.</div>`
+        : !R.T ? `<label class="b" style="margin-top:10px">Выбрать файл копии<input id="own-rsf" type="file" accept=".zip,.gpg,.gz,.tar,.json,application/json,application/zip" style="display:none" onchange="ownRsFile(this.files[0]);this.value=''"></label>`
+        : `<div style="margin-top:10px"><b>Данные на ${fdt(R.at)}</b> <span class="mu">${esc(R.name)}${R.by === 'night' ? ' · ночная копия' : ''} · строк: ${R.n.toLocaleString('ru-RU')}</span></div>
         <div class="own-rs-sel">${CAMPS.map((c) => [c.id, c.name]).concat([['common', 'Сообщения и рейтинг']]).map(([k, t]) => `<label><input type="checkbox" ${R.sel[k] ? 'checked' : ''} ${R.busy ? 'disabled' : ''} onchange="ownRsSel('${k}',this.checked)">${t}</label>`).join('')}</div>
         ${D ? (L.length ? tbl(['Что', 'Добавить', 'Изменить', 'Удалить'], L.map((x) => `<tr><td>${nmT(x.t)}${x.empty ? ' <b style="color:var(--rd)">в копии пусто</b>' : ''}</td><td>${x.put.length - x.chg}</td><td>${x.chg}</td><td>${x.del.length}</td></tr>`).join('')) : '<div class="mu">Отличий нет: в базе то же самое, что в копии.</div>') : ''}
         ${D && D.miss.length ? `<div class="mu" style="color:var(--rd)">Не будут восстановлены (нет в копии или в базе): ${esc(D.miss.join(', '))}</div>` : ''}
@@ -810,7 +888,7 @@
         <div class="own-st" style="margin-top:14px">Ночная копия (GitHub, каждую ночь в 02:30)</div>
         ${!N ? '<div class="mu">Загружаю…</div>' : N.err === 'NOFLOW' ? '<div class="mu">Ночная копия ещё не включена (нет .github/workflows/backup.yml в main).</div>' : N.err ? `<div class="mu" style="color:var(--rd)">Не удалось узнать: ${esc(N.err)}</div>` : !R.length ? '<div class="mu">Ещё ни разу не запускалась.</div>' :
           `<div class="mu">Последний запуск: ${fdt(last.created_at)} — ${st(last)}${last.conclusion && last.conclusion !== 'success' ? ` · <a href="${esc(last.html_url)}" target="_blank" rel="noopener">что случилось</a>` : ''}.
-           ${ok ? `Последняя удачная: ${fdt(ok.created_at)} — <a href="${esc(ok.html_url)}" target="_blank" rel="noopener">скачать (раздел Artifacts)</a>.` : '<b style="color:var(--rd)">Удачных копий ещё нет.</b>'}
+           ${ok ? `Последняя удачная: ${fdt(ok.created_at)} — <a href="${esc(ok.html_url)}" target="_blank" rel="noopener">скачать (внизу страницы, раздел Artifacts → adr-backup)</a>. Открыть — ниже, «Восстановление из копии».` : '<b style="color:var(--rd)">Удачных копий ещё нет.</b>'}
            ${old ? '<br><b style="color:var(--rd)">⚠ Удачной ночной копии нет больше суток — проверьте.</b>' : ''}</div>`}
         <button class="b s" style="margin-top:8px" onclick="ownNight()">Проверить</button></div>`;
   }
@@ -898,6 +976,7 @@
     const all = S.concat(M, EL.L, ...C.map((x) => x.L)), bad = all.filter((x) => x.lv === 'bad').length, warn = all.filter((x) => x.lv === 'warn').length, w = worst(all);
     document.title = (bad ? `(${bad}) ` : '') + 'Кабинет владельца — ADR';
     const view = { ov: () => vOv(S, M, EL, C, all), camps: vCamps, data: vData, act: vAct, users: vUsers, errs: vErrs, srv: () => vSrv(S, M), ctl: vCtl }[O.tab] || (() => '');
+    const pw = $('#own-rsp'), pwV = pw ? [pw.value, document.activeElement === pw] : null;   // пароль ночной копии: перерисовка не должна стирать набранное
     m.innerHTML = `
       <div class="card ctl-sum ${w}"><span class="ctl-i ${w}">${I[w]}</span><div style="flex:1"><div class="big"><b>${w === 'ok' ? 'Всё в порядке' : w === 'warn' ? 'Работает, есть на что посмотреть: ' + warn : 'Есть проблемы: ' + bad}</b></div>
         <div class="mu">Проверено ${fdt(O.at)} · ${bad} проблем, ${warn} предупреждений · ${O.auto ? 'обновляется каждые 2 минуты' : 'автообновление выключено'}</div></div>
@@ -907,6 +986,7 @@
       ${view()}`;
     if (O.tab === 'data') { ownDvDraw(); const q = $('#own-q'); if (q && O.dv.q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }
     if (O.tab === 'act') ownActDraw();
+    const pn = pwV && $('#own-rsp'); if (pn) { pn.value = pwV[0]; if (pwV[1]) pn.focus(); }
     const qr = $('#own-qr'); if (qr) qr.src = O.mfa.enr.qr;
   }
 
@@ -949,7 +1029,7 @@
   }
   let timer = null;
   // идёт подключение телефона или восстановление — автообновление не перерисовывает страницу под руками
-  const ownHold = () => !!((O.mfa && O.mfa.enr) || (O.rs && (O.rs.T || O.rs.busy)));
+  const ownHold = () => !!((O.mfa && O.mfa.enr) || (O.rs && (O.rs.T || O.rs.gpg || O.rs.busy)));
   async function signedIn(email) {
     me = String(email || '').trim().toLowerCase();
     $('#ow-who').innerHTML = `${esc(me)} · <a href="#" onclick="ownLogout();return false">выйти</a>`;
