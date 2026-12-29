@@ -620,17 +620,42 @@ function xlRows(ws) {
   }
   return out;
 }
-// ExcelJS есть не на всех страницах — подгружаем при первом отчёте
+// ── библиотеки Excel: свои копии лежат в lib/ на сайте Турана ──
 const UI_BASE = ((document.currentScript && document.currentScript.src) || '').replace(/[^/?#]*([?#].*)?$/, '');   // папка сайта Турана: библиотеки лежат там (lib/)
-function uiNeedExcelJS() {
-  if (window.ExcelJS) return Promise.resolve();
-  return new Promise((res, rej) => {
-    const s = document.createElement('script');
-    s.src = UI_BASE + 'lib/exceljs-4.4.0.min.js';
-    s.onload = res; s.onerror = () => rej(new Error('библиотека ExcelJS не загрузилась (нужен интернет)'));
+const UI_LIB = {};                                        // что загружается прямо сейчас: два нажатия подряд — одна загрузка
+function uiLib(file, have, name) {
+  if (have()) return Promise.resolve();
+  return UI_LIB[file] || (UI_LIB[file] = new Promise((res, rej) => {
+    const s = document.createElement('script'), bad = () => { s.remove(); rej(new Error('библиотека ' + name + ' не загрузилась — проверьте интернет и попробуйте ещё раз')); }, t = setTimeout(bad, 60000);
+    s.src = UI_BASE + 'lib/' + file;
+    s.onload = () => { clearTimeout(t); if (have()) res(); else bad(); }; s.onerror = () => { clearTimeout(t); bad(); };
     document.head.appendChild(s);
-  });
+  }).finally(() => { delete UI_LIB[file]; }));
 }
+// ExcelJS — отчёты и выгрузки: есть не на всех страницах, а сторонний адрес мог её не отдать. Своя — при первом отчёте
+const uiNeedExcelJS = () => uiLib('exceljs-4.4.0.min.js', () => !!window.ExcelJS, 'ExcelJS');
+// сторонний адрес не отдал библиотеку — владелец видит это в журнале ошибок: не чаще раза в день с одного компьютера
+function uiLibLog(m) {
+  const d = uiIso(new Date());
+  try { const o = JSON.parse(localStorage.getItem('adr-lib') || '{}'); if (o[m] === d) return; o[m] = d; localStorage.setItem('adr-lib', JSON.stringify(o)); } catch (e) {}
+  uiErrPush('lib', m);
+}
+// XLSX — импорт файлов и простая выгрузка Enclosement
+const uiHasXlsx = () => !!(window.XLSX && !XLSX.none);
+const uiNeedXLSX = () => uiLib('xlsx-0.20.3.full.min.js', uiHasXlsx, 'Excel');
+// Библиотека Excel не загрузилась ни со стороннего адреса, ни своя (camp.js): говорим об этом и пробуем каждые 15 секунд.
+// До тех пор на её месте заглушка: импорт отвечает понятной фразой, а не «XLSX is not defined». Файл при этом не читается, база не меняется.
+(function uiXlsxWatch() {
+  if (!window.UI_XLSX) return;
+  const say = (kind, t) => { const el = document.getElementById('st-note'); if (!(el && el.className === 'st-err') && window.CAMP_STORE) CAMP_STORE.note(kind, t); };   // сообщение о несохранённых данных важнее
+  if (window.XLSX) { if (window.UI_XLSX_NO) uiLibLog('Библиотеку Excel страница не получила по своему адресу — взята запасная с сайта Турана'); return; }
+  const no = () => { throw new Error('библиотека Excel ещё не загрузилась (нужен интернет). Сайт загружает её сам — повторите через минуту'); };
+  window.XLSX = { none: true, read: no, writeFile: no, utils: { book_new: no } };
+  uiLibLog('Библиотека Excel не загрузилась: импорт и выгрузка временно недоступны');
+  if (window.CAMP_STORE) CAMP_STORE.ready.then(() => uiHasXlsx() || say('warn', '⚠ Библиотека Excel не загрузилась: импорт и выгрузка файлов пока не работают, остальное — как обычно. Пробую снова каждые 15 секунд.'));
+  const go = () => uiNeedXLSX().then(() => say('info', '✓ Библиотека Excel загрузилась — импорт и выгрузка работают.'), () => setTimeout(go, 15000));
+  setTimeout(go, 15000);
+})();
 function uiSaveFile(buf, name) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
@@ -1154,7 +1179,7 @@ async function uiXMove(p) {
 // UI_VER — версия загруженного кода, то же число, что ?v=N в index.html (совпадение проверяет tests/t_ver.js). По адресу файла её
 // не узнать: страницы Permanent и Kerege всегда просят ?v=8. Последняя версия — ?v=N в index.html Турана: спрашиваем раз в 5 минут
 // и когда к вкладке вернулись. Сама страница не обновляется никогда: человек может что-то заполнять.
-const UI_VER = 115;
+const UI_VER = 116;
 const VER = { at: 0, n: 0, hide: 0, hn: 0, busy: false };      // at — когда спрашивали, n — последняя версия, hide/hn — «Позже»: до какого времени и для какой версии
 async function verCheck() {
   if (!UI_BASE || document.hidden || navigator.onLine === false || VER.busy || Date.now() - VER.at < 60000) return;

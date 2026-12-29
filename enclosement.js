@@ -735,7 +735,8 @@ function openPrint() {
     <button class="b p ro-ok" onclick="encPrint('out')" ${n('out') || nb || bp ? '' : 'disabled'}>${ico('out', 'sm')}Отправление (${n('out')}${more})</button></div></div>`;
   pk.style.display = 'block';
 }
-function reportPlain() {
+async function reportPlain() {
+  try { await uiNeedXLSX(); } catch (e) { return alert('Excel: ' + e.message); }
   const rows = DB.enc.filter((e) => e.date === S.date && !e.del).sort((a, b) => a.type.localeCompare(b.type) || a.n - b.n)
     .map((e) => ({ 'Тип': e.type === 'in' ? 'Прибытие' : 'Отправление', '№': encNo(e), 'Время': e.time, 'Имя': e.name, 'Фамилия': e.sur, 'Таб. №': e.emp, 'Компания': e.comp, 'Блок': e.block, 'Комната': e.room, 'ВГ': vgOf(e) ? vgT(e.vg) + (e.vgRoom ? ' ' + e.vgRoom : '') : CAMP.title, 'Отмечен': e.done ? 'да' : 'нет' }));
   const wb = XLSX.utils.book_new();

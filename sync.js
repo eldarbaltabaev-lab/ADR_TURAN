@@ -1236,6 +1236,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
     if (!window.supabase) {
       if (!(await ownLib())) { badge('err', 'не загрузилась библиотека Supabase'); setTimeout(start, 15000); return; }
       console.info('sync: библиотека входа взята с сайта Турана — сторонний сайт её не отдал');
+      if (window.uiLibLog) uiLibLog('Библиотеку входа сторонний сайт не отдал — взята запасная с сайта Турана');
     }
     // lock: без межвкладочной блокировки — иначе при двух открытых вкладках (Проживание + Enclosement)
     // вход в supabase-js может зависнуть навсегда

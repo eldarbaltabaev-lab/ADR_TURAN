@@ -935,6 +935,8 @@ function pDashboard0() {
   // неготовые комнаты — списком, нажатие открывает комнату
   if (nsR.length) h += `<div class="ns-list"><span class="mu">Не готовы к заселению: <b>${nsR.length}</b></span> ${nsR.sort(roomSort).slice(0, 60).map((r) => `<button class="pill" onclick="openRoom('${r.key}')" title="${esc(uiRoomStText(r))}">${r.b}-${r.n} <span class="c ${ROOM_ST[r.st.s].c}">${ROOM_ST[r.st.s].t}</span></button>`).join('')}${nsR.length > 60 ? ` <span class="mu">и ещё ${nsR.length - 60}</span>` : ''}</div>`;
 
+  if (!pastDay()) h += rdCard();                       // скоро заезд, а комната не готова
+
   const comps = Object.keys(matrix).sort((a, b) => a.localeCompare(b, 'ru'));
   const shownB = S.dashBlk ? [S.dashBlk] : blocks;
   const colTot = {};
@@ -1246,7 +1248,7 @@ async function adrWrite(sheets) {
 
 // rooms — какие комнаты выгружать (по умолчанию весь лагерь), tag — подпись в имени файла
 async function exportADR(rooms, tag, day) {
-  if (typeof ExcelJS === 'undefined') return alert('Библиотека ExcelJS не загрузилась (нужен интернет). Обновите страницу и попробуйте снова.');
+  try { await uiNeedExcelJS(); } catch (e) { return alert('Excel: ' + e.message); }
   if (!Object.keys(DB.rooms).length) return toast('Нет данных для экспорта');
   // отчёт за прошедший рабочий день — жильцы на 15:00 того дня
   const PP = day && day < today() ? uiAsOf(DB, day) : DB.people;
@@ -3046,6 +3048,93 @@ async function bkCancel(ids) {
   return true;
 }
 async function bkDelSel() { if (await bkCancel(new Set(BS.sel))) pBook(); }
+// ───────── СКОРО ЗАЕЗД, А КОМНАТА НЕ ГОТОВА ─────────
+// Карточка на дашборде. Своих данных нет: каждый раз считается из Enclosement (ожидающие прибытия), броней, жильцов и состояния комнат.
+// Дни — по календарю, как в приложении горничных: рабочий день после «Закрыть отчёт» уходит вперёд, а вечерние заезды ещё впереди.
+// Комната не готова, если: ремонт / неисправно / уборка, место ещё не освободили, или нет отметки «Готова» (её ставят в Enclosement,
+// в приложении горничных и здесь). Бронь без записи в Enclosement видна, только если в комнату нельзя заселить: отметки у броней нет.
+const RD = { tm: false, all: false, N: 8 };
+const rdTm = (t) => { const m = /^(\d{1,2})[:.](\d{2})/.exec(String(t || '').trim()); return m && +m[1] < 24 && +m[2] < 60 ? +m[1] * 60 + +m[2] : null; };
+// комната приезжающего: выбрана в Enclosement → держат место → закреплена по ADR → по справочнику
+function rdKey(e, asg) {
+  const b = String(e.block || '').trim().toUpperCase(), r = String(e.room || '').trim();
+  if (b || r) return b + '|' + r;
+  return uiBlkFor(DB, e) || (asg(e) || {}).key || '';
+}
+function rdCalc(D) {
+  const E = (DB.enc || []).filter((e) => e.type === 'in' && e.date === D && !e.done && !e.del && !(e.vg && e.vg !== CAMP.id)), B = bk().filter((b) => b.from === D && DB.rooms[b.key]);
+  const o = { D, L: [], no: [], n: 0 };
+  if (!E.length && !B.length) return o;
+  // тот же человек: таб. №, если он есть у обоих, иначе ФИО (как uiSamePerson, но без перебора всей базы на каждого)
+  const find = (A) => {
+    const em = new Map(), nk = new Map();
+    A.forEach((x) => { const e = uiEmpN(x.emp), k = uiNmK(x); if (e && !em.has(e)) em.set(e, x); if (k) (nk.get(k) || nk.set(k, []).get(k)).push(x); });
+    return (x) => { const e = uiEmpN(x.emp); return (e && em.get(e)) || (nk.get(uiNmK(x)) || []).find((y) => !e || !uiEmpN(y.emp)) || null; };
+  };
+  const live = find(DB.people), P = idx(DB.people), M = new Map(), need = E.some((e) => !e.block && !e.room);
+  const asg = need ? find([...DB.assign, ...(DB.staff || []).filter((x) => x.k && (!x.w || x.w === CAMP.id) && DB.rooms[x.k]).map((x) => ({ key: x.k, emp: x.e, name: x.n, sur: x.s }))]) : () => null;
+  const at = (k) => M.get(k) || M.set(k, { k, r: DB.rooms[k], E: [], B: [] }).get(k);
+  E.forEach((e) => {
+    const lv = live(e), k = rdKey(e, asg);
+    if (lv && (!k || lv.key === k)) return;                                  // уже живёт в этой комнате — просто не отмечен
+    if (!k || !DB.rooms[k]) return void o.no.push({ e, k });
+    at(k).E.push(e);
+  });
+  const enc = find(E);
+  B.forEach((b) => { if (!b.co ? !enc(b) && !live(b) : 1) at(b.key).B.push(b); });
+  M.forEach((x) => {
+    const st = uiRoomSt(x.r), co = x.B.filter((b) => b.co).length, come = x.E.length + (x.B.length - co) + Math.max(0, co - x.E.length);
+    const res = P[x.k] || [], hold = uiBlkL(x.r).filter((h) => !(h.p && x.E.concat(x.B).some((e) => uiSamePerson(h.p, e)))).length;
+    const full = res.length + hold + come > 2, one = !full && uiSingle(x.r) && res.length > 0, W = [];
+    const who = res.map((p) => nm(p) + (p.out ? ', выезд ' + fd(p.out) : '')).join('; ');
+    if (st) W.push([ROOM_ST[st.s].c, uiRoomStText(x.r)]);
+    if (full) W.push(['r', res.length ? 'ещё живут: ' + who + (hold ? ' · мест заблокировано: ' + hold : '') : hold ? 'место заблокировано' : 'приедут ' + come + ', а мест 2']);
+    else if (one) W.push(['y', 'одноместная, ещё живёт: ' + who]);
+    const mark = x.E.length > 0 && !x.E.every((e) => e.ready);
+    if (mark && !st) W.push(['', 'нет отметки «Готова»']);
+    if (x.E.length) o.n++; else if (!W.length) return;
+    x.t = x.E.map((e) => e.time).filter((t) => rdTm(t) != null).sort((a, b) => rdTm(a) - rdTm(b))[0] || (x.E.find((e) => e.time) || {}).time || '';   // вместо времени бывает «NIGHT SHIFT»
+    x.m = rdTm(x.t); x.W = W; x.can = (mark || (st && st.s === 'clean')) && !full && !(st && st.s !== 'clean');
+    if (W.length) o.L.push(x);
+  });
+  // сначала ближайшие по времени; без времени — в конце
+  o.L.sort((a, b) => (a.m ?? 9999) - (b.m ?? 9999) || roomSort(a.r, b.r));
+  return o;
+}
+// сколько осталось до заезда (сегодня): прошло или меньше часа — красным, меньше трёх — жёлтым
+function rdLeft(m) {
+  const n = new Date(), d = m - (n.getHours() * 60 + n.getMinutes());
+  if (d < 0) return '<span class="c r">время прошло</span>';
+  return d > 180 ? '' : `<span class="c ${d <= 60 ? 'r' : 'y'}">через ${d < 60 ? d + ' мин' : Math.floor(d / 60) + ' ч' + (d % 60 ? ' ' + (d % 60) + ' мин' : '')}</span>`;
+}
+function rdCard() {
+  const c = uiIso(new Date()), A = [rdCalc(c), rdCalc(uiAddDays(c, 1))], o = A[+RD.tm];
+  if (!A.some((x) => x.n || x.L.length || x.no.length)) return (RD.h = '<div id="rd"></div>');
+  const ed = canEdit(), V = RD.all ? o.L : o.L.slice(0, RD.N), day = RD.tm ? 'завтра' : 'сегодня', eN = o.L.filter((x) => x.E.length).length;
+  const who = (x) => [...x.E.map((e) => esc(nm(e)) + (e.comp ? ` <span class="mu">${esc(e.comp)}</span>` : '')), ...x.B.map((b) => (b.co ? 'бронь компании' + (b.comp ? ' ' + esc(b.comp) : '') : esc(nm(b))) + ' <span class="c">бронь</span>')].join('<br>');
+  return (RD.h = `<div id="rd" class="card tight${o.L.length || o.no.length ? ' warn' : ''}"><div class="row" style="margin:0">
+      <b>${o.L.length ? `Скоро заезд, а комната не готова: ${o.L.length}` : o.no.length ? `Заезд ${day}: не выбрана комната — ${o.no.length}` : o.n ? `Заезд ${day}: все комнаты готовы` : `Заездов ${day} нет`}</b>
+      <span class="mu">${uiFdy(o.D).slice(0, 5)}${o.n ? ` · комнат к заезду: ${o.n}, готово: ${o.n - eN}` : ''}</span>
+      <span class="rd-t">${A.map((x, i) => `<button class="pill ro-ok${+RD.tm === i ? ' on' : ''}" onclick="RD.tm=${!!i};RD.all=false;rdDraw()">${i ? 'Завтра' : 'Сегодня'} <b>${x.L.length}</b></button>`).join('')}</span></div>
+    ${V.length ? `<div class="rd-w">${tw(['Заезд', 'Комната', 'Кто приедет', 'Почему не готова', ''], V.map((x) => `<tr><td style="white-space:nowrap"><b>${x.t ? esc(x.t) : '—'}</b> ${x.m == null || RD.tm ? '' : rdLeft(x.m)}</td>
+      <td><button class="b s" onclick="openRoom('${x.k}')">${kd(x.k)}</button></td><td>${who(x)}</td><td>${x.W.map(([k, t]) => `<span class="c ${k}">${esc(t)}</span>`).join(' ')}</td>
+      <td class="act">${ed && x.can ? `<button class="b s p" title="Комната убрана и готова к заезду" onclick="rdOk('${x.k}','${o.D}')">${ico('check', 'sm')}Готова</button>` : ''}</td></tr>`).join(''))}</div>` : ''}
+    ${o.L.length > RD.N ? `<button class="b s g ro-ok" style="margin-top:8px" onclick="RD.all=!RD.all;rdDraw()">${RD.all ? 'Свернуть' : 'Показать все: ' + o.L.length}</button>` : ''}
+    ${o.no.length ? `<div class="mu" style="margin-top:8px">Без комнаты: <b>${o.no.length}</b> — ${o.no.slice(0, 6).map((x) => esc(nm(x.e)) + (x.k ? ` (нет комнаты ${esc(kd(x.k))})` : '')).join(', ')}${o.no.length > 6 ? ' и ещё ' + (o.no.length - 6) : ''}. <a href="#" onclick="uiNav('enc');return false" style="color:inherit">Выбрать в Enclosement →</a></div>` : ''}</div>`);
+}
+function rdDraw() { const el = $('#rd'), was = RD.h, h = rdCard(); if (el && h !== was) el.outerHTML = h; }
+// «Готова» с дашборда: отметка у всех, кто приедет в эту комнату в этот день, и снятие «Уборки»
+function rdOk(k, D) {
+  if (!canEdit()) return toast('Режим просмотра: изменять данные нельзя');
+  const x = [...rdCalc(D).L].find((y) => y.k === k);
+  if (!x || !x.can) { rdDraw(); return toast('Комната ' + kd(k) + ': список изменился, проверьте ещё раз'); }
+  x.E.filter((e) => !e.ready).forEach((e) => { e.ready = true; delete e.rdBy; delete e.rdAt; log('Комната готова', `${nm(e)} · ${kd(k)} (прибытие ${D})`); });
+  if ((uiRoomSt(x.r) || {}).s === 'clean') setRoomSt(k, '');
+  save(); pDashboard();
+  toast('Комната ' + kd(k) + ' готова');
+}
+// «через 40 мин» стареет само: раз в минуту карточка пересчитывается (база не трогается)
+setInterval(() => { if (S.page === 'dashboard' && !document.hidden) rdDraw(); }, 60000);
 // ───────── КЛЮЧИ: журнал выдачи ─────────
 // Записи — DB.keys (облако: таблица keys / permanent_keys / kerege_keys, supabase/keys.sql). Поля — в ui.js (uiKeys…).
 // «Выехал и не вернул» — при выдаче жил в городке, сейчас не живёт, ключ не сдан: красным на дашборде, в меню и здесь.
@@ -5251,7 +5340,7 @@ function pAdmBeds() {
     + (L.length ? tw(['Компания', ['Человек', 'n'], ['Койко-дней', 'n'], ...(C.length > 1 ? C.map((c) => [esc(c.title.replace(/ Camp$/, '')), 'n']) : [])], rows) : '<div class="mu">Нет данных за период</div>');
 }
 async function bdExport() {
-  if (typeof ExcelJS === 'undefined') return alert('Библиотека ExcelJS не загрузилась (нужен интернет). Обновите страницу.');
+  try { await uiNeedExcelJS(); } catch (e) { return alert('Excel: ' + e.message); }
   const days = stDays(ST.from, ST.to), R = stBeds(days), C = stCamps(), wb = new ExcelJS.Workbook();
   const sheet = (name, head, rows, widths) => {
     const ws = wb.addWorksheet(name);
@@ -5275,7 +5364,7 @@ async function bdExport() {
 function bdOpen(i) { const k = (ST.coL || [])[i]; if (k == null) return; ST.open[k] = !ST.open[k]; pAdmin(); }
 // «Breakdown by Company» — как отчёт системы заявок: по организациям, человек в строке, 1 за каждую ночь, итоги
 async function bdBreakdown() {
-  if (typeof ExcelJS === 'undefined') return alert('Библиотека ExcelJS не загрузилась (нужен интернет). Обновите страницу.');
+  try { await uiNeedExcelJS(); } catch (e) { return alert('Excel: ' + e.message); }
   const days = stDays(ST.from, ST.to);
   if (days.length > 93) return alert('Слишком длинный период: не больше 93 дней.');
   const M = stByCamp(days), C = stCamps(), org = {}, noRep = new Set(days.filter((d) => !C.some((c) => M[c.id][d])));

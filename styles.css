@@ -500,6 +500,18 @@ td.hist-d { white-space: normal; overflow-wrap: anywhere; min-width: 260px; colo
 .rc .t .rst { flex-shrink: 0 }
 .pr .rst { margin-left: 4px }
 .ns-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: -10px 0 22px }
+.rd-t { margin-left: auto; display: flex; gap: 6px } .rd-t .pill b { margin-left: 4px } .rd-w { margin-top: 10px } #rd .rd-w .tw { box-shadow: none } #rd.warn { margin-bottom: 22px }
+@media (max-width: 700px) {   /* телефон: строка столбиком, чтобы причина и «Готова» были видны без прокрутки вбок */
+  #rd thead { display: none }
+  #rd table, #rd tbody { display: block; width: 100%; min-width: 0 }
+  #rd tbody .c { white-space: normal; height: auto }
+  #rd tbody tr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 10px 12px; border-bottom: 1px solid var(--bd) }
+  #rd tbody tr:last-child { border-bottom: 0 }
+  #rd tbody td { display: block; padding: 0; border: 0; height: auto }
+  #rd tbody td:nth-child(2) { margin-left: auto }
+  #rd tbody td:nth-child(3), #rd tbody td:nth-child(4) { flex: 1 1 100% }
+  #rd tbody td.act:empty { display: none }
+}
 .ns-list .pill { display: inline-flex; align-items: center; gap: 6px }
 .hist-d + td, td .undo { margin-top: 4px }
 button.b.s.undo { height: 26px; padding: 0 9px; font-size: 12px }
