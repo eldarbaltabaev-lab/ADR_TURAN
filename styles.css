@@ -790,3 +790,13 @@ html[data-theme=dark] .stars svg.on, html[data-theme=dark] .stars.ed:hover svg {
 html[data-theme=dark] .stars i.on, html[data-theme=dark] .stars.ed:hover i { color: var(--star) }
 html[data-theme=dark] .stars.ed svg:hover ~ svg { fill: #566172 }
 html[data-theme=dark] .stars.ed i:hover ~ i { color: #566172 }
+
+/* «Вышла новая версия сайта» (ui.js → verDraw): справа внизу, под окнами; над панелью отметки, если она открыта */
+#ver-note { position: fixed; right: 20px; bottom: 20px; z-index: 45; max-width: min(460px, calc(100vw - 24px)); display: flex; align-items: center; gap: 10px; padding: 12px 14px;
+  background: var(--sf, #fff); color: var(--tx, #1b2330); border: 1px solid var(--ac); border-radius: var(--r); box-shadow: var(--sh3); font-size: 14px }
+#ver-note > div { flex: 1; min-width: 0 }
+#ver-note > div > div { margin-top: 4px; font-size: 13px; color: var(--mu) }
+#ver-note button { flex: none }
+body:has(.dsel.float) #ver-note { bottom: 84px }
+@media (max-width: 640px) { #ver-note { right: 12px; left: 12px; bottom: 44px } }
+@media print { #ver-note { display: none } }

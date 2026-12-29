@@ -1149,3 +1149,57 @@ async function uiXMove(p) {
   XC.L = null;
   if (typeof toast === 'function') toast('Сообщение отправлено');
 }
+
+// ───────── вышла новая версия сайта: плашка с кнопкой «Обновить» ─────────
+// UI_VER — версия загруженного кода, то же число, что ?v=N в index.html (совпадение проверяет tests/t_ver.js). По адресу файла её
+// не узнать: страницы Permanent и Kerege всегда просят ?v=8. Последняя версия — ?v=N в index.html Турана: спрашиваем раз в 5 минут
+// и когда к вкладке вернулись. Сама страница не обновляется никогда: человек может что-то заполнять.
+const UI_VER = 113;
+const VER = { at: 0, n: 0, hide: 0, hn: 0, busy: false };      // at — когда спрашивали, n — последняя версия, hide/hn — «Позже»: до какого времени и для какой версии
+async function verCheck() {
+  if (!UI_BASE || document.hidden || navigator.onLine === false || VER.busy || Date.now() - VER.at < 60000) return;
+  VER.at = Date.now();
+  try {
+    const r = await fetch(UI_BASE + 'index.html', { cache: 'no-store' }), m = r.ok && (await r.text()).match(/ui\.js\?v=(\d+)/);
+    if (m) VER.n = +m[1];
+  } catch (e) {}                                               // нет связи — спросим в следующий раз
+  if (!VER.busy) verDraw();
+}
+function verDraw(msg) {
+  let el = document.getElementById('ver-note');
+  if (VER.n <= UI_VER || (VER.hn === VER.n && Date.now() < VER.hide)) { if (el) el.remove(); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'ver-note'; document.body.appendChild(el); }
+  const h = `<div><b>Вышла новая версия сайта</b>${msg ? `<div>${msg}</div>` : ''}</div><button class="b s p" onclick="verGo(this)">Обновить</button><button class="b s" onclick="verLater(60)">Позже</button>`;
+  if (el._h !== h || msg) el.innerHTML = el._h = h;
+}
+function verLater(min) { VER.hn = VER.n; VER.hide = Date.now() + min * 60000; verDraw(); }
+// ещё не всё ушло в облако: «Проживание» и Enclosement (sbStatus), инвентаризация ключей (onVerWait)
+const verWait = () => { const s = window.sbStatus && sbStatus(); return !!(s && s.ready && (s.pushing || s.pending)) || !!(window.onVerWait && onVerWait()); };
+// набрано в поле на странице, но не сохранено; строки поиска не считаются
+const verTyped = () => [...document.querySelectorAll('textarea, input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=hidden])')]
+  .some((e) => e.offsetParent && !e.readOnly && e.id !== 'q' && e.value.trim() && e.value !== e.defaultValue && !/поиск|фамилия или номер|найти/i.test(e.placeholder));
+async function verGo(b) {
+  if (VER.busy) return;
+  if (verTyped() && !(await uiDialog({ title: 'Обновить страницу?', body: '<p>Вы что-то ввели, но не сохранили. После обновления этот текст пропадёт.</p>', ok: 'Обновить' }))) return;
+  VER.busy = true; b.disabled = true; b.textContent = 'Обновляю…';
+  let err = '';
+  try {
+    for (let i = 0; i < 100 && verWait(); i++) await new Promise((r) => setTimeout(r, 100));
+    if (verWait() || (window.CAMP_STORE && !(await CAMP_STORE.flush()))) err = 'Изменения ещё отправляются. Дождитесь «синхронизировано» и нажмите снова.';
+    else {
+      // браузер хранит файлы 10 минут; у Permanent и Kerege адреса файлов не меняются — без этого после обновления остался бы старый код
+      const L = [...document.querySelectorAll('script[src], link[rel=stylesheet]')].map((x) => x.src || x.href).filter((u) => u.startsWith(UI_BASE) && /\?v=/.test(u) && !u.endsWith('?v=' + UI_VER));
+      await Promise.all(L.map(async (u) => { if (!(await fetch(u, { cache: 'reload', signal: AbortSignal.timeout(30000) })).ok) throw 0; }));
+      if (!(await fetch(UI_BASE + 'index.html', { cache: 'no-store', signal: AbortSignal.timeout(15000) })).ok) throw 0;   // нет связи — остаёмся: страница без неё не откроется
+    }
+  } catch (e) { err = 'Нет связи. Страница осталась прежней, попробуйте позже.'; }
+  VER.busy = false;
+  if (err) return verDraw(err);
+  try { sessionStorage.setItem('adr-ver', VER.n); } catch (e) {}
+  location.reload();
+}
+// только что обновляли, а версия всё ещё прежняя (сайт GitHub не успел раздать файлы) — не показываем плашку ещё 10 минут
+try { const n = +sessionStorage.getItem('adr-ver'); if (n > UI_VER) { VER.hn = n; VER.hide = Date.now() + 600000; } sessionStorage.removeItem('adr-ver'); } catch (e) {}
+setTimeout(verCheck, 5000);
+setInterval(verCheck, 300000);
+document.addEventListener('visibilitychange', verCheck);
