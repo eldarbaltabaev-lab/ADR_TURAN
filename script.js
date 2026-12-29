@@ -622,7 +622,7 @@ const PAGES = {
   employees: ['Сотрудники', 'Все закреплённые и проживающие'],
   rating: ['Рейтинг жильцов', 'Оценки от 1 до 5 и комментарии — сохраняются и после выезда'],
   assign: ['Закрепления', 'Комнаты, закреплённые за департаментами и людьми'],
-  out: ['Выезды', 'Выезды по дате и ожидаемые заезды по ротации'],
+  out: ['Выезды', 'Выезды, ожидаемые заезды и готовность комнат'],
   book: ['Брони', 'Будущие заезды по дате'],
   keys: ['Ключи', 'Журнал выдачи ключей: кому, когда, до какого срока, кто вернул'],
   search: ['Поиск мест и овертайм', 'Свободные места на дату и продление проживания'],
@@ -934,8 +934,6 @@ function pDashboard0() {
   </div>`;
   // неготовые комнаты — списком, нажатие открывает комнату
   if (nsR.length) h += `<div class="ns-list"><span class="mu">Не готовы к заселению: <b>${nsR.length}</b></span> ${nsR.sort(roomSort).slice(0, 60).map((r) => `<button class="pill" onclick="openRoom('${r.key}')" title="${esc(uiRoomStText(r))}">${r.b}-${r.n} <span class="c ${ROOM_ST[r.st.s].c}">${ROOM_ST[r.st.s].t}</span></button>`).join('')}${nsR.length > 60 ? ` <span class="mu">и ещё ${nsR.length - 60}</span>` : ''}</div>`;
-
-  if (!pastDay()) h += rdCard();                       // скоро заезд, а комната не готова
 
   const comps = Object.keys(matrix).sort((a, b) => a.localeCompare(b, 'ru'));
   const shownB = S.dashBlk ? [S.dashBlk] : blocks;
@@ -3049,11 +3047,12 @@ async function bkCancel(ids) {
 }
 async function bkDelSel() { if (await bkCancel(new Set(BS.sel))) pBook(); }
 // ───────── СКОРО ЗАЕЗД, А КОМНАТА НЕ ГОТОВА ─────────
-// Карточка на дашборде. Своих данных нет: каждый раз считается из Enclosement (ожидающие прибытия), броней, жильцов и состояния комнат.
-// Дни — по календарю, как в приложении горничных: рабочий день после «Закрыть отчёт» уходит вперёд, а вечерние заезды ещё впереди.
-// Комната не готова, если: ремонт / неисправно / уборка, место ещё не освободили, или нет отметки «Готова» (её ставят в Enclosement,
-// в приложении горничных и здесь). Бронь без записи в Enclosement видна, только если в комнату нельзя заселить: отметки у броней нет.
-const RD = { tm: false, all: false, N: 8 };
+// «Выезды» → «Готовность к заезду». Своих данных нет: каждый раз считается из Enclosement (ожидающие прибытия), броней, жильцов и
+// состояния комнат. Здесь только смотрят: комната открывается окном, человек — в Enclosement, отметку «Готова» ставят там или
+// в приложении горничных. Дни — по календарю, как в приложении: рабочий день после «Закрыть отчёт» уходит вперёд, а вечерние
+// заезды ещё впереди. Комната не готова, если: ремонт / неисправно / уборка, место ещё не освободили или нет отметки «Готова».
+// Бронь без записи в Enclosement видна, только если в комнату нельзя заселить: отметки у броней нет.
+const RD = { tm: false };
 const rdTm = (t) => { const m = /^(\d{1,2})[:.](\d{2})/.exec(String(t || '').trim()); return m && +m[1] < 24 && +m[2] < 60 ? +m[1] * 60 + +m[2] : null; };
 // комната приезжающего: выбрана в Enclosement → держат место → закреплена по ADR → по справочнику
 function rdKey(e, asg) {
@@ -3094,11 +3093,12 @@ function rdCalc(D) {
     if (mark && !st) W.push(['', 'нет отметки «Готова»']);
     if (x.E.length) o.n++; else if (!W.length) return;
     x.t = x.E.map((e) => e.time).filter((t) => rdTm(t) != null).sort((a, b) => rdTm(a) - rdTm(b))[0] || (x.E.find((e) => e.time) || {}).time || '';   // вместо времени бывает «NIGHT SHIFT»
-    x.m = rdTm(x.t); x.W = W; x.can = (mark || (st && st.s === 'clean')) && !full && !(st && st.s !== 'clean');
+    x.m = rdTm(x.t); x.W = W;
     if (W.length) o.L.push(x);
   });
   // сначала ближайшие по времени; без времени — в конце
   o.L.sort((a, b) => (a.m ?? 9999) - (b.m ?? 9999) || roomSort(a.r, b.r));
+  o.no.sort((a, b) => (rdTm(a.e.time) ?? 9999) - (rdTm(b.e.time) ?? 9999));
   return o;
 }
 // сколько осталось до заезда (сегодня): прошло или меньше часа — красным, меньше трёх — жёлтым
@@ -3107,34 +3107,24 @@ function rdLeft(m) {
   if (d < 0) return '<span class="c r">время прошло</span>';
   return d > 180 ? '' : `<span class="c ${d <= 60 ? 'r' : 'y'}">через ${d < 60 ? d + ' мин' : Math.floor(d / 60) + ' ч' + (d % 60 ? ' ' + (d % 60) + ' мин' : '')}</span>`;
 }
-function rdCard() {
-  const c = uiIso(new Date()), A = [rdCalc(c), rdCalc(uiAddDays(c, 1))], o = A[+RD.tm];
-  if (!A.some((x) => x.n || x.L.length || x.no.length)) return (RD.h = '<div id="rd"></div>');
-  const ed = canEdit(), V = RD.all ? o.L : o.L.slice(0, RD.N), day = RD.tm ? 'завтра' : 'сегодня', eN = o.L.filter((x) => x.E.length).length;
-  const who = (x) => [...x.E.map((e) => esc(nm(e)) + (e.comp ? ` <span class="mu">${esc(e.comp)}</span>` : '')), ...x.B.map((b) => (b.co ? 'бронь компании' + (b.comp ? ' ' + esc(b.comp) : '') : esc(nm(b))) + ' <span class="c">бронь</span>')].join('<br>');
-  return (RD.h = `<div id="rd" class="card tight${o.L.length || o.no.length ? ' warn' : ''}"><div class="row" style="margin:0">
-      <b>${o.L.length ? `Скоро заезд, а комната не готова: ${o.L.length}` : o.no.length ? `Заезд ${day}: не выбрана комната — ${o.no.length}` : o.n ? `Заезд ${day}: все комнаты готовы` : `Заездов ${day} нет`}</b>
-      <span class="mu">${uiFdy(o.D).slice(0, 5)}${o.n ? ` · комнат к заезду: ${o.n}, готово: ${o.n - eN}` : ''}</span>
-      <span class="rd-t">${A.map((x, i) => `<button class="pill ro-ok${+RD.tm === i ? ' on' : ''}" onclick="RD.tm=${!!i};RD.all=false;rdDraw()">${i ? 'Завтра' : 'Сегодня'} <b>${x.L.length}</b></button>`).join('')}</span></div>
-    ${V.length ? `<div class="rd-w">${tw(['Заезд', 'Комната', 'Кто приедет', 'Почему не готова', ''], V.map((x) => `<tr><td style="white-space:nowrap"><b>${x.t ? esc(x.t) : '—'}</b> ${x.m == null || RD.tm ? '' : rdLeft(x.m)}</td>
-      <td><button class="b s" onclick="openRoom('${x.k}')">${kd(x.k)}</button></td><td>${who(x)}</td><td>${x.W.map(([k, t]) => `<span class="c ${k}">${esc(t)}</span>`).join(' ')}</td>
-      <td class="act">${ed && x.can ? `<button class="b s p" title="Комната убрана и готова к заезду" onclick="rdOk('${x.k}','${o.D}')">${ico('check', 'sm')}Готова</button>` : ''}</td></tr>`).join(''))}</div>` : ''}
-    ${o.L.length > RD.N ? `<button class="b s g ro-ok" style="margin-top:8px" onclick="RD.all=!RD.all;rdDraw()">${RD.all ? 'Свернуть' : 'Показать все: ' + o.L.length}</button>` : ''}
-    ${o.no.length ? `<div class="mu" style="margin-top:8px">Без комнаты: <b>${o.no.length}</b> — ${o.no.slice(0, 6).map((x) => esc(nm(x.e)) + (x.k ? ` (нет комнаты ${esc(kd(x.k))})` : '')).join(', ')}${o.no.length > 6 ? ' и ещё ' + (o.no.length - 6) : ''}. <a href="#" onclick="uiNav('enc');return false" style="color:inherit">Выбрать в Enclosement →</a></div>` : ''}</div>`);
+// маленькая кнопка рядом с именем: Enclosement открывается на записи этого человека (ui.js → uiEnc)
+const rdGo = (e) => `<button class="cp" type="button" title="Открыть в Enclosement: ${esc(nm(e))}" aria-label="Открыть в Enclosement: ${esc(nm(e))}" onclick="uiEnc(${+e.id})">${ico('bus', 'sm')}</button>`;
+function rdHtml() {
+  const c = uiIso(new Date()), A = [rdCalc(c), rdCalc(uiAddDays(c, 1))], o = A[+RD.tm], day = RD.tm ? 'завтра' : 'сегодня', eN = o.L.filter((x) => x.E.length).length;
+  const one = (e) => `<div>${esc(nm(e))}${rdGo(e)}${e.comp ? ` <span class="mu">${esc(e.comp)}</span>` : ''}</div>`;
+  const who = (x) => x.E.map(one).join('') + x.B.map((b) => `<div>${b.co ? 'бронь компании' + (b.comp ? ' ' + esc(b.comp) : '') : esc(nm(b))} <span class="c">бронь</span></div>`).join('');
+  const time = (t) => { const m = rdTm(t); return `<td style="white-space:nowrap"><b>${t ? esc(t) : '—'}</b> ${m == null || RD.tm ? '' : rdLeft(m)}</td>`; };
+  const msg = o.L.length ? `Скоро заезд, а комната не готова: ${o.L.length}` : o.no.length ? `Заезд ${day}: у ${o.no.length} не выбрана комната` : o.n ? `Заезд ${day}: все комнаты готовы` : `Заездов ${day} нет`;
+  return (RD.h = `<div id="arr-l"><div class="row arr-h">${A.map((x, i) => `<button class="pill ro-ok${+RD.tm === i ? ' on' : ''}" onclick="RD.tm=${!!i};rdDraw()">${i ? 'Завтра' : 'Сегодня'}, ${uiFdy(x.D).slice(0, 5)} <b>${x.L.length}</b></button>`).join('')}
+      <b>${msg}</b>${o.n ? `<span class="mu">комнат к заезду: ${o.n}, готово: ${o.n - eN}</span>` : ''}</div>
+    ${o.L.length ? tw(['Заезд', 'Комната', 'Кто приедет', 'Почему не готова'], o.L.map((x) => `<tr>${time(x.t)}<td><button class="b s ro-ok" title="Открыть комнату" onclick="openRoom('${x.k}')">${kd(x.k)}</button></td>
+      <td>${who(x)}</td><td>${x.W.map(([k, t]) => `<span class="c ${k}">${esc(t)}</span>`).join(' ')}</td></tr>`).join('')) : ''}
+    ${o.no.length ? `<div class="sec-t arr-n">Комната не выбрана: ${o.no.length}</div>` + tw(['Заезд', 'Кто приедет', 'Комната'], o.no.map((x) => `<tr>${time(x.e.time)}<td>${one(x.e)}</td><td class="mu">${x.k ? `${esc(kd(x.k))} — такой комнаты нет в базе` : 'не выбрана'}</td></tr>`).join('')) : ''}
+    ${o.L.length || o.no.length ? '' : `<div class="card empty">${ico(o.n ? 'check' : 'inbox')}<div class="big" style="color:var(--tx)">${msg}</div></div>`}</div>`);
 }
-function rdDraw() { const el = $('#rd'), was = RD.h, h = rdCard(); if (el && h !== was) el.outerHTML = h; }
-// «Готова» с дашборда: отметка у всех, кто приедет в эту комнату в этот день, и снятие «Уборки»
-function rdOk(k, D) {
-  if (!canEdit()) return toast('Режим просмотра: изменять данные нельзя');
-  const x = [...rdCalc(D).L].find((y) => y.k === k);
-  if (!x || !x.can) { rdDraw(); return toast('Комната ' + kd(k) + ': список изменился, проверьте ещё раз'); }
-  x.E.filter((e) => !e.ready).forEach((e) => { e.ready = true; delete e.rdBy; delete e.rdAt; log('Комната готова', `${nm(e)} · ${kd(k)} (прибытие ${D})`); });
-  if ((uiRoomSt(x.r) || {}).s === 'clean') setRoomSt(k, '');
-  save(); pDashboard();
-  toast('Комната ' + kd(k) + ' готова');
-}
-// «через 40 мин» стареет само: раз в минуту карточка пересчитывается (база не трогается)
-setInterval(() => { if (S.page === 'dashboard' && !document.hidden) rdDraw(); }, 60000);
+function rdDraw() { const el = document.getElementById('arr-l'), was = RD.h, h = rdHtml(); if (el && h !== was) el.outerHTML = h; }
+// «через 40 мин» стареет само: раз в минуту список пересчитывается (база не трогается)
+setInterval(() => { if (S.page === 'out' && S.outTab === 'rd' && !document.hidden) rdDraw(); }, 60000);
 // ───────── КЛЮЧИ: журнал выдачи ─────────
 // Записи — DB.keys (облако: таблица keys / permanent_keys / kerege_keys, supabase/keys.sql). Поля — в ui.js (uiKeys…).
 // «Выехал и не вернул» — при выдаче жил в городке, сейчас не живёт, ключ не сдан: красным на дашборде, в меню и здесь.
@@ -3860,9 +3850,10 @@ function fcHtml(F) {
 // две вкладки: «Выезды» — проживающие по дате выезда, «Заезды» — ожидаемые по ротации (дата выезда + дни отдыха)
 function pOut() {
   const R = rotPlan().filter((r) => r.n >= -7 && r.n <= 30);
-  const tab = /^(in|fc)$/.test(S.outTab) ? S.outTab : 'out';
-  const bar = `<div class="bar dt-bar">${[['out', 'Выезды', DB.people.length], ['in', 'Заезды', R.length], ['fc', 'Прогноз мест на 14 дней', 0]].map(([k, t, n]) => `<button class="pill ${tab === k ? 'on' : ''}" onclick="S.outTab='${k}';pOut()">${t}${n ? `<span class="n">${n}</span>` : ''}</button>`).join('')}</div>`;
+  const tab = /^(in|rd|fc)$/.test(S.outTab) ? S.outTab : 'out';
+  const bar = `<div class="bar dt-bar">${[['out', 'Выезды', DB.people.length], ['in', 'Заезды', R.length], ['rd', 'Готовность к заезду', rdCalc(uiIso(new Date())).L.length], ['fc', 'Прогноз мест на 14 дней', 0]].map(([k, t, n]) => `<button class="pill ${tab === k ? 'on' : ''}" onclick="S.outTab='${k}';pOut()">${t}${n ? `<span class="n">${n}</span>` : ''}</button>`).join('')}</div>`;
   if (tab === 'fc') return void ($('#main').innerHTML = bar + fcHtml(fcCalc()));
+  if (tab === 'rd') return void ($('#main').innerHTML = bar + rdHtml());
   if (tab === 'in') {
     $('#main').innerHTML = bar + `<div class="mu" style="margin:0 0 12px">Ожидаемый заезд = дата выезда + дни отдыха по ротации. Показаны ближайшие 30 дней и опоздавшие до 7 дней.</div>` +
       tw(['ФИО', 'Таб. №', 'Компания', 'Ротация', 'Выехал', 'Ожидается'], R.map((r) => `<tr><td><b>${esc(nm(r))}</b>${r.dept ? `<div class="sub">${esc(r.dept)}</div>` : ''}</td><td>${esc(r.emp) || '<span class="mu">—</span>'}</td><td>${esc(r.comp)}</td><td>${esc(r.rot)}</td><td>${fd(r.left)}</td><td>${rotChip(r)}</td></tr>`).join('') || noRows(6, 'Никого: ротация известна только у тех, кому её выбрали при заселении'));
