@@ -1154,7 +1154,7 @@ async function uiXMove(p) {
 // UI_VER — версия загруженного кода, то же число, что ?v=N в index.html (совпадение проверяет tests/t_ver.js). По адресу файла её
 // не узнать: страницы Permanent и Kerege всегда просят ?v=8. Последняя версия — ?v=N в index.html Турана: спрашиваем раз в 5 минут
 // и когда к вкладке вернулись. Сама страница не обновляется никогда: человек может что-то заполнять.
-const UI_VER = 113;
+const UI_VER = 114;
 const VER = { at: 0, n: 0, hide: 0, hn: 0, busy: false };      // at — когда спрашивали, n — последняя версия, hide/hn — «Позже»: до какого времени и для какой версии
 async function verCheck() {
   if (!UI_BASE || document.hidden || navigator.onLine === false || VER.busy || Date.now() - VER.at < 60000) return;

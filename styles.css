@@ -726,6 +726,7 @@ body.own { display: block; padding: 0 }
 .own-mfa-qr { width: 200px; height: 200px; background: #fff; padding: 8px; border: 1px solid var(--bd); border-radius: var(--r) }
 .own-mfa { display: flex; flex-wrap: wrap; gap: 16px; margin: 10px 0 } .own-mfa > div { flex: 1; min-width: 220px } .own-mfa code { word-break: break-all; user-select: all }
 .own-mfa input { width: 150px; height: 40px; font: inherit; font-size: 20px; letter-spacing: 4px; text-align: center; border: 1px solid var(--bd); border-radius: var(--r); background: var(--sf); color: var(--tx) }
+.own-hid { -webkit-text-security: disc } .own-shw { display: flex; gap: 6px; align-items: center } .own-bar .own-shw input { flex: none; min-width: 0; height: auto }
 .own-rs-sel { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 10px 0 } .own-rs-sel label { display: flex; gap: 6px; align-items: center }
 .own-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 16px } .own-n { background: var(--rd); color: #fff; border-radius: 9px; padding: 0 6px; font-size: 11px }
 .own-kpi { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 0 0 16px }
