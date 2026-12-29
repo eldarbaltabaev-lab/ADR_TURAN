@@ -1,4 +1,4 @@
-// Запуск набора тестов: node tests/run.js <набор> [<набор> …]
+// Запуск набора тестов: node tests/run.js <набор> [<набор> …] или node tests/run.js all — все
 // Реальные имена в наборах на реальных данных заменены метками @@N1@@ …; настоящие значения —
 // в tests/data/names.json (не в git). Нет файлов данных — такой набор пропускается.
 const fs = require('fs'), path = require('path'), Module = require('module'), cp = require('child_process');
@@ -14,7 +14,8 @@ if (one) {                                                    // дочерни�
   const m = new Module(file, module); m.filename = file; m.paths = Module._nodeModulePaths(DIR);
   m._compile(src, file);
 } else {
-  const L = process.argv.slice(2);
+  // «all» — все наборы из папки tests: новый набор попадает в автотесты GitHub сам, списка вручную нет
+  const L = process.argv.slice(2).flatMap((x) => (x !== 'all' ? [x] : fs.readdirSync(DIR).filter((f) => /\.js$/.test(f) && !/^(harness|run)\.js$/.test(f)).map((f) => f.slice(0, -3)).sort()));
   if (!L.length) { console.log('node tests/run.js <набор> …   (список: tests/README.md)'); process.exit(0); }
   // сайт для тестов: http://localhost:8765 из корня репозитория (если ещё не запущен)
   const up = () => cp.spawnSync(process.execPath, ['-e', "require('http').get('http://127.0.0.1:8765/index.html',(r)=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]).status === 0;

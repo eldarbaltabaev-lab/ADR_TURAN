@@ -20,6 +20,7 @@
       empCol: 4, col5: 'Employee Number',
       assign: [[10, 'A'], [12, 'B']],
       single: /^[BC]/i,      // блоки B и C — одноместное заселение: мест в системе 2, но «свободна» — только пустая
+      singleTx: 'B и C',
       order: ['A1', 'A2', 'A3', 'B1', 'C1', 'A4', 'A5', 'A6', 'B2', 'C2', 'A7', 'A8', 'A9', 'B3', 'C3', 'A10', 'A11', 'A12', 'B4', 'C4'],
     },
     permanent: {
@@ -27,6 +28,7 @@
       ls: 'permanent3', prefix: 'permanent_',
       sheet: /^[ABC]\d+(\.\d+)?$/i, offs: [0, 15], room: /^\d{1,3}$/,
       single: /^[BC]/i,      // блоки B и C — одноместные, как в Туране
+      singleTx: 'B и C',
       floors: false,         // этажей нет: комнаты блока делятся на 2 ровных ряда по номерам
       empCol: null, dateCol: 4, col5: 'Ключ',     // в шаблоне Перманента вместо таб. № — колонка «Ключ» (дата)
       cntCol: 6,             // «Number for total amount control»: 0 — Excel не считает место занятым
@@ -37,6 +39,8 @@
       name: 'KEREGE', title: 'Kerege Camp', mk: 'K',
       ls: 'kerege3', prefix: 'kerege_',
       sheet: /^\d[A-Z]$/i, offs: [0], room: /^\d{1,3}$/, auto: true,   // крылья и колонки — по шапке каждого листа (adrWings)
+      single: /^[124]/,      // классы блоков 1, 2 и 4 (1A–1E, 2A–2E, 4A–4F) — одноместные; 3 и 5 — обычные
+      singleTx: '1, 2 и 4',
       floors: false,
       empCol: 4, col5: 'Employee Number',
       posCol: 8,              // должность
