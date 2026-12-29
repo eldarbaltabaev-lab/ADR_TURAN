@@ -221,6 +221,7 @@ async function loadCamp() {
 }
 addEventListener('beforeunload', (e) => { if (dirty) keep(); if (dirty && !window.sbKicked) { e.preventDefault(); e.returnValue = ''; } });
 addEventListener('pagehide', () => { if (dirty) keep(); });
+window.onVerWait = () => dirty;                                  // «Обновить» (ui.js → verGo) ждёт, пока подсчёт уйдёт в облако
 addEventListener('online', () => { if (dirty) push(); });
 setInterval(() => { if (ready && !document.hidden && !busy) pull(live !== 'SUBSCRIBED').catch(() => {}); }, 60000);
 window.invFlush = async () => { await flushLog(); if (dirty) await push(); return !dirty; };   // ui.js: перед переходом на другую страницу
