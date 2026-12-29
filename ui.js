@@ -1199,7 +1199,7 @@ function verDraw(msg) {
 }
 function verLater(min) { VER.hn = VER.n; VER.hide = Date.now() + min * 60000; verDraw(); }
 // ещё не всё ушло в облако: «Проживание» и Enclosement (sbStatus), инвентаризация ключей (onVerWait)
-const verWait = () => { const s = window.sbStatus && sbStatus(); return !!(s && s.ready && (s.pushing || s.pending)) || !!(window.onVerWait && onVerWait()); };
+const verWait = () => { const s = window.sbStatus && sbStatus(); return !!(s && s.ready && (s.fresh || s.pushing || s.pending)) || !!(window.onVerWait && onVerWait()); };
 // набрано в поле на странице, но не сохранено; строки поиска не считаются
 const verTyped = () => [...document.querySelectorAll('textarea, input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=hidden])')]
   .some((e) => e.offsetParent && !e.readOnly && e.id !== 'q' && e.value.trim() && e.value !== e.defaultValue && !/поиск|фамилия или номер|найти/i.test(e.placeholder));
@@ -1209,13 +1209,15 @@ async function verGo(b) {
   VER.busy = true; b.disabled = true; b.textContent = 'Обновляю…';
   let err = '';
   try {
-    for (let i = 0; i < 100 && verWait(); i++) await new Promise((r) => setTimeout(r, 100));
-    if (verWait() || (window.CAMP_STORE && !(await CAMP_STORE.flush()))) err = 'Изменения ещё отправляются. Дождитесь «синхронизировано» и нажмите снова.';
+    const wait = 'Изменения ещё отправляются. Дождитесь «синхронизировано» и нажмите снова.';
+    const sent = async () => { for (let i = 0; i < 100 && verWait(); i++) await new Promise((r) => setTimeout(r, 100)); return !verWait() && !(window.CAMP_STORE && !(await CAMP_STORE.flush())); };
+    if (!(await sent())) err = wait;
     else {
       // браузер хранит файлы 10 минут; у Permanent и Kerege адреса файлов не меняются — без этого после обновления остался бы старый код
       const L = [...document.querySelectorAll('script[src], link[rel=stylesheet]')].map((x) => x.src || x.href).filter((u) => u.startsWith(UI_BASE) && /\?v=/.test(u) && !u.endsWith('?v=' + UI_VER));
       await Promise.all(L.map(async (u) => { if (!(await fetch(u, { cache: 'reload', signal: AbortSignal.timeout(30000) })).ok) throw 0; }));
       if (!(await fetch(UI_BASE + 'index.html', { cache: 'no-store', signal: AbortSignal.timeout(15000) })).ok) throw 0;   // нет связи — остаёмся: страница без неё не откроется
+      if (!(await sent())) err = wait;                      // что-то сохранили, пока скачивались файлы, — ждём и это
     }
   } catch (e) { err = 'Нет связи. Страница осталась прежней, попробуйте позже.'; }
   VER.busy = false;

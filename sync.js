@@ -1168,7 +1168,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
     } catch (e) {}
   };
   // состояние синхронизации этого компьютера (вкладка «Администратор» → «Сервер»)
-  window.sbStatus = () => ({ cloud: !!sb, ready, live, pushing, pushFailed, booting, dirty: lsGet(LS_DIRTY) === '1', pending: ready ? ownPending().length : 0,
+  window.sbStatus = () => ({ cloud: !!sb, ready, live, pushing, pushFailed, booting, dirty: lsGet(LS_DIRTY) === '1', fresh: needFlush, pending: ready ? ownPending().length : 0,   // fresh — только что сохранено, ещё не сверено (25 мс)
     hasTs, avail: { ...avail }, lastPushAt, lastPullAt, adminsOk, admins: Object.keys(admins) });
   // история: более ранние события из облака (страницами, от новых к старым); null — таблицы истории нет
   window.sbHistMore = async function (from, n) {
