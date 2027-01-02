@@ -290,7 +290,7 @@ function noteName(x) {
   if (W.some((w) => NOTE_LOW.test(w) || NOTE_W.test(w))) return true;
   return W.filter((w) => /^[а-яё]/.test(w) && !NAME_LOW.test(w)).length >= 2;
 }
-// «Marat Ablazimov закрепление с», «военная служба Orynbassar»: человек (латиницей) и пометка по-русски —
+// «Ivan Primerov закрепление с», «военная служба Primerov»: человек (латиницей) и пометка по-русски —
 // пометку убираем из имени. Возвращает [имя, фамилия, пометка]
 function nameSplitNote(name, sur) {
   const all = (name + ' ' + sur).split(/\s+/).filter(Boolean);
@@ -487,7 +487,7 @@ function importXlsx(f) {
                   o2 = (old[key + '|' + (name + ' ' + sur).trim().toLowerCase()] || []).find((x) => !usedP.has(x.id));
                 const kd = CAMP.dateCol != null ? fwd(xd(r[CAMP.dateCol + o])) : '';
                 const dp = dcol == null ? { dept: '' } : W.rdc ? { dept: cur.dept || '' } : deptParse(c(dcol));
-                // «Nikolay Maltsev 11/12»: дата рядом с именем — человек только заедет в этот день.
+                // «Ivan Primerov 11/12»: дата рядом с именем — человек только заедет в этот день.
                 // Сегодня или позже — бронь (место не занято жильцом), раньше — уже заехал (дата заезда)
                 // признак «заедет»: ячейка имени пустая, имя, фамилия и дата — в ячейке фамилии (в ADR такая строка не считается занятым местом).
                 // Если имя в своей ячейке — человек живёт, дата рядом с фамилией — его пометка (переезд, выезд)
@@ -749,7 +749,7 @@ function roomCard(r, res, as, withBlock) {
   return `<div class="rc ${nb == 0 ? '' : nb == 1 ? 'h' : 'f'}${ns ? ' ns' : ''}" onclick="openRoom('${r.key}')">
     <div class="t"><span>${withBlock ? r.b + '-' : ''}${r.n}${icons}</span>${ns ? uiRoomStTag(r) : `<small title="${esc(r.dept)}">${esc(r.dept)}</small>`}</div>${beds}${mvLine(r.key)}</div>`;
 }
-// в комнате, куда люди ждут переезда: «Ждут переезда: Глотов (из A8-16)»
+// в комнате, куда люди ждут переезда: «Ждут переезда: Примеров (из A1-101)»
 function mvLine(key) {
   const W = mvWait(key);
   return W.length ? `<div class="mu" style="font-size:12px;padding:6px 2px 0">${ico('right', 'sm')} Ждут переезда: ${W.map((p) => `${esc(nm(p))} (из ${esc(p.key.replace('|', '-'))})`).join(', ')}</div>` : '';
@@ -3924,7 +3924,7 @@ function pData() {
 const HS = { v: '', q: '', u: '', from: '', to: '', n: 100, more: [], off: 0, end: false, busy: false };
 function histAll() {
   const m = new Map();
-  [...uiHistNow(DB), ...HS.more].forEach((h) => { if (h && h.id && !m.has(h.id) && !uiHistHidden(h)) m.set(h.id, h); });
+  [...uiHistNow(DB), ...HS.more].forEach((h) => { if (h && h.id && !m.has(h.id) && !uiHistHidden(h)) m.set(h.id, uiHistW(h)); });
   return [...m.values()].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
 }
 const histT = (at) => { const d = new Date(at); return !at || isNaN(d) ? '—' : d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }); };
@@ -4006,7 +4006,7 @@ function rhOld(h) {
 // строки таблицы: { at, u, a, d, id, m — движение человека (или нет), k — комнаты }
 function rhRows() {
   const ev = new Map(), out = [], C = RH.c[RH.k];
-  [...uiHistFix(DB), ...HS.more, ...RH.more, ...((C && C.L) || [])].forEach((h) => { if (h && h.id && !ev.has(h.id)) ev.set(h.id, h); });
+  [...uiHistFix(DB), ...HS.more, ...RH.more, ...((C && C.L) || [])].forEach((h) => { if (h && h.id && !ev.has(h.id)) ev.set(h.id, uiHistW(h)); });
   const seen = new Map();                              // комната + человек → когда выехал: не повторять записи из rooms.last
   ev.forEach((h) => {
     const M = Array.isArray(h.mv) && h.mv.length ? h.mv : rhOld(h), has = new Set();
@@ -4413,7 +4413,7 @@ async function isoBack(id) {
 }
 // ───────── ИМПОРТ WFM (JSON): даты выезда всем проживающим ─────────
 // Каждого проживающего ищем в WFM: 1) по таб. № (свой или из справочника сотрудников);
-// 2) по ФИО — кириллица = латиница, порядок слов любой («Maira, Uteuova» = «Uteuova Maira»),
+// 2) по ФИО — кириллица = латиница, порядок слов любой («Anna, Primerova» = «Primerova Anna»),
 //    лишнее слово (отчество, второе имя) не мешает, опечатки — см. ниже.
 // Общий файл на все городки (поле camp): сначала строки своего городка, строки других — только запасной вариант.
 // Одна строка WFM достаётся только одному человеку; при равных вариантах с разными датами — не угадываем, а показываем.
@@ -5112,7 +5112,7 @@ async function admPw(e0) {
   const pw = String(ADM.pw || '').trim(); ADM.pw = '';
   if (pw.length < 8) return toast('Пароль — не короче 8 символов');
   try { await sbRpc('admin_set_password', { p_email: e, p_password: pw }); }
-  catch (x) { return alert(x.message === 'NOFN' ? 'На сервере нет функции смены пароля. Выполните supabase/admin_password.sql в Supabase → SQL Editor.' : 'Пароль не изменён: ' + x.message); }
+  catch (x) { return alert(x.message === 'NOFN' ? 'На сервере нет функции смены пароля. Выполните supabase/admin_password.sql в Supabase → SQL Editor.' : 'Пароль не изменён: ' + uiRoleW(x.message)); }
   log('Пароль', `${e}: пароль изменён разработчиком`);           // сам пароль в историю не пишется
   save();
   toast('Пароль изменён: ' + e);

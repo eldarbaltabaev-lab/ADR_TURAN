@@ -103,6 +103,21 @@ const OWN = 'chief@test.kz';
   await o.evaluate(() => ownTab('ov'));
 
   H.section('Кабинет: исправления', 'turan');
+  // записи истории, сделанные до переименования роли: на экране — «разработчик», в базе остаются как были; ФИО и комментарии не трогаем
+  const old = [['hОЛД1', 'Кабинет владельца: изменены даты', 'A1-101 Тест Владельцев: 2026-12-01 → 2026-12-09'], ['hОЛД2', 'Пароль', 'ed@test.kz: пароль изменён владельцем'], ['hОЛД3', 'Комментарий', 'ключ у владельца']];
+  await p.evaluate((L) => { L.forEach(([id, a, d], i) => DB.hist.unshift({ id, at: new Date(Date.now() - 1000 * (i + 1)).toISOString(), u: 'chief@test.kz', a, d })); save(); }, old);
+  await H.settle(p, 500);
+  t = await p.evaluate(() => { S.dt = 'hist'; go('data'); return document.querySelector('#hist-l').innerText; });
+  H.check('старая запись на сайте: «Кабинет разработчика: изменены даты», «изменён разработчиком»', /Кабинет разработчика: изменены даты/.test(t) && /пароль изменён разработчиком/.test(t) && !/Кабинет владельца|изменён владельцем/.test(t), t.slice(0, 400));
+  H.check('фамилия и комментарий со словом «владелец» не изменены', /Тест Владельцев/.test(t) && /ключ у владельца/.test(t));
+  H.check('в базе старая запись прежняя', srv.tbl('hist').get('hОЛД1').data.a === 'Кабинет владельца: изменены даты' && (await p.evaluate(() => DB.hist.find((h) => h.id === 'hОЛД1').a)) === 'Кабинет владельца: изменены даты');
+  await o.evaluate(() => ownRun()); await o.waitForFunction(() => OWN.at && !OWN.busy); await o.evaluate(() => ownTab('act'));
+  t = await o.evaluate(() => document.querySelector('#own-at').innerText);
+  H.check('и в кабинете: «Действия»', /Кабинет разработчика: изменены даты/.test(t) && /пароль изменён разработчиком/.test(t) && /ключ у владельца/.test(t) && !/Кабинет владельца/.test(t), t.slice(0, 300));
+  // отказ базы приходит со старым словом
+  t = await o.evaluate(() => { const r = mockSb.rpc; mockSb.rpc = async (fn, a) => (fn === 'owner_kick' ? { data: null, error: { message: 'Входы владельца так не завершаются' } } : r(fn, a)); return ownKick(encodeURIComponent('ed@test.kz')).then(() => { mockSb.rpc = r; return document.querySelector('#toast').textContent; }); });
+  H.check('ответ базы показан с новым названием', /Входы разработчика так не завершаются/.test(t), t);
+  await o.evaluate(() => ownTab('ov'));
   // исправить даты
   const bad = await p.evaluate(() => DB.people[7].id);
   await o.evaluate(() => { const r = [...document.querySelectorAll('.own-c-turan .ctl-r')].find((x) => /Неверные даты/.test(x.textContent)); r.querySelector('.ctl-f button').click(); });

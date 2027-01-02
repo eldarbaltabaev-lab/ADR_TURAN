@@ -44,11 +44,11 @@ function parseFio(raw) {
     return { sur: trWord(t[0]), name: trJoin(t.slice(1)) };
   }
   if (n >= 4 && TR_PART.includes(f[1])) {
-    // «Мамуч оглы Шариф Омарович»
+    // «Примеров оглы Иван Петрович»
     return { sur: trJoin([t[0], t[1]]), name: trWord(t[2]) };
   }
   if (n >= 4 && TR_PART.includes(f[n - 1])) {
-    // «… Тулкун Уғли»
+    // «… Петрович Уғли»
     return { sur: trWord(t[0]), name: trJoin(t.slice(1, n - 2)) };
   }
   if (n >= 3) {
@@ -182,8 +182,8 @@ function importTravel(file) {
   
   rd.readAsArrayBuffer(file);
 }
-// ФИО как в ADR: Travel пишет имена по-русски, сайт переводит их в латиницу сам («Yerasyl Kasymov»), а в ADR
-// человек записан иначе («Yerassyl Kassymov»). Ищем по таб. №, иначе по фамилии и имени (латиница / кириллица,
+// ФИО как в ADR: Travel пишет имена по-русски, сайт переводит их в латиницу сам («Yerasyl Tesymov»), а в ADR
+// человек записан иначе («Yerassyl Tessymov»). Ищем по таб. №, иначе по фамилии и имени (латиница / кириллица,
 // двойные буквы, kh/h и т.п. сводятся) среди жильцов и закреплений ADR всех городков и справочника —
 // и берём написание из ADR. Тёзок с разными таб. № не угадываем.
 function trAdr(recs, otherDB) {

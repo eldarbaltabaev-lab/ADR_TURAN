@@ -11,7 +11,7 @@ const seed = () => {
   DB.people = []; for (let i = 0; i < 2200; i++) { const [n, s] = nameOf(); DB.people.push({ id: 100000 + i, key: keys[i % keys.length], name: n, sur: s, emp: String(50000 + i), comp: 'CO' + (i % 40), in: '2026-12-01', out: '2099-12-2' + (i % 10) }); }
   DB.assign = []; for (let i = 0; i < 4000; i++) { const [n, s] = nameOf(); DB.assign.push({ id: 200000 + i, key: keys[i % keys.length], name: n, sur: s, emp: String(60000 + i), shift: i % 2 ? 'A' : 'B' }); }
   DB.staff = []; for (let i = 0; i < 16000; i++) { const [n, s] = nameOf(); DB.staff.push({ e: String(70000 + i), n, s, c: 'CO' + (i % 40), f: n + ' ' + s }); }
-  DB.staff.push({ e: '999777', n: 'Yerassyl', s: 'Kassymov', c: 'KAL', f: 'Yerassyl Kassymov' });
+  DB.staff.push({ e: '999777', n: 'Yerassyl', s: 'Tessymov', c: 'KAL', f: 'Yerassyl Tessymov' });
   const L = []; for (let i = 0; i < 16000; i++) { const [n, s] = nameOf(); L.push([String(90000 + i), n, s, 'CO' + (i % 40), 'D', n + ' ' + s]); }
   ACT = { v: 'x', at: '', by: '', file: '', n: L.length, L }; ACT_IX = null;
   save();
@@ -22,15 +22,15 @@ const seed = () => {
   const p = await H.open(C, 'turan', 'index', 'dashboard', 'ed@test.kz');
   await p.evaluate(seed);
   const T = await p.evaluate(() => { const t = (q) => { const a = performance.now(); const L = nameSearch(q); return [performance.now() - a, L.slice(0, 3).map((x) => x.sur)]; };
-    return { first: t('kasymov'), again: t('kasimov erasil'), third: t('sur'), n: nameSources().length }; });
+    return { first: t('tesymov'), again: t('tesimov erasil'), third: t('sur'), n: nameSources().length }; });
   H.check(`источников для поиска > 25 тыс. (${T.n})`, T.n > 25000);
   H.check(`первый поиск < 3 с (${T.first[0].toFixed(0)} мс; было 6–8 с)`, T.first[0] < 3000);
   H.check(`следующие поиски < 600 мс (${T.again[0].toFixed(0)} / ${T.third[0].toFixed(0)} мс)`, T.again[0] < 600 && T.third[0] < 600);
-  H.check('находит с опечатками: «kasimov erasil» → Kassymov', T.again[1][0] === 'Kassymov', T.again[1]);
+  H.check('находит с опечатками: «tesimov erasil» → Tessymov', T.again[1][0] === 'Tessymov', T.again[1]);
   // после изменения данных — новый человек находится (кэш сбрасывается)
   const nw = await p.evaluate(() => { DB.people.push({ id: 999999, key: 'A1|101', name: 'Zarina', sur: 'Novaya', emp: '12121', comp: 'KAL', in: '2026-12-13', out: '2026-12-30' }); save(); return nameSearch('novaya').map((x) => x.sur + ':' + x.src); });
   H.check('после сохранения новый жилец сразу находится', nw[0] === 'Novaya:live', nw);
-  const tb = await p.evaluate(() => { S.page = 'board'; S.q = 'kassymov'; const a = performance.now(); board(); return [performance.now() - a, /Kassymov/.test($('#main').textContent)]; });
+  const tb = await p.evaluate(() => { S.page = 'board'; S.q = 'tessymov'; const a = performance.now(); board(); return [performance.now() - a, /Tessymov/.test($('#main').textContent)]; });
   H.check(`поиск в шапке: < 1 с и находит (${tb[0].toFixed(0)} мс)`, tb[0] < 1000 && tb[1]);
   const ac = await p.evaluate(() => { const a = performance.now(); DB.assign.forEach((x) => asgComp(x)); return performance.now() - a; });
   H.check(`компания закрепления для 4000 записей < 500 мс (${ac.toFixed(0)} мс; было ~6 с)`, ac < 500);

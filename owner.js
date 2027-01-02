@@ -40,7 +40,12 @@
   const timeout = (p, ms) => Promise.race([p, new Promise((_, r) => setTimeout(() => r(new Error('сервер не ответил за ' + ms / 1000 + ' с')), ms))]);
   const missingT = (e) => /relation|does not exist|PGRST205|schema cache/i.test((e && e.message) || '');
   const missingF = (e) => /does not exist|PGRST202|Could not find the function/i.test((e && e.message) || '');
-  function toast(t) { const el = $('#toast'); if (!el) return; el.textContent = t; el.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => (el.style.display = 'none'), 3500); }
+  // то же, что uiRoleW и uiHistW в ui.js (кабинет его не подключает): база и старые записи истории называют роль «владелец»,
+  // показываем «разработчик»; сами записи не меняются
+  const roleW = (s) => String(s == null ? '' : s).replace(/(в)ладел(?:ец|ьц(ем|а|у))/gi, (m, v, e) => (v === 'В' ? 'Р' : 'р') + 'азработчик' + (e === 'ем' ? 'ом' : e || ''));
+  const HIST_ROLE = /^(Пароль|Вход по телефону|Отчёты (за|раз)морожены|Входы завершены)$/;
+  const histW = (h) => (/^Кабинет владельца/.test(h.a || '') ? { ...h, a: roleW(h.a) } : HIST_ROLE.test(h.a || '') && /владел/i.test(h.d || '') ? { ...h, d: roleW(h.d) } : h);
+  function toast(t) { const el = $('#toast'); if (!el) return; el.textContent = roleW(t); el.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => (el.style.display = 'none'), 3500); }
 
   async function fetchAll(t, cols = 'id,data') {
     let all = [];
@@ -104,6 +109,7 @@
       D.hist = (data || []).map((r) => r.data).filter((h) => h && h.id);
     } catch (e) {}
     if (!D.hist.length && D.kv.hist && Array.isArray(D.kv.hist.v)) D.hist = D.kv.hist.v.slice().sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    D.hist = D.hist.map(histW);
     D.today = (D.kv.repDay && D.kv.repDay.v && D.kv.repDay.v.d) || iso(new Date());
     return D;
   }
@@ -226,7 +232,7 @@
   // сервер изнутри (supabase/owner.sql → owner_server): база, таблицы, индексы, запросы, подключения, сеансы входа
   async function loadSv() {
     try { const { data, error } = await sb.rpc('owner_server'); if (error) throw error; return data || {}; }
-    catch (e) { return { err: missingF(e) ? 'NOFN' : e.message || 'ошибка' }; }
+    catch (e) { return { err: missingF(e) ? 'NOFN' : roleW(e.message) || 'ошибка' }; }
   }
   async function loadSys(id) {
     try { const { data, error } = await sb.from('sys').select('id,data,updated_at').eq('id', id); if (error) throw error; return { v: (data && data[0] && data[0].data) || null }; }
@@ -774,7 +780,7 @@
       }
     } catch (e) {
       R.busy = ''; R.diff = null;
-      R.err = done ? `Восстановлено не всё: ${done} из ${D.n}. ${e.message}. Нажмите «Сравнить» и «Восстановить» ещё раз — продолжится с того же места.` : 'Данные не изменены: ' + e.message;
+      R.err = done ? `Восстановлено не всё: ${done} из ${D.n}. ${roleW(e.message)}. Нажмите «Сравнить» и «Восстановить» ещё раз — продолжится с того же места.` : 'Данные не изменены: ' + roleW(e.message);
       return draw();
     }
     for (const c of CAMPS.filter((x) => R.sel[x.id])) await hist(c, 'Восстановление из полной копии', `данные на ${fdt(R.at)}, файл ${R.name}`);

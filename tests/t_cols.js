@@ -16,7 +16,7 @@ const H = require('./harness'), fs = require('fs'); const U = H.DATA;
     await adr(p, f); const t = await st(p);
     H.check('C3, комната 1: департамент из «Administrator Reception», вахты А/В на своих местах', /SULPHIDE/i.test(t.c3.d) && t.c3.A.includes('Darkhan @@N16@@') && t.c3.B.includes('@@N18@@ @@N13@@'), JSON.stringify(t.c3));
     H.check('B1, комната 26: колонка «Company» не читается как вахта', t.b1.A.includes('Sergey @@N14@@') && t.b1.B.includes('Sergey @@N9@@'), JSON.stringify(t.b1));
-    H.check('A1 и A13 (обычный порядок колонок) — как раньше', t.a1.A.includes('Aigerim Temirbekova') && t.a13.A.includes('@@N17@@ @@N12@@') && t.a13.B.includes('Galina @@N15@@'), JSON.stringify([t.a1, t.a13]));
+    H.check('A1 и A13 (обычный порядок колонок) — как раньше', t.a1.A.includes('@@N37@@') && t.a13.A.includes('@@N17@@ @@N12@@') && t.a13.B.includes('Galina @@N15@@'), JSON.stringify([t.a1, t.a13]));
     H.check('в закреплениях нет департаментов и компаний вместо имён', t.nbad === 0, JSON.stringify(t.bad));
     H.check('у комнат блоков C есть департамент', t.cDept > t.cRooms * 0.3, t.cDept + '/' + t.cRooms);
     if (lbl === '11.12') {

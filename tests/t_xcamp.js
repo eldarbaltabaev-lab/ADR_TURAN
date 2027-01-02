@@ -4,7 +4,7 @@ H.XMV = true;
 (async () => { H.makePages(); const b = await H.launch(); const srv = new H.Server(); const errs = [];
   const now = srv.now();
   const kp = (id, name, sur, emp, key) => srv.tbl('kerege_people').set(id, { id, data: { id: +id, key, name, sur, emp, comp: 'ТОО Тест', dept: 'Бурение', in: '2026-12-01', out: '2026-12-30' }, updated_at: now });
-  kp('5001', 'Пётр', 'Переездов', '777', 'A|12'); kp('5002', 'Ольга', 'Безномерова', '', 'A|14'); kp('5003', 'Иван', 'Другой', '888', 'A|15'); kp('5004', 'Dilnaz', 'Azamatova', '', 'A|24');
+  kp('5001', 'Пётр', 'Переездов', '777', 'A|12'); kp('5002', 'Ольга', 'Безномерова', '', 'A|14'); kp('5003', 'Иван', 'Другой', '888', 'A|15'); kp('5004', 'Dilnaz', 'Marsova', '', 'A|24');
   srv.tbl('permanent_people').set('6001', { id: '6001', data: { id: 6001, key: 'B1|204', name: 'Пётр', sur: 'Переездов', emp: '0777' }, updated_at: now });
   H.section('Поиск по трём городкам', 'turan');
   const C1 = await H.computer(b, srv, 'A');
@@ -20,7 +20,7 @@ H.XMV = true;
   await p.evaluate(() => { XC.L = null; }); await p.fill('#q', 'д'); await p.fill('#q', 'ди'); await p.fill('#q', 'диль');
   await H.settle(p, 1500);
   t = await p.evaluate(() => $('#main').textContent);
-  H.check('печать по буквам: «диль» находит Dilnaz в Kerege, без зависшего «Ищем…»', /Dilnaz Azamatova/.test(t) && !/Ищем в других/.test(t), t.slice(0, 200));
+  H.check('печать по буквам: «диль» находит Dilnaz в Kerege, без зависшего «Ищем…»', /Dilnaz Marsova/.test(t) && !/Ищем в других/.test(t), t.slice(0, 200));
   await p.fill('#q', ''); await H.settle(p, 200);
 
   H.section('Умный поиск в комнате находит жильцов других городков', 'turan');
@@ -67,9 +67,9 @@ H.XMV = true;
 
   // кириллица при заселении, латиница в другом городке
   const free4 = await p.evaluate(() => Object.keys(DB.rooms).find((k) => !DB.people.some((x) => x.key === k) && !uiRoomSt(DB.rooms[k])));
-  await p.evaluate((k) => { openRoom(k, 'in'); $('#fn').value = 'Дильназ'; $('#fu').value = 'Азаматова'; doIn(k); }, free4);
+  await p.evaluate((k) => { openRoom(k, 'in'); $('#fn').value = 'Дильназ'; $('#fu').value = 'Марсова'; doIn(k); }, free4);
   const d4 = await H.dlg(p, true); await H.settle(p, 1000);
-  H.check('Дильназ Азаматова (кириллица) = Dilnaz Azamatova в Kerege — окно и сообщение', /A-24/.test(d4) && srv.dump('msgs').some((m) => /A-24/.test(m.text) && m.to === 'camp:kerege'), d4);
+  H.check('Дильназ Марсова (кириллица) = Dilnaz Marsova в Kerege — окно и сообщение', /A-24/.test(d4) && srv.dump('msgs').some((m) => /A-24/.test(m.text) && m.to === 'camp:kerege'), d4);
   H.section('Прибытие через Enclosement', 'turan');
   const e = await H.open(C1, 'turan', 'enclosement', '', 'ed@test.kz'); e.on('pageerror', (x) => errs.push('E:' + x.message));
   await H.settle(e, 800);
@@ -99,7 +99,7 @@ H.XMV = true;
   t = await p.evaluate(() => $('#main').textContent);
   H.check('в поиске пометка «и здесь» — числится в двух местах', /и здесь/.test(t), t.slice(0, 200));
   // кто живёт сейчас — не дублируется в «Не проживают сейчас» (например, из рейтинга)
-  t = await p.evaluate(() => { const x = DB.people.find((y) => y.sur === 'Азаматова'); rtSet(DB, x, { s: 5 }); DB.people.push({ ...x, id: 77001, name: 'Dilnaz', sur: 'Azamatova', key: x.key }); DB.people = DB.people.filter((y) => y.id !== x.id); return nameSearch('азаматова').map((y) => y.src); });
+  t = await p.evaluate(() => { const x = DB.people.find((y) => y.sur === 'Марсова'); rtSet(DB, x, { s: 5 }); DB.people.push({ ...x, id: 77001, name: 'Dilnaz', sur: 'Marsova', key: x.key }); DB.people = DB.people.filter((y) => y.id !== x.id); return nameSearch('марсова').map((y) => y.src); });
   H.check('живёт и есть в рейтинге — только «Проживают», без «был в лагере (рейтинг)»', t.length === 1 && t[0] === 'live', JSON.stringify(t));
   await p.evaluate(() => closeM()); await H.settle(p, 300); await p.setViewportSize({ width: 1280, height: 700 }); await p.screenshot({ path: __dirname + '/out/Поиск_городки.png' });
   H.section('Сброс поиска', 'turan');
