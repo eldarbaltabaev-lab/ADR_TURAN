@@ -31,7 +31,7 @@ const CDN = 'https://cdnjs.cloudflare.com/ajax/libs/', X = 'lib/xlsx-0.20.3.full
     H.check(`${camp}/${kind}: ${how} — взята своя библиотека`, v === '0.20.3' && n.cdn > 0 && n.x === 1, v + ' ' + JSON.stringify(n));
     const r = await imp(p); H.check(`${camp}/${kind}: импорт файла работает`, r.n === 1 && r.s === 'Pribyl', JSON.stringify(r));
     const [d] = await Promise.all([p.waitForEvent('download', { timeout: 8000 }).catch(() => null), p.evaluate(() => reportPlain())]); H.check(`${camp}/${kind}: простая выгрузка работает`, !!d && /^enclosement_/.test(d.suggestedFilename()));
-    let l = await libs(p); H.check(`${camp}/${kind}: владелец увидит это в журнале ошибок`, l.length === 1 && /запасная/.test(l[0]), l.join());
+    let l = await libs(p); H.check(`${camp}/${kind}: разработчик увидит это в журнале ошибок`, l.length === 1 && /запасная/.test(l[0]), l.join());
     H.check(`${camp}/${kind}: работающего не отвлекаем — всё работает`, !(await p.$('#st-note.st-warn')));
     await p.reload(); await p.waitForFunction(() => typeof uiErrs === 'function' && window.XLSX); l = await libs(p); H.check(`${camp}/${kind}: открыли ещё раз — второй записи в журнале нет`, l.length === 1, l.length);
     await C.close(); }));

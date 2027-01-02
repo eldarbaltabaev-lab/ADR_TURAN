@@ -1,11 +1,11 @@
-// Заморозка отчётов (кабинет владельца → «Управление»): пока проект не согласован, во всех городках нельзя
+// Заморозка отчётов (кабинет разработчика → «Управление»): пока проект не согласован, во всех городках нельзя
 // закрыть отчёт и выгрузить отчёты ADR/Enclosement, рабочий день — по календарю. Разморозка — работа с сегодняшнего дня.
 // Вымышленные данные.
 const H = require('./harness');
 const OWN = 'chief@test.kz';
 (async () => { H.makePages(); const b = await H.launch(); const srv = new H.Server(); const errs = [];
   const now = srv.now();
-  srv.tbl('owner').set(OWN, { id: OWN, data: { name: 'Владелец' }, updated_at: now });
+  srv.tbl('owner').set(OWN, { id: OWN, data: { name: 'Разработчик' }, updated_at: now });
   srv.tbl('admins').set('boss@test.kz', { id: 'boss@test.kz', data: { name: 'Админ' }, updated_at: now });
   srv.rpcs = { owner_server: () => ({}), owner_stats: () => ({}) };
   const C = await H.computer(b, srv, 'A');
@@ -20,7 +20,7 @@ const OWN = 'chief@test.kz';
   let t = await p.evaluate(() => [today(), !!document.querySelector('#main button[onclick="closeReport()"]'), uiFrozen()].join('|'));
   H.check('рабочий день из отчёта, кнопка «Закрыть отчёт» есть', t === old + '|true|false', t);
 
-  H.section('Владелец замораживает отчёты', 'turan');
+  H.section('Разработчик замораживает отчёты', 'turan');
   const E = await H.computer(b, srv, 'C');
   const o = await E.newPage(); o.on('pageerror', (e) => errs.push(e.message)); o.on('dialog', (d) => d.accept());
   await o.goto('http://localhost:8765/_t/owner.html'); await o.waitForFunction(() => window.__own);

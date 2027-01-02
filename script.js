@@ -784,7 +784,7 @@ function dayBar() {
     <span class="mu">${uiDayRange(d)}</span>
     ${D ? `<span class="c y">Данные на ${uiHm(uiCut(D))} — заехавшие позже не учтены</span><button class="b s ro-ok" onclick="setDay('')">Сегодня</button>`
       : ahead ? `<span class="c r" title="Отчёт закрывали несколько раз подряд — рабочий день ушёл вперёд">Рабочий день ${uiFdy(T).slice(0, 5)} — впереди календаря (сегодня ${uiFdy(cal).slice(0, 5)})</span>${window.sbRole === 'viewer' ? '' : `<button class="b s p" onclick="repDayFix()">Исправить рабочий день</button>`}`
-      : FZ ? `<span class="c y fz-chip" title="Владелец заморозил отчёты: «Закрыть отчёт» и выгрузка ADR недоступны, рабочий день — по календарю">Отчёты заморожены</span>`
+      : FZ ? `<span class="c y fz-chip" title="Разработчик заморозил отчёты: «Закрыть отчёт» и выгрузка ADR недоступны, рабочий день — по календарю">Отчёты заморожены</span>`
       : lag ? `<span class="c r" title="Рабочий день меняется кнопкой «Закрыть отчёт»">Отчёт за ${uiFdy(T).slice(0, 5)} не закрыт — по часам уже ${uiFdy(lag).slice(0, 5)}</span>`
       : `<span class="c g">текущий</span>`}
     ${!D && !ahead && !FZ && window.sbIsAdmin ? `<button class="b g s ic" title="Изменить рабочий день вручную" onclick="repDayFix()">${ico('edit', 'sm')}</button>` : ''}
@@ -4838,7 +4838,7 @@ function usersCard() {
   const R = DB.roles || {}, L = Object.entries(R).filter(([e]) => !isAdm(e)).sort((a, b) => a[0].localeCompare(b[0])), A = admList(), can = usrCan();
   return `<div class="card edit"><h4>${ico('shield', 'sm')}Пользователи и доступ ${uiTip('Пока список пуст — у всех полный доступ. Когда он заполнен, аккаунты, которых в нём нет, этот городок не видят. «Только просмотр» — видит этот городок, оставляет комментарии к комнатам и пишет сообщения, но ничего не меняет. «Просмотр всех трёх городков» — то же во всех трёх. Имя из списка показывается в истории изменений («Кто»). Администратор назначается только в Supabase и с сайта не меняется.')}</h4>
     <div class="mu" style="margin-bottom:6px">Каждый видит только те городки, в списках которых он есть.</div>
-    <div class="mu">Вы вошли как <b>${esc(me())}</b>${window.sbIsOwner ? ' · владелец' : window.sbIsAdmin ? ' · администратор' : ''}.</div>
+    <div class="mu">Вы вошли как <b>${esc(me())}</b>${window.sbIsOwner ? ' · разработчик' : window.sbIsAdmin ? ' · администратор' : ''}.</div>
     ${A.length ? `<div class="lst" style="margin-top:12px">${A.map(([e, u]) => `<div class="it"><div style="flex:1;min-width:180px"><b>${esc(u.name || e)}</b><div class="mu">${esc(e)}${e === me() ? ' · это вы' : ''}</div></div>
       <span class="adm-lock" title="Меняется только в Supabase">${ico('shield', 'sm')}Администратор</span></div>`).join('')}</div>` : ''}
     ${L.length ? `<div class="lst" style="margin-top:12px">${L.map(([e, u]) => `<div class="it"><div style="flex:1;min-width:130px"><b>${esc(u.name || e)}</b><div class="mu">${esc(e)}${e === me() ? ' · это вы' : ''}</div></div>
@@ -5101,7 +5101,7 @@ const pwGen = () => { const A = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwx
 async function admPw(e0) {
   const e = decodeURIComponent(e0);
   if (!window.sbIsAdmin) return;
-  if (!window.sbIsOwner) return toast('Пароли меняет только владелец');
+  if (!window.sbIsOwner) return toast('Пароли меняет только разработчик');
   ADM.pw = pwGen();
   const ok = await uiDialog({ title: 'Новый пароль', ok: 'Сменить пароль',
     body: `<p>Аккаунт <b>${esc(e)}</b>${userName(e) !== e ? ' · ' + esc(userName(e)) : ''}.</p>
@@ -5113,7 +5113,7 @@ async function admPw(e0) {
   if (pw.length < 8) return toast('Пароль — не короче 8 символов');
   try { await sbRpc('admin_set_password', { p_email: e, p_password: pw }); }
   catch (x) { return alert(x.message === 'NOFN' ? 'На сервере нет функции смены пароля. Выполните supabase/admin_password.sql в Supabase → SQL Editor.' : 'Пароль не изменён: ' + x.message); }
-  log('Пароль', `${e}: пароль изменён владельцем`);           // сам пароль в историю не пишется
+  log('Пароль', `${e}: пароль изменён разработчиком`);           // сам пароль в историю не пишется
   save();
   toast('Пароль изменён: ' + e);
 }
@@ -5158,8 +5158,8 @@ function admAccCard() {
     : !L ? '<div class="mu">Загрузка…</div>'
     : `<table class="adm-t"><tr><th>Почта (логин)</th><th>Имя</th><th>Последний вход</th><th></th></tr>${L.map((u) => { const e = String(u.email || '').toLowerCase(), a = isAdm(e), lock = !window.sbIsOwner;
         return `<tr><td>${esc(e)}${a ? ` <span class="adm-lock">${ico('shield', 'sm')}администратор</span>` : ''}</td><td>${esc(userName(e) !== e ? userName(e) : '')}</td><td>${dt(u.last_sign_in_at)}</td>
-        <td>${lock ? '<span class="mu">меняет владелец</span>' : `<button class="b s ro-ok" onclick="admPw('${encodeURIComponent(e)}')">${ico('shield', 'sm')}Сменить пароль</button>`}</td></tr>`; }).join('')}</table>`;
-  return `<div class="card"><h4>${ico('shield', 'sm')}Аккаунты и пароли ${uiTip('Все аккаунты входа (Supabase → Authentication → Users). «Сменить пароль» — новый пароль без писем на почту: почта-логин может быть и несуществующей. Менять пароли может только владелец системы. Посмотреть старый пароль нельзя никому — его можно только заменить.')}</h4>${body}</div>`;
+        <td>${lock ? '<span class="mu">меняет разработчик</span>' : `<button class="b s ro-ok" onclick="admPw('${encodeURIComponent(e)}')">${ico('shield', 'sm')}Сменить пароль</button>`}</td></tr>`; }).join('')}</table>`;
+  return `<div class="card"><h4>${ico('shield', 'sm')}Аккаунты и пароли ${uiTip('Все аккаунты входа (Supabase → Authentication → Users). «Сменить пароль» — новый пароль без писем на почту: почта-логин может быть и несуществующей. Менять пароли может только разработчик системы. Посмотреть старый пароль нельзя никому — его можно только заменить.')}</h4>${body}</div>`;
 }
 // ───────── АДМИНИСТРАТОР: «Сводка» и «Койко-дни» ─────────
 // Источник — краткие сводки дней (backups.stat), которые сохраняются при каждом «Закрыть отчёт».
@@ -5718,5 +5718,5 @@ CAMP_STORE.ready.then(() => {
 // адрес сменили вручную или кнопками «Назад» / «Вперёд» (записи истории от pushState приходят как popstate)
 const onAddr = () => { const h = location.hash.slice(1); if (h && h !== S.page) go(h); };
 window.addEventListener('hashchange', onAddr); window.addEventListener('popstate', onAddr);
-// заморозка отчётов изменилась (кабинет владельца → sync.js): рабочий день мог смениться — перерисовать
+// заморозка отчётов изменилась (кабинет разработчика → sync.js): рабочий день мог смениться — перерисовать
 window.onFreeze = () => { if (typeof DB !== 'undefined' && DB) { S.day = ''; go(S.page); } };

@@ -1,4 +1,4 @@
-// Вход владельца по коду с телефона: НАСТОЯЩАЯ библиотека supabase-js (lib/) против поддельного сервера входа.
+// Вход разработчика по коду с телефона: НАСТОЯЩАЯ библиотека supabase-js (lib/) против поддельного сервера входа.
 // Подключение телефона в кабинете, запрос кода в кабинете и на сайте, неверный код, остальных не касается,
 // вкладка без кода не принимает пустой ответ базы за «всё удалено». Плюс версии библиотек. Вымышленные данные.
 const H = require('./harness');
@@ -60,7 +60,7 @@ const OWN = 'chief@test.kz', ED = 'ed@test.kz', CODE = '123456';
 
   H.section('Телефон не подключён', 'turan');
   await enter(p, OWN); await p.waitForFunction(() => !document.getElementById('sb-login') && DB.people.length === 1);
-  H.check('владелец входит только по паролю, данные загружены', true);
+  H.check('разработчик входит только по паролю, данные загружены', true);
   A.gate = false;
   let o = await page(C1, 'owner.html'); await o.waitForFunction(() => window.OWN && OWN.at && !OWN.busy && OWN.mfa); await o.evaluate(() => ownTab('ctl'));
   t = await o.evaluate(() => document.querySelector('.own-mfac').textContent);
@@ -101,7 +101,7 @@ const OWN = 'chief@test.kz', ED = 'ed@test.kz', CODE = '123456';
   const C4 = await H.computer(b, srv, 'D'); await api(C4);
   p = await page(C4, 'turan_index.html'); await p.waitForSelector('#sb-e'); await enter(p, ED); await p.waitForFunction(() => !document.getElementById('sb-login') && DB.people.length === 1);
   H.check('обычный пользователь входит по паролю, код не просят', true);
-  // вкладка владельца открыта по паролю ДО подключения телефона: база перестаёт отдавать данные
+  // вкладка разработчика открыта по паролю ДО подключения телефона: база перестаёт отдавать данные
   const C5 = await H.computer(b, srv, 'E'); await api(C5); const F = A.f; A.f = {};
   p = await page(C5, 'turan_index.html'); await p.waitForSelector('#sb-e'); await enter(p, OWN); await p.waitForFunction(() => !document.getElementById('sb-login') && DB.people.length === 1);
   A.f = F; A.reqs.length = 0;                 // считаем только вкладку без кода (aal1): другой пользователь рядом сохраняет своё
@@ -114,7 +114,7 @@ const OWN = 'chief@test.kz', ED = 'ed@test.kz', CODE = '123456';
   H.section('Отключение', 'turan');
   await o.evaluate(() => ownTab('ctl')); await o.waitForFunction(() => /Отключить/.test(document.querySelector('.own-mfac').textContent));
   await o.click('.own-mfac .own-li button'); await o.waitForFunction(() => /Не подключён/.test(document.querySelector('.own-mfac').textContent));
-  H.check('владелец может отключить телефон', !verified(OWN));
+  H.check('разработчик может отключить телефон', !verified(OWN));
   H.check('нет ошибок JS', errs.length === 0, errs.join(' | '));
   console.log(`\nИтого: ${H.R.ok} ok / ${H.R.fail} fail`); await b.close(); process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

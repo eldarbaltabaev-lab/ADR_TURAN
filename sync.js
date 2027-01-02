@@ -44,8 +44,8 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
   // Как только он заполнен, аккаунты, которых в нём нет, получают только просмотр.
   // Администратор — почта в таблице admins (supabase/admin_role.sql). Её видят все, а меняют только в Supabase (SQL Editor):
   // с сайта её не изменить никому. Администратор — полный доступ во всех городках и вкладка «Администратор».
-  // Владелец (supabase/owner.sql) — выше администратора: все права администратора и отдельный кабинет owner.html.
-  // Таблицу owner читает только сам владелец — остальные не знают, кто он.
+  // Разработчик (supabase/owner.sql) — выше администратора: все права администратора и отдельный кабинет owner.html.
+  // Таблицу owner читает только сам разработчик — остальные не знают, кто он.
   let admins = {}, adminsOk = false, owner = false;
   async function loadAdmins() {
     try {
@@ -196,7 +196,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
       err: /CHANNEL_ERROR|TIMED_OUT|CLOSED/.test(msg || '') ? '⚠ связь с облаком прервалась — переподключаюсь; изменения сохраняются на этом компьютере' : '⚠ нет связи с облаком — изменения сохраняются на этом компьютере и уйдут сами, когда связь вернётся' }[state];
     b.title = state === 'err' && msg ? 'Причина: ' + msg : '';
     b.style.color = state === 'err' ? 'var(--rd,#f75f5f)' : state === 'ok' ? 'var(--gr,#3ecf8e)' : 'var(--mu,#7d8590)';
-    b.innerHTML = t + (window.sbIsOwner ? ` · <a href="${SB_ASSETS}owner.html" target="_blank" style="color:inherit">кабинет владельца</a>` : '') + ' · <a href="#" style="color:inherit" onclick="sbLogout();return false">выйти</a>';
+    b.innerHTML = t + (window.sbIsOwner ? ` · <a href="${SB_ASSETS}owner.html" target="_blank" style="color:inherit">кабинет разработчика</a>` : '') + ' · <a href="#" style="color:inherit" onclick="sbLogout();return false">выйти</a>';
     if (msg && state === 'err') console.warn('sync:', msg);
   }
 
@@ -679,7 +679,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
     naLoad();
     if (await checkKick()) return true;
     await loadAdmins();
-    // владелец без кода с телефона: база отдаёт ему пустые таблицы. Синхронизировать нельзя — сайт принял бы это
+    // разработчик без кода с телефона: база отдаёт ему пустые таблицы. Синхронизировать нельзя — сайт принял бы это
     // за «всё удалено». Останавливаемся и просим код; данные на компьютере не трогаем
     if (owner && (await mfaBlocked())) {
       ready = false; badge('err', 'нужен код с телефона');
@@ -781,7 +781,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
         ${card}</div>
       <div class="lg-ft">© ${new Date().getFullYear()} ТОО «EURASIA SERVICE SOLUTIONS» · ADR</div>`;
   function showLogin(msg) {
-    try { if (!msg && sessionStorage.getItem('adr-kicked')) { msg = 'Ваш вход завершён владельцем сайта. Войдите заново.'; sessionStorage.removeItem('adr-kicked'); } } catch (e) {}
+    try { if (!msg && sessionStorage.getItem('adr-kicked')) { msg = 'Ваш вход завершён разработчиком сайта. Войдите заново.'; sessionStorage.removeItem('adr-kicked'); } } catch (e) {}
     let o = document.getElementById('sb-login');
     if (!o) {
       o = document.createElement('div'); o.id = 'sb-login';
@@ -834,9 +834,9 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
   }
   window.__sbLock = { get: lkGet, left: lkLeft, reset: () => lkPut({}) };
   const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
-  // ── код с телефона (владелец подключил его в кабинете: «Управление» → «Вход по телефону») ──
+  // ── код с телефона (разработчик подключил его в кабинете: «Управление» → «Вход по телефону») ──
   // Нужен ли код, решает сервер: у учётной записи есть подключённый телефон, а вход пока только по паролю (aal1).
-  // У остальных пользователей телефона нет — для них ничего не меняется. Без кода база владельцу ничего не отдаёт
+  // У остальных пользователей телефона нет — для них ничего не меняется. Без кода база разработчику ничего не отдаёт
   // (supabase/owner_mfa_restore.sql), поэтому обойти этот экран в браузере бесполезно.
   let gating = false, coding = false;
   async function mfaNeed() {
@@ -1093,7 +1093,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
     if (error) throw new Error(/does not exist|PGRST202|Could not find the function/i.test(error.message || '') ? 'NOFN' : error.message);
     return data;
   };
-  // объявление владельца (supabase/owner.sql, таблица sys, id 'notice') — полоса вверху у всех; «×» скрывает до нового текста
+  // объявление разработчика (supabase/owner.sql, таблица sys, id 'notice') — полоса вверху у всех; «×» скрывает до нового текста
   let noticeOff = false;
   async function loadNotice() {
     if (!sb || noticeOff) return;
@@ -1137,7 +1137,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
     });
     sysCh.subscribe();
   }
-  // Владелец завершил этот вход? Решает база (session_ok): её ответ «нет» — выходим и просим войти заново.
+  // Разработчик завершил этот вход? Решает база (session_ok): её ответ «нет» — выходим и просим войти заново.
   // Неотправленное остаётся на компьютере и уйдёт после входа. Нет ответа или функции — ничего не делаем
   let kicked = false;
   async function sessionDead() {
@@ -1156,7 +1156,7 @@ const SB_ASSETS = ((document.currentScript && document.currentScript.src) || '')
   async function recheck() { const was = acc; if (ready && acc && !(await checkAccess()) && acc !== was) { computeRole(); notify(); } }
   setInterval(async () => { if (ready) { loadNotice(); if (!(await checkKick())) recheck(); } }, 60000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden && ready) { loadNotice(); checkKick(); } });
-  // журнал ошибок со всех компьютеров (supabase/owner.sql, таблица errlog) — его видит владелец в своём кабинете.
+  // журнал ошибок со всех компьютеров (supabase/owner.sql, таблица errlog) — его видит разработчик в своём кабинете.
   // Не больше 30 записей за открытие страницы; таблицы нет — молча ничего не отправляем.
   let errOff = false, errSent = 0;
   window.sbErrSend = async (x) => {

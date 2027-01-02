@@ -20,7 +20,7 @@ function makePages() {
       .replace(LOCAL, '$1="../$2');
     fs.writeFileSync(`${REPO}/_t/${c}_${f}.html`, h);
   }
-  // кабинет владельца
+  // кабинет разработчика
   fs.writeFileSync(`${REPO}/_t/owner.html`, fs.readFileSync(`${REPO}/owner.html`, 'utf8').replace(LOCAL, '$1="../$2'));
   for (const [k, f] of Object.entries(FILES)) if (fs.existsSync(f)) fs.copyFileSync(f, REPO + '/_t/' + k + '.xlsx');
 }
@@ -131,7 +131,7 @@ async function computer(browser, srv, name, vp = { width: 1366, height: 860 }) {
     if (u.includes('exceljs') && EXCELJS) return r.fulfill({ body: EXCELJS, contentType: 'text/javascript' });
     r.fulfill({ body: '', contentType: 'text/javascript' });
   });
-  // запуски ночной копии на GitHub (кабинет владельца): srv.ghRuns — список, иначе «ещё не запускалась»
+  // запуски ночной копии на GitHub (кабинет разработчика): srv.ghRuns — список, иначе «ещё не запускалась»
   await ctx.route(/api\.github\.com/, (r) => r.fulfill({ status: srv.ghRuns === 404 ? 404 : 200, contentType: 'application/json', body: JSON.stringify({ workflow_runs: Array.isArray(srv.ghRuns) ? srv.ghRuns : [] }) }));
   await ctx.exposeBinding('srv', ({ page }, op) => srv.handle(op, page));
   await ctx.exposeBinding('srvSub', ({ page }) => { srv.subs.add({ page }); });

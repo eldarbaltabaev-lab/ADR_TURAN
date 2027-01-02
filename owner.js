@@ -1,5 +1,5 @@
-// owner.js — кабинет владельца (owner.html). Отдельная страница, в меню системы её нет.
-// Открывается только владельцу (таблица owner, supabase/owner.sql): остальным — «Нет доступа».
+// owner.js — кабинет разработчика (owner.html). Отдельная страница, в меню системы её нет.
+// Открывается только разработчику (таблица owner, supabase/owner.sql): остальным — «Нет доступа».
 // Что видно: сервер и база (время ответа, realtime, размер базы, подключения, таблицы всех городков),
 // данные трёх городков (переполненные комнаты, двойное проживание, неверные даты, дубли, просроченные брони…),
 // пользователи и администраторы, ошибки со всех компьютеров (errlog), резервные копии, память этого браузера.
@@ -343,7 +343,7 @@
     if (!confirm(`Удалить ${T_NAME[t]} из ${c.name}?\n\n${kd(x.key)} · ${nm(x) || x.comp || ''}\n\nВсе компьютеры городка получат изменение сразу.`)) return;
     const { error } = await sb.from(c.prefix + t).delete().eq('id', id);
     if (error) return toast('Не удалось: ' + error.message);
-    await hist(c, 'Кабинет владельца: удалена запись', `${T_NAME[t]} ${kd(x.key)} ${nm(x)}`);
+    await hist(c, 'Кабинет разработчика: удалена запись', `${T_NAME[t]} ${kd(x.key)} ${nm(x)}`);
     D[t] = D[t].filter((p) => p !== x); toast('Удалено'); draw();
   };
   window.ownDates = async (cid, id) => {
@@ -355,7 +355,7 @@
     const nx = { ...x, in: a.trim(), out: b.trim() };
     const { error } = await sb.from(c.prefix + 'people').upsert([{ id: String(x.id), data: nx }]);
     if (error) return toast('Не удалось: ' + error.message);
-    await hist(c, 'Кабинет владельца: изменены даты', `${kd(x.key)} ${nm(x)}: ${x.in || '?'} → ${x.out || '?'} стало ${nx.in} → ${nx.out}`);
+    await hist(c, 'Кабинет разработчика: изменены даты', `${kd(x.key)} ${nm(x)}: ${x.in || '?'} → ${x.out || '?'} стало ${nx.in} → ${nx.out}`);
     Object.assign(x, nx); toast('Сохранено'); draw();
   };
   window.ownErrClear = async () => {
@@ -372,7 +372,7 @@
     if (error) return toast('Не удалось: ' + error.message + ' — выполните supabase/owner.sql');
     toast('Администратор добавлен'); O.adm = await loadAdm(); draw();
   };
-  // пароли меняет только владелец (supabase/owner.sql → admin_set_password)
+  // пароли меняет только разработчик (supabase/owner.sql → admin_set_password)
   window.ownPw = async (e) => {
     e = decodeURIComponent(e);
     const A = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789', g = [...crypto.getRandomValues(new Uint32Array(10))].map((x) => A[x % A.length]).join('');
@@ -381,7 +381,7 @@
     if (pw.trim().length < 8) return toast('Пароль — не короче 8 символов');
     const { error } = await sb.rpc('admin_set_password', { p_email: e, p_password: pw.trim() });
     if (error) return toast('Пароль не изменён: ' + (missingF(error) ? 'выполните supabase/admin_password.sql и owner.sql' : error.message));
-    await hist(CAMPS[0], 'Пароль', `${e}: пароль изменён владельцем`);
+    await hist(CAMPS[0], 'Пароль', `${e}: пароль изменён разработчиком`);
     toast('Пароль изменён: ' + e);
   };
   window.ownAdmDel = async (e) => {
@@ -536,8 +536,8 @@
     const ban = {}; ((O.sv && O.sv.banned) || []).forEach((b) => (ban[b.e] = b.until)); const ses = {}; ((O.sv && O.sv.sessions) || []).forEach((x) => (ses[x.e] = (ses[x.e] || 0) + 1));
     const users = st ? st.users : [...new Set([...Object.keys(R), ...A.map((a) => a.id)])].map((e) => ({ e }));
     return `<div class="card own-users"><h4>Пользователи и доступ</h4>
-        <div class="mu" style="margin-bottom:8px">Вы — <b>владелец</b> (${esc(me)}): выше администратора, всё видите и меняете, пароли меняете только вы. Кто владелец, другие не видят.</div>
-        ${tbl(['Почта', 'Имя', 'Роль', ...CAMPS.map((c) => c.name), 'Последний вход', 'Последнее действие', 'Входов сейчас', 'Создан', ''], users.map((u) => { const r = (R[u.e] || {}).c || {}, adm = A.some((a) => a.id === u.e); return `<tr${ban[u.e] ? ' class="own-ban"' : ''}><td>${esc(u.e)}${ban[u.e] ? `<div class="mu" style="color:var(--rd)">заблокирован до ${fdt(ban[u.e])}</div>` : ''}</td><td>${esc((R[u.e] || {}).name || '')}</td><td>${u.e === me ? '<b>владелец</b>' : adm ? 'администратор' : Object.keys(r).length ? 'пользователь' : '<span class="mu">нет в списках</span>'}</td>${CAMPS.map((c) => `<td>${adm || u.e === me ? '<span class="mu">всё</span>' : esc(RN[r[c.id]] || r[c.id] || '—')}</td>`).join('')}<td>${u.last ? fdt(u.last) + ' <span class="mu">(' + ago(u.last) + ')</span>' : '—'}</td><td>${lastAct[u.e] ? fdt(lastAct[u.e]) + ' <span class="mu">(' + ago(lastAct[u.e]) + ')</span>' : '—'}</td><td>${ses[u.e] || (O.sv && !O.sv.err ? 0 : '—')}</td><td>${u.created ? fdt(u.created).slice(0, 10) : '—'}</td><td class="own-acts">${st ? `<button class="b s g" onclick="ownPw('${qa(u.e)}')">Сменить пароль</button>` : ''}${u.e !== me && O.sv && !O.sv.err ? `<button class="b s g" onclick="ownKick('${qa(u.e)}')">Завершить входы</button>${ban[u.e] ? `<button class="b s" onclick="ownBan('${qa(u.e)}',0)">Разблокировать</button>` : `<button class="b s g" onclick="ownBan('${qa(u.e)}')">Заблокировать</button>`}` : ''}</td></tr>`; }).join(''))}
+        <div class="mu" style="margin-bottom:8px">Вы — <b>разработчик</b> (${esc(me)}): выше администратора, всё видите и меняете, пароли меняете только вы. Кто разработчик, другие не видят.</div>
+        ${tbl(['Почта', 'Имя', 'Роль', ...CAMPS.map((c) => c.name), 'Последний вход', 'Последнее действие', 'Входов сейчас', 'Создан', ''], users.map((u) => { const r = (R[u.e] || {}).c || {}, adm = A.some((a) => a.id === u.e); return `<tr${ban[u.e] ? ' class="own-ban"' : ''}><td>${esc(u.e)}${ban[u.e] ? `<div class="mu" style="color:var(--rd)">заблокирован до ${fdt(ban[u.e])}</div>` : ''}</td><td>${esc((R[u.e] || {}).name || '')}</td><td>${u.e === me ? '<b>разработчик</b>' : adm ? 'администратор' : Object.keys(r).length ? 'пользователь' : '<span class="mu">нет в списках</span>'}</td>${CAMPS.map((c) => `<td>${adm || u.e === me ? '<span class="mu">всё</span>' : esc(RN[r[c.id]] || r[c.id] || '—')}</td>`).join('')}<td>${u.last ? fdt(u.last) + ' <span class="mu">(' + ago(u.last) + ')</span>' : '—'}</td><td>${lastAct[u.e] ? fdt(lastAct[u.e]) + ' <span class="mu">(' + ago(lastAct[u.e]) + ')</span>' : '—'}</td><td>${ses[u.e] || (O.sv && !O.sv.err ? 0 : '—')}</td><td>${u.created ? fdt(u.created).slice(0, 10) : '—'}</td><td class="own-acts">${st ? `<button class="b s g" onclick="ownPw('${qa(u.e)}')">Сменить пароль</button>` : ''}${u.e !== me && O.sv && !O.sv.err ? `<button class="b s g" onclick="ownKick('${qa(u.e)}')">Завершить входы</button>${ban[u.e] ? `<button class="b s" onclick="ownBan('${qa(u.e)}',0)">Разблокировать</button>` : `<button class="b s g" onclick="ownBan('${qa(u.e)}')">Заблокировать</button>`}` : ''}</td></tr>`; }).join(''))}
         ${st ? '' : '<div class="mu" style="margin-top:6px">Все аккаунты и время входа появятся после supabase/owner.sql (функция owner_stats).</div>'}
         <h4 style="margin-top:16px">Администраторы</h4>
         ${O.adm && O.adm.err ? `<div class="mu">${O.adm.err === 'NOTABLE' ? 'Таблицы admins нет — выполните supabase/admin_role.sql' : esc(O.adm.err)}</div>` : `<div class="lst">${A.map((a) => `<div class="it"><div style="flex:1"><b>${esc((a.data && a.data.name) || a.id)}</b><div class="mu">${esc(a.id)}</div></div><button class="b s g" onclick="ownAdmDel('${qa(a.id)}')">Снять</button></div>`).join('') || '<div class="mu">Администраторов нет</div>'}</div>
@@ -615,7 +615,7 @@
     return out;
   };
 
-  // ── восстановление из полной копии (только владелец; пишет функция базы owner_restore) ──
+  // ── восстановление из полной копии (только разработчик; пишет функция базы owner_restore) ──
   // Файл — «Скачать полную копию» (JSON) или ночная копия с GitHub как есть (zip или .gpg, спросит пароль). Порядок: файл → что вернуть → «Сравнить»
   // (сколько строк изменится) → «Восстановить»: сначала скачивается копия того, что сейчас, затем меняются только
   // отличающиеся строки. История дополняется, не стирается. Пользователи, права, объявление и заморозка не трогаются.
@@ -795,7 +795,7 @@
     const R = O.rs || {}, D = R.diff;
     const nmT = (t) => { const c = CAMPS.find((x) => x.prefix && t.startsWith(x.prefix)); return (t === 'msgs' || t === 'rates' ? 'Общие' : c ? c.name : 'Turan') + ': ' + (RS_T[rsBase(t)] || t); };
     const L = D ? D.L.filter((x) => x.put.length || x.del.length) : [];
-    return `<div class="card own-rs"><h4>Восстановление из копии</h4><div class="mu">Посмотреть, чем копия отличается от базы, и при необходимости вернуть данные. Подойдёт ночная копия — файл <b>adr-backup.zip</b> с GitHub, распаковывать не нужно, понадобится её пароль — или <b>ADR_full_backup_….json</b>, скачанный здесь. Доступно только владельцу. Пользователи и их права не меняются, история не стирается.</div>
+    return `<div class="card own-rs"><h4>Восстановление из копии</h4><div class="mu">Посмотреть, чем копия отличается от базы, и при необходимости вернуть данные. Подойдёт ночная копия — файл <b>adr-backup.zip</b> с GitHub, распаковывать не нужно, понадобится её пароль — или <b>ADR_full_backup_….json</b>, скачанный здесь. Доступно только разработчику. Пользователи и их права не меняются, история не стирается.</div>
       ${R.ok ? `<div style="margin-top:10px"><span class="c g">готово</span> ${esc(R.ok)}</div>` : ''}
       ${R.gpg ? `<div style="margin-top:10px"><b>Ночная копия</b> <span class="mu">${esc(R.name)}</span></div>
         <form class="own-bar" style="margin-top:10px" onsubmit="event.preventDefault();ownRsPass()"><input id="own-rsp" class="${R.show ? '' : 'own-hid'}" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Пароль ночной копии (BACKUP_PASS)" aria-label="Пароль ночной копии" ${R.busy ? 'disabled' : ''}>
@@ -812,7 +812,7 @@
       <div class="mu" id="own-rsn" style="margin-top:6px">${esc(R.busy || '')}</div>${R.err ? `<div style="color:var(--rd);margin-top:6px">${esc(R.err)}</div>` : ''}</div>`;
   }
 
-  // ── вход по телефону: код из приложения-аутентификатора (Supabase MFA, TOTP) — только для владельца ──
+  // ── вход по телефону: код из приложения-аутентификатора (Supabase MFA, TOTP) — только для разработчика ──
   // Ключ хранит Supabase (auth.mfa_factors), на сайте и в браузере он не сохраняется.
   async function loadMfa() {
     if (!sb.auth.mfa) return { err: 'библиотека без поддержки кода' };
@@ -841,7 +841,7 @@
     let er = null;
     try { ({ error: er } = await timeout(sb.auth.mfa.challengeAndVerify({ factorId: M.enr.id, code }), 15000)); } catch (e) { er = e; }
     if (er) { $('#own-mm').textContent = /invalid/i.test(er.message || '') ? 'Неверный код. Проверьте, что время на телефоне точное, и введите новый.' : er.message; return; }
-    await hist(CAMPS[0], 'Вход по телефону', 'владелец подключил телефон');
+    await hist(CAMPS[0], 'Вход по телефону', 'разработчик подключил телефон');
     toast('Телефон подключён'); O.mfa = await loadMfa(); draw();
   };
   window.ownMfaX = async () => { const M = O.mfa; try { await sb.auth.mfa.unenroll({ factorId: M.enr.id }); } catch (e) {} O.mfa = await loadMfa(); draw(); };
@@ -850,7 +850,7 @@
     if (!confirm(last ? 'Отключить вход по телефону? Для входа снова хватит одного пароля.' : 'Отключить этот телефон? Остальные продолжат работать.')) return;
     const { error } = await sb.auth.mfa.unenroll({ factorId: decodeURIComponent(id) });
     if (error) return toast('Не отключено: ' + error.message);
-    await hist(CAMPS[0], 'Вход по телефону', last ? 'владелец отключил телефон' : 'владелец отключил один из телефонов');
+    await hist(CAMPS[0], 'Вход по телефону', last ? 'разработчик отключил телефон' : 'разработчик отключил один из телефонов');
     if (last) try { await sb.auth.refreshSession(); } catch (e) {}
     toast('Отключено'); O.mfa = await loadMfa(); draw();
   };
@@ -933,7 +933,7 @@
     const { error } = await sb.from('sys').upsert([{ id: 'freeze', data: v }]);
     if (error) return toast('Не удалось: ' + (missingT(error) ? 'выполните supabase/owner.sql' : error.message));
     O.freeze = { v }; CAMPS.forEach((c) => { const D = O.camps[c.id]; if (D && D.kv) D.today = opDay(D); });
-    for (const c of CAMPS) await hist(c, on ? 'Отчёты заморожены' : 'Отчёты разморожены', on ? 'владельцем, до согласования' : 'рабочий день с ' + fdy(v.d));
+    for (const c of CAMPS) await hist(c, on ? 'Отчёты заморожены' : 'Отчёты разморожены', on ? 'разработчиком, до согласования' : 'рабочий день с ' + fdy(v.d));
     toast(on ? 'Отчёты заморожены во всех городках' : 'Отчёты разморожены · рабочий день ' + fdy(v.d)); draw();
   };
   window.ownNotice = async (on) => {
@@ -954,7 +954,7 @@
     const L = [...new Set(((O.sv && O.sv.sessions) || []).map((x) => x.e).filter((e) => e !== me))];
     if (!L.length || !confirm(`Завершить входы всех пользователей, кроме вас (${L.length})?`)) return;
     let n = 0; for (const e of L) { const { data, error } = await sb.rpc('owner_kick', { p_email: e }); if (!error) n += data || 0; }
-    await hist(CAMPS[0], 'Входы завершены', 'все, кроме владельца: ' + L.length); toast('Завершено входов: ' + n); O.sv = await loadSv(); draw();
+    await hist(CAMPS[0], 'Входы завершены', 'все, кроме разработчика: ' + L.length); toast('Завершено входов: ' + n); O.sv = await loadSv(); draw();
   };
   window.ownBan = async (e, d) => {
     e = decodeURIComponent(e);
@@ -974,7 +974,7 @@
     const E = (O.errs && O.errs.L) || [], d1 = E.filter((x) => Date.now() - Date.parse(x.at) < 864e5);
     const EL = { n: d1.length, L: [d1.length ? { lv: d1.length > 20 ? 'bad' : 'warn', t: 'Ошибок за сутки: ' + d1.length, d: 'Со всех компьютеров (' + new Set(d1.map((x) => x.email)).size + ' польз.) — вкладка «Ошибки»', L: [], fix: [] } : { lv: 'ok', t: 'Ошибок за сутки не было', d: E.length ? 'Всего в журнале: ' + E.length : '', L: [], fix: [] }] };
     const all = S.concat(M, EL.L, ...C.map((x) => x.L)), bad = all.filter((x) => x.lv === 'bad').length, warn = all.filter((x) => x.lv === 'warn').length, w = worst(all);
-    document.title = (bad ? `(${bad}) ` : '') + 'Кабинет владельца — ADR';
+    document.title = (bad ? `(${bad}) ` : '') + 'Кабинет разработчика — ADR';
     const view = { ov: () => vOv(S, M, EL, C, all), camps: vCamps, data: vData, act: vAct, users: vUsers, errs: vErrs, srv: () => vSrv(S, M), ctl: vCtl }[O.tab] || (() => '');
     const pw = $('#own-rsp'), pwV = pw ? [pw.value, document.activeElement === pw] : null;   // пароль ночной копии: перерисовка не должна стирать набранное
     m.innerHTML = `
@@ -993,7 +993,7 @@
   // ───── вход ─────
   function showLogin(msg) {
     $('#main').innerHTML = `<form class="card own-login" onsubmit="event.preventDefault();ownLogin()">
-      <h4>Кабинет владельца</h4><div class="mu" style="margin-bottom:10px">Вход только для владельца системы.</div>
+      <h4>Кабинет разработчика</h4><div class="mu" style="margin-bottom:10px">Вход только для разработчика системы.</div>
       <label class="lg-f"><span>Почта</span><input id="ow-e" type="email" autocomplete="username" required></label>
       <label class="lg-f"><span>Пароль</span><input id="ow-p" type="password" autocomplete="current-password" required></label>
       <button class="b p" type="submit" style="margin-top:10px">Войти</button><div id="ow-m" class="mu" style="margin-top:8px;color:var(--rd)">${esc(msg || '')}</div></form>`;
@@ -1035,8 +1035,8 @@
     $('#ow-who').innerHTML = `${esc(me)} · <a href="#" onclick="ownLogout();return false">выйти</a>`;
     let ok = false;
     try { const { data, error } = await sb.from('owner').select('id').eq('id', me); ok = !error && (data || []).some((r) => String(r.id).toLowerCase() === me); } catch (e) {}
-    if (!ok) { $('#main').innerHTML = `<div class="card own-deny"><h4>Нет доступа</h4><div class="mu">Этот кабинет — только для владельца системы. Вы вошли как ${esc(me)}.</div><button class="b" style="margin-top:10px" onclick="ownLogout()">Выйти</button></div>`; return; }
-    // подключён телефон, а вход пока только по паролю — просим код (без него база владельцу ничего не отдаёт)
+    if (!ok) { $('#main').innerHTML = `<div class="card own-deny"><h4>Нет доступа</h4><div class="mu">Этот кабинет — только для разработчика системы. Вы вошли как ${esc(me)}.</div><button class="b" style="margin-top:10px" onclick="ownLogout()">Выйти</button></div>`; return; }
+    // подключён телефон, а вход пока только по паролю — просим код (без него база разработчику ничего не отдаёт)
     if (await mfaNeed()) return showCode(email);
     document.body.classList.add('own-in');
     loadMfa().then((m) => { O.mfa = m; if (O.at) draw(); });

@@ -1,9 +1,9 @@
-// Сразу, без обновления страницы: объявление владельца, «Завершить входы»; прочитанное сообщение не становится новым.
+// Сразу, без обновления страницы: объявление разработчика, «Завершить входы»; прочитанное сообщение не становится новым.
 // Вымышленные данные.
 const H = require('./harness');
 const OWN = 'chief@test.kz', ED = 'ed@test.kz', ED2 = 'ed2@test.kz';
 (async () => { H.makePages(); const b = await H.launch(); const srv = new H.Server(); const dead = new Set(), who = new Map(), now = srv.now();
-  srv.tbl('owner').set(OWN, { id: OWN, data: { name: 'Владелец' }, updated_at: now });
+  srv.tbl('owner').set(OWN, { id: OWN, data: { name: 'Разработчик' }, updated_at: now });
   srv.tbl('kerege_kv').set('roles', { id: 'roles', data: { v: { [ED]: { role: 'editor' } } }, updated_at: now });
   srv.rpcs = { session_ok: (pg) => !dead.has(who.get(pg.context())) };
   const open = async (name, camp, email, kind = 'index') => { const C = await H.computer(b, srv, name); who.set(C, email); return [C, await H.open(C, camp, kind, '', email)]; };
@@ -40,7 +40,7 @@ const OWN = 'chief@test.kz', ED = 'ed@test.kz', ED2 = 'ed2@test.kz';
   H.check('у пользователя страница закрылась сразу', (await re) === 1);
   await p.waitForFunction(() => window.__sbTest); await p.evaluate(() => CAMP_STORE.ready); await p.evaluate(() => __sbTest.showLogin());
   const t = await p.textContent('#sb-login');
-  H.check('экран входа с объяснением', /завершён владельцем/.test(t), t.replace(/\s+/g, ' ').slice(0, 120));
+  H.check('экран входа с объяснением', /завершён разработчиком/.test(t), t.replace(/\s+/g, ' ').slice(0, 120));
   H.check('неотправленное осталось на компьютере', await p.evaluate(() => (DB.comments || []).some((x) => x.id === 'cz')));
   H.check('остальных не выбросило', await i.evaluate(() => !document.querySelector('#sb-login') && __sbTest.state().ready) && await o.evaluate(() => __sbTest.state().ready));
   dead.add(ED2); await i.evaluate(() => { delete window.__rtFire; }); const r2 = i.waitForNavigation({ timeout: 4000 }).then(() => 1, () => 0);

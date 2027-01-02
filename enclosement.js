@@ -1086,5 +1086,5 @@ CAMP_STORE.ready.then(() => { DB = null; load(); S.date = S.tf = S.tt = encT = t
     const s = document.createElement('script'); s.src = src.replace(/enclosement\.js/, 'euss.js'); s.onload = () => render(); document.head.appendChild(s);
   });
 })();
-// заморозка отчётов изменилась (кабинет владельца → sync.js): рабочий день мог смениться — перерисовать
+// заморозка отчётов изменилась (кабинет разработчика → sync.js): рабочий день мог смениться — перерисовать
 window.onFreeze = () => { if (typeof DB !== 'undefined' && DB) { encDayCheck(); render(); } };

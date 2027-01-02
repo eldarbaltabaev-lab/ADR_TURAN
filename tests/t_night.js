@@ -1,4 +1,4 @@
-// Кабинет владельца → «Восстановление из копии»: ночная копия открывается в том виде, в каком её отдаёт GitHub (zip с .gpg внутри).
+// Кабинет разработчика → «Восстановление из копии»: ночная копия открывается в том виде, в каком её отдаёт GitHub (zip с .gpg внутри).
 // Копию делает настоящий .github/scripts/backup.sh (подменены только pg_dump и psql), шифрует настоящий gpg. Вымышленные данные.
 const H = require('./harness'), fs = require('fs'), os = require('os'), path = require('path'), cp = require('child_process');
 const OWN = 'chief@test.kz', PASS = 'Пробный пароль-2026 №7';
